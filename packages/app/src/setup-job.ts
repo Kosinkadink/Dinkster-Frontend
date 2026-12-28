@@ -71,7 +71,7 @@ export interface SetupPlan {
 export interface SetupJob {
   readonly id: string
   readonly root: string
-  readonly operation?: 'setup' | 'update' | 'restore' | 'check' | 'cleanup' | 'move' | 'development' | 'remove'
+  readonly operation?: 'setup' | 'update' | 'restore' | 'check' | 'repair' | 'cleanup' | 'move' | 'development' | 'remove'
   readonly channel: 'nightly' | 'stable'
   readonly variant: string
   readonly state: 'running' | 'cancelling' | 'completed' | 'cancelled' | 'failed'

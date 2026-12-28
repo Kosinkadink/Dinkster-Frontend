@@ -48,21 +48,9 @@ function tinyPng(): Buffer {
   ])
 }
 
-async function addNativeBackend(page: Page): Promise<void> {
-  await page.getByTestId('status-connection').click()
-  await page.getByRole('button', { name: 'Add machine', exact: true }).click()
-  await page.getByTestId('backend-url-input').fill(NATIVE_BACKEND)
-  await page.getByTestId('backend-add').click()
-  await expect(page.getByTestId('tab-target')).toBeVisible()
-}
-
 async function openMidgraphDoc(page: Page, asset: { digest: string; size: number }): Promise<void> {
-  await expect.poll(() => page.evaluate((url) =>
-    window.__dinksterTest!.app.backends.get().find((backend) => backend.baseUrl === url)?.registry.get()?.schemas.has('dinkster.image.load_image'),
-  NATIVE_BACKEND)).toBe(true)
-  const opened = await page.evaluate(async ({ digest, size, url }) => {
+  const opened = await page.evaluate(async ({ digest, size }) => {
     const app = window.__dinksterTest!.app
-    const backend = app.backends.get().find((candidate) => candidate.baseUrl === url)!
     const diagnostics = await app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'midgraph-preview-live', root: 'g0',
       graphs: { g0: {
@@ -75,10 +63,10 @@ async function openMidgraphDoc(page: Page, asset: { digest: string; size: number
         nets: {}, reroutes: {}, nextOrdinal: 3,
       } },
       view: { graphs: { g0: { nodes: { li: { position: { x: 80, y: 120 } }, pi: { position: { x: 420, y: 120 } } } } } },
-    }, 'Mid-graph Tensor Preview', backend)
+    }, 'Mid-graph Tensor Preview')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
     return diagnostics.length === 0
-  }, { ...asset, url: NATIVE_BACKEND })
+  }, asset)
   expect(opened).toBe(true)
 }
 
@@ -93,7 +81,6 @@ test.beforeEach(async ({ page }, testInfo) => {
 
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  await addNativeBackend(page)
 })
 
 test('a mid-graph image rendition decodes real pixels into the producer node preview', async ({ page, request }) => {

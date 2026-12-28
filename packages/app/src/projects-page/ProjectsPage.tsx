@@ -59,9 +59,11 @@ import {
   RequestFailure,
   routeFailure,
   fetchSupervisorInstallations,
+  fetchSupervisorProjectInstallation,
   openSupervisorProjectFolder,
   putSupervisorProjectInstallation,
   requestFailure,
+  supervisorApi,
   uuidv4,
   type AssetAvailability,
   type LibraryProject,
@@ -71,6 +73,7 @@ import {
   type ProjectDeletion,
   type ProjectRemoval,
   type ProjectNeeds,
+  type ProjectInstallationChoice,
 } from "@dinkster/client";
 import {
   ProductBrandMark,
@@ -146,7 +149,6 @@ import {
   watchData,
 } from "../data-invalidation.js";
 import {
-  engineProjectRead,
   engineProjectsRead,
   engineProvisionalNodesRead,
   engineSchemasRead,
@@ -156,7 +158,9 @@ import "@dinkster/ui/styles.css";
 import { byProjectTime, formatWhen, projectTime } from "./project-facts.js";
 import { WorkflowPicture } from "./workflow-picture.js";
 import { EngineLogDialog } from "../EngineRunControl.js";
-import { InstallationsView } from "./InstallationsPage.js";
+import { InstallationUpdates, InstallationsView } from "./InstallationsPage.js";
+import { UpdatesView } from "../UpdatesView.js";
+import { UpdatesNavigation } from "../UpdatesNavigation.js";
 import { RenameDialog } from "./RenameDialog.js";
 import { DeleteProjectDialog } from "./DeleteProjectDialog.js";
 import { failureMessage, pageLoadFailure } from "../request-failure.js";
@@ -171,6 +175,7 @@ import {
   type SettingsRegistry,
 } from "../settings.js";
 import { sharedShellSession, type ShellSession } from "../shell-session.js";
+import { ConnectedProjects } from "./ConnectedProjects.js";
 import {
   readProjectPageFlag,
   writeProjectPageFlag,
@@ -224,7 +229,11 @@ export interface ProjectsSource {
     project: LibraryProject,
     folders?: Pick<ProjectRemoval, "folderRevision" | "projectFoldersRevision">,
   ): Promise<ProjectDeletion>;
-  projectInstallation(project: string): Promise<string | null>;
+  projectInstallation(
+    project: string,
+  ): Promise<
+    Pick<ProjectInstallationChoice, "root" | "preferredEnvironmentId">
+  >;
   selectInstallation(
     project: LibraryProject,
     root: string,
@@ -285,6 +294,7 @@ export interface ProjectsPageShell {
         readonly kind: "projects";
         readonly newProject: boolean;
         readonly installationRoot?: string;
+        readonly place?: "updates" | "installations";
       }
     | { readonly kind: "editor"; readonly projectId: string };
   readonly opening: () => ProjectOpening | undefined;
@@ -299,6 +309,7 @@ export interface ProjectsPageShell {
   showProjects(options?: {
     readonly newProject?: boolean;
     readonly installationRoot?: string;
+    readonly place?: "updates" | "installations";
   }): void;
   returnToEditor(): void;
   cancelOpening(): void;
@@ -403,16 +414,16 @@ export function processSource(
           invalidateProjectsStore(connection, project.id);
         }),
     async projectInstallation(project) {
-      return (await readProjectInstallation(project))?.root ?? null;
+      return fetchSupervisorProjectInstallation(project);
     },
     async selectInstallation(project, root) {
-      await putSupervisorProjectInstallation(project.id, {
+      const choice = await putSupervisorProjectInstallation(project.id, {
         root,
         revision: project.revision,
       });
       invalidateProjectsStore(connection, project.id);
       dataChanged(connection, "installations");
-      return engineProjectRead(connection, project.id)();
+      return choice.project;
     },
     needs: (project) => connection.projectNeeds(project),
     async listWorkflows(project) {
@@ -555,7 +566,7 @@ export function processSource(
   };
 }
 
-type Place = "projects" | "installations";
+type Place = "projects" | "installations" | "updates";
 
 const PLACES = [
   ["projects", LayoutGrid],
@@ -606,12 +617,20 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
     allowInInput: true,
   });
   const [place, setPlace] = createSignal<Place>("projects");
+  const openUpdates = () => {
+    closeSettings();
+    props.shell.showProjects({ place: "updates" });
+    setPlace("updates");
+  };
   const installationRoot = () => {
     const view = props.shell.view();
     return view.kind === "projects" ? view.installationRoot : undefined;
   };
   createEffect(() => {
-    if (installationRoot()) setPlace("installations");
+    const view = props.shell.view();
+    if (view.kind === "projects" && view.place) setPlace(view.place);
+    else if (installationRoot()) setPlace("installations");
+    else setPlace("projects");
   });
   const [count, setCount] = createSignal<number>();
   const [setupStatus, setSetupStatus] = createSignal<SetupStatus>();
@@ -719,7 +738,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
           </>
         }
         search={<></>}
-        actions={<></>}
+        actions={<UpdatesNavigation onOpen={openUpdates} current={place() === "updates"} />}
       />
       <div class="body">
         <IconBar
@@ -737,7 +756,10 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
                 tooltip={message(`projects.place.${id}`)}
                 pressed={place() === id}
                 testId={`projects-place-${id}`}
-                onActivate={() => setPlace(id)}
+                onActivate={() => {
+                  props.shell.showProjects(id === "projects" ? undefined : { place: id });
+                  setPlace(id);
+                }}
               />
             )}
           </For>
@@ -813,6 +835,11 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
                 onEngine={setEngine}
                 onSetupStatusChange={setSetupStatus}
               />
+            </Match>
+            <Match when={place() === "updates"}>
+              <UpdatesView installations={(revision, onInventory) => (
+                <InstallationUpdates source={source} refreshRevision={revision()} onInventory={onInventory} />
+              )} />
             </Match>
           </Switch>
         </div>
@@ -943,6 +970,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
           <SettingsDialog
             autofocusSearch
             onClose={closeSettings}
+            onOpenUpdates={openUpdates}
             settings={settings}
             commands={commands}
             keybindings={keybindings}
@@ -1015,7 +1043,7 @@ export function ProjectsView(props: {
   const page = createPageLoad<Awaited<ReturnType<typeof readPage>>>();
   const installationPage =
     createPageLoad<Awaited<ReturnType<ProjectsSource["installations"]>>>();
-  const unsavedPage = createPageLoad<ReadonlyMap<string, number> | undefined>();
+  const unsavedPage = createPageLoad<ReadonlyMap<string, number>>();
   const readIdentity = createMemo(() => {
     const revision = source().readRevision;
     return revision ? useSignal(revision) : () => 0;
@@ -1060,17 +1088,13 @@ export function ProjectsView(props: {
     readIdentity()();
     const identity = source().readIdentity?.() ?? { owner: source(), key: "" };
     const ids = projects()?.map(({ id }) => id) ?? [];
-    const ready = installations()?.engine === "ready";
     return dataRead(
       identity.owner,
       "project-records",
-      ["unsaved", identity.key, ready, ids],
+      ["unsaved", identity.key, ids],
       async () => {
-        if (!installations()) return undefined;
         try {
-          return ready
-            ? await source().unsavedWorkflows(ids)
-            : new Map<string, number>();
+          return await source().unsavedWorkflows(ids);
         } catch (error) {
           throw pageLoadFailure(error, message("projects.unsaved.failed"));
         }
@@ -1153,8 +1177,7 @@ export function ProjectsView(props: {
     ),
   );
   const live = () => projects()?.filter((project) => !project.deleted);
-  const setupOnly = () =>
-    firstRun() && (projects() === null || live()?.length === 0);
+  const setupOnly = () => firstRun() && projects() === null && !newProject();
   createEffect(() => {
     const list = live();
     if (painted() && list && !setupOnly()) props.onCount?.(list.length);
@@ -1477,8 +1500,9 @@ export function ProjectsView(props: {
     const installationDefinitionsKey = createMemo<string | undefined>(() => {
       const found = installations();
       if (found === undefined) return undefined;
-      const root = bindingPage.value();
-      if (root === undefined && !bindingPage.error()) return undefined;
+      const preference = bindingPage.value();
+      if (preference === undefined && !bindingPage.error()) return undefined;
+      const root = preference?.root;
       if (typeof root === "string" && root !== "") {
         return found?.installationIds?.get(root) ?? root;
       }
@@ -1634,7 +1658,14 @@ export function ProjectsView(props: {
           unchecked > 0 && count === 0 && added.size > 0
             ? message("projects.packs.addedOnly", { count: added.size })
             : added.size > 0
-              ? message(unchecked > 0 ? "projects.packs.atLeastAdded" : count > 0 ? "projects.packs.neededAdded" : "projects.packs.noneAdded", { count, added: added.size })
+              ? message(
+                  unchecked > 0
+                    ? "projects.packs.atLeastAdded"
+                    : count > 0
+                      ? "projects.packs.neededAdded"
+                      : "projects.packs.noneAdded",
+                  { count, added: added.size },
+                )
               : value,
         unchecked:
           unchecked > 0
@@ -1671,25 +1702,34 @@ export function ProjectsView(props: {
     const openFailure = () =>
       retryFailure() ?? (here()?.failed === undefined ? undefined : here());
     const installation = () =>
-      installations()?.all.find((row) => row.root === bindingPage.value());
+      installations()?.all.find(
+        (row) => row.root === bindingPage.value()?.root,
+      );
+    const softwarePage = createPageLoad<
+      | {
+          readonly build: { readonly version: string; readonly channel?: string | null } | null;
+        }
+      | undefined
+    >();
+    const softwareRead = createMemo(() => {
+      const root = installation()?.root;
+      if (!root) return async () => undefined;
+      return dataRead<ReturnType<typeof softwarePage.value>>("", "installation-facts", [root], () =>
+        supervisorApi("").installations.facts<{
+          readonly build: { readonly version: string; readonly channel?: string | null } | null;
+        }>(root),
+      );
+    });
+    createEffect(() => {
+      void softwarePage.load(softwareRead(), { retainValue: false });
+    });
     const noInstallations = () => installations()?.all.length === 0;
     const installationPending = () =>
       !noInstallations() &&
       (installations() === undefined ||
         (bindingPage.value() === undefined && !bindingPage.error()));
-    const unavailable = () =>
-      message(
-        noInstallations()
-          ? "projects.open.noInstallation"
-          : installationPending()
-            ? "projects.facts.reading"
-            : installations() === null || bindingPage.error()
-              ? "projects.facts.unknownInstallation"
-              : "projects.open.noInstallation",
-      );
     const open = () => {
       const target = installation();
-      if (!target) return;
       setBannerShown(true);
       props.shell.openProject(project().id, target, project().name);
     };
@@ -1769,33 +1809,64 @@ export function ProjectsView(props: {
             </Show>
           </>
         ),
+        note: installation()
+          ? message("projects.facts.software", {
+              version:
+                softwarePage.value()?.build?.version ??
+                message("projects.facts.versionUnknown"),
+              channel:
+                softwarePage.value()?.build?.channel ??
+                message("projects.facts.channelUnknown"),
+            })
+          : bindingPage.value()?.preferredEnvironmentId
+            ? message("projects.facts.unavailablePreference", {
+                id: bindingPage.value()!.preferredEnvironmentId!,
+              })
+            : undefined,
         action: (
-          <Show
-            when={firstRun()}
-            fallback={
-              <Show when={(installations()?.all.length ?? 0) > 1}>
-                <ProductMenu
-                  label={message("projects.facts.change")}
-                  disabled={installationChanging()}
-                  items={(installations()?.all ?? []).map((row) => ({
-                    label: row.name,
-                    onSelect: () => {
-                      void selectInstallation(project(), row.root);
-                    },
-                  }))}
-                />
-              </Show>
-            }
-          >
-            <ProductButton
-              density="panel"
-              intent="add"
-              fill="outline"
-              onClick={() => setDialog("setup")}
+          <>
+            <Show
+              when={
+                bindingPage.value()?.preferredEnvironmentId && !installation()
+              }
             >
-              {message("projects.setup.title")}
-            </ProductButton>
-          </Show>
+              <ProductRetryButton
+                pending={bindingPage.pending() || installationPage.pending()}
+                onClick={() => {
+                  void Promise.all([
+                    bindingPage.refresh(),
+                    installationPage.load(installationRead()),
+                  ]);
+                }}
+              />
+            </Show>
+            <Show
+              when={firstRun()}
+              fallback={
+                <Show when={(installations()?.all.length ?? 0) > 0}>
+                  <ProductMenu
+                    label={message("projects.facts.rememberHere")}
+                    disabled={installationChanging()}
+                    items={(installations()?.all ?? []).map((row) => ({
+                      label: row.name,
+                      onSelect: () => {
+                        void selectInstallation(project(), row.root);
+                      },
+                    }))}
+                  />
+                </Show>
+              }
+            >
+              <ProductButton
+                density="panel"
+                intent="add"
+                fill="outline"
+                onClick={() => setDialog("setup")}
+              >
+                {message("projects.setup.title")}
+              </ProductButton>
+            </Show>
+          </>
         ),
       },
     ]);
@@ -1852,56 +1923,54 @@ export function ProjectsView(props: {
                             ]),
                       ]}
                     />
-                    <Show when={!firstRun()}>
-                      <Show
-                        when={openFailure() !== undefined}
-                        fallback={
-                          <ProductButton
-                            icon={FolderOpen}
-                            labels={[
-                              message("projects.action.tryAgain"),
-                              message("projects.action.open"),
-                              message("projects.action.opening"),
-                            ]}
-                            fill="solid"
-                            data-testid="projects-open"
-                            data-installation-missing={
-                              !installation() ? "" : undefined
-                            }
-                            aria-hidden={!installation() ? true : undefined}
-                            disabled={!installation()}
-                            onClick={open}
-                          >
-                            {message("projects.action.open")}
-                          </ProductButton>
-                        }
-                      >
-                        <Show
-                          when={openFailure()?.requiresEditorUpdate}
-                          fallback={
-                            <ProductRetryButton
-                              data-testid="projects-open"
-                              pending={retryFailure() !== undefined}
-                              disabled={!installation()}
-                              onClick={retryOpen}
-                            />
-                          }
+                    <Show when={(installations()?.all.length ?? 0) > 0}>
+                      <ProductMenu
+                        label={message("projects.run.once")}
+                        items={(installations()?.all ?? []).map((row) => ({
+                          label: row.name,
+                          onSelect: () => props.shell.openProject(project().id, row, project().name),
+                        }))}
+                      />
+                    </Show>
+                    <Show
+                      when={openFailure() !== undefined}
+                      fallback={
+                        <ProductButton
+                          icon={FolderOpen}
+                          labels={[
+                            message("projects.action.tryAgain"),
+                            message("projects.action.open"),
+                            message("projects.action.opening"),
+                          ]}
+                          fill="solid"
+                          data-testid="projects-open"
+                          onClick={open}
                         >
-                          <ProductButton
-                            density="panel"
-                            icon={
-                              retryFailure() === undefined
-                                ? RotateCw
-                                : undefined
-                            }
+                          {message("projects.action.open")}
+                        </ProductButton>
+                      }
+                    >
+                      <Show
+                        when={openFailure()?.requiresEditorUpdate}
+                        fallback={
+                          <ProductRetryButton
                             data-testid="projects-open"
                             pending={retryFailure() !== undefined}
-                            disabled={!installation()}
                             onClick={retryOpen}
-                          >
-                            {message("problemFix.checkAgain")}
-                          </ProductButton>
-                        </Show>
+                          />
+                        }
+                      >
+                        <ProductButton
+                          density="panel"
+                          icon={
+                            retryFailure() === undefined ? RotateCw : undefined
+                          }
+                          data-testid="projects-open"
+                          pending={retryFailure() !== undefined}
+                          onClick={retryOpen}
+                        >
+                          {message("problemFix.checkAgain")}
+                        </ProductButton>
                       </Show>
                     </Show>
                   </>
@@ -2063,8 +2132,6 @@ export function ProjectsView(props: {
                       <ProductTile
                         label={workflow.name}
                         caption={workflow.name}
-                        disabled={!installation()}
-                        tooltip={installation() ? undefined : unavailable()}
                         // Library records carry seconds.
                         detail={when(workflow.modified * 1000)}
                         picture={
@@ -2178,9 +2245,7 @@ export function ProjectsView(props: {
                         return (
                           <ProductTile
                             label={output().asset.name}
-                            disabled={
-                              availability() !== "available" || !installation()
-                            }
+                            disabled={availability() !== "available"}
                             tooltip={
                               missing()
                                 ? message("projects.outputs.missing")
@@ -2188,9 +2253,7 @@ export function ProjectsView(props: {
                                   ? availabilityPage.error()
                                     ? undefined
                                     : message("projects.facts.reading")
-                                  : installation()
-                                    ? output().asset.name
-                                    : unavailable()
+                                  : output().asset.name
                             }
                             picture={
                               picture() !== undefined &&
@@ -2198,7 +2261,7 @@ export function ProjectsView(props: {
                               !pictureFailed() ? (
                                 <ViewerImage
                                   image={picture()!}
-                                  rendition="thumbnail"
+                                  thumbnail={128}
                                   place="collection"
                                   alt=""
                                   onError={() => setPictureFailed(true)}
@@ -2308,9 +2371,7 @@ export function ProjectsView(props: {
     [],
   );
   const chosenInstallation = () =>
-    creationInstallations().find((row) => row.root === newInstallation()) ??
-    installations()?.open ??
-    creationInstallations()[0];
+    creationInstallations().find((row) => row.root === newInstallation());
   const [createError, setCreateError] = createSignal<string>();
   const [creating, setCreating] = createSignal(false);
   const [creationAttempt, setCreationAttempt] = createSignal<{
@@ -2455,7 +2516,7 @@ export function ProjectsView(props: {
       const trimmed = name().trim();
       const startWith = startingContents();
       if (trimmed === "" || !filesFolder().trim() || !startWith) return;
-      const installationRoot = newInstallation() ?? chosenInstallation()?.root;
+      const installationRoot = chosenInstallation()?.root;
       setNewInstallation(installationRoot);
       const attempt = creationAttempt() ?? {
         id: `p-${uuidv4()}`,
@@ -2586,23 +2647,15 @@ export function ProjectsView(props: {
                 creationInstallations().length === 0
               }
               onChange={setNewInstallation}
-              options={
-                creationInstallations().length > 0
-                  ? creationInstallations().map((row) => ({
-                      value: row.root,
-                      label: message("projects.installationOnComputer", { name: row.name }),
-                    }))
-                  : [
-                      {
-                        value: "",
-                        label: message(
-                          installations() === null
-                            ? "projects.facts.unknownInstallation"
-                            : "projects.facts.noInstallation",
-                        ),
-                      },
-                    ]
-              }
+              options={[
+                { value: "", label: message("projects.facts.chooseBeforeRun") },
+                ...creationInstallations().map((row) => ({
+                  value: row.root,
+                  label: message("projects.installationOnComputer", {
+                    name: row.name,
+                  }),
+                })),
+              ]}
             />
             <span>{message("projects.new.startWith")}</span>
             <div class="dinkster-stack">
@@ -2850,6 +2903,7 @@ export function ProjectsView(props: {
                   newLabel={message("projects.action.new")}
                   onNew={() => props.shell.showProjects({ newProject: true })}
                 />
+                <ConnectedProjects local={(props.shell.session ?? sharedShellSession()).connection} projects={live()} />
                 <ProductPageLoad
                   page={page}
                   read={pageRead()}

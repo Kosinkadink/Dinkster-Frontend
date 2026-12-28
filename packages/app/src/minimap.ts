@@ -20,6 +20,7 @@ import {
   drawMinimapOverlay,
   minimapToWorld,
   minimapWheelViewport,
+  trackControlKey,
   type CanvasRenderer,
   type MinimapInput,
   type MinimapTransform,
@@ -192,6 +193,7 @@ export function setupMinimapSurface<Scene>(deps: {
   overlay?: () => Pick<MinimapInput, "remoteViewports" | "markers">;
 }) {
   const { canvas } = deps;
+  const controlKey = trackControlKey(window);
   let tf: MinimapTransform | undefined;
   const graphCanvas =
     typeof OffscreenCanvas === "undefined"
@@ -343,7 +345,12 @@ export function setupMinimapSurface<Scene>(deps: {
         vp,
         vp.canvasWidth,
         vp.canvasHeight,
-        e.deltaY,
+        {
+          deltaY: e.deltaY,
+          deltaMode: e.deltaMode,
+          ctrlKey: e.ctrlKey,
+          controlKeyDown: controlKey.isDown(),
+        },
       ),
     );
   };
@@ -365,6 +372,7 @@ export function setupMinimapSurface<Scene>(deps: {
     },
     dispose() {
       if (frame) cancelAnimationFrame(frame);
+      controlKey.dispose();
       resizeObserver?.disconnect();
       canvas.removeEventListener("pointerenter", onPointerEnter);
       canvas.removeEventListener("pointerleave", onPointerLeave);

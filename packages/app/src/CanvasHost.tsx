@@ -101,7 +101,7 @@ import { activeProjectId } from "./projects.js"
 import { palettePreviewLayout, placementSchemaKey } from "./palette-node-preview.js"
 import { ProductButton } from "./ProductControls.js"
 import { CanvasSemanticNavigator, buildCanvasSemanticItems, type CanvasSemanticItem, type CanvasSemanticSource, type CanvasSemanticTarget } from "./CanvasSemanticNavigator.js"
-import { AudioRecordSpace, CAMERA_ANGLE_PARTS, CameraAngleSpace, createAudioRecorders, createMountedEditorKeys, CurveSpace, editorSpaceItems, latestCurveHistogram, NodeEditorSpaceOverlay, SaveTargetSpace, WebcamSpace, wiredEditorSummaries, type EditorSpaceItem, type EditorWires } from "./InNodeEditorSpaces.js"
+import { AudioRecordSpace, CAMERA_ANGLE_PARTS, CameraAngleSpace, createAudioRecorders, createMountedOverlayKeys, CurveSpace, editorSpaceItems, latestCurveHistogram, NodeEditorSpaceOverlay, SaveTargetSpace, WebcamSpace, wiredEditorSummaries, type EditorSpaceItem, type EditorWires } from "./InNodeEditorSpaces.js"
 import { Load3dSpace } from "./InNodeLoad3dSpace.js"
 import { ImageCompareSpace } from "./InNodeImageCompareSpace.js"
 import { TemporaryWireViewer, type TemporaryWireTarget } from "./TemporaryWireViewer.js"
@@ -879,9 +879,15 @@ export function CanvasHost(props: {
     { equals: sameStringKeys },
   );
   const detailedEditors = createMemo(() => settledEditorViewport().scale >= detailMinScale());
-  const mountedEditorKeys = createMountedEditorKeys(visibleEditorSpaceKeys, (key) =>
-    detailedEditors() && editorSpaceByKey().get(key)?.row.viewId === "core.imageCompare",
-  );
+  // A short reversal can reuse a decoder. A jump to another region should release it.
+  const panMargin = 512;
+  const mountedEditorKeys = createMountedOverlayKeys(visibleEditorSpaceKeys, (key) => {
+    const item = editorSpaceByKey().get(key);
+    if (!detailedEditors() || !item) return false;
+    if (item.row.viewId === "core.imageCompare") return true;
+    return (item.row.viewId === "core.trim" || item.row.viewId === "core.crop") &&
+      mediaScreenRect(item.node, item.space, settledEditorViewport(), canvasClientRect(), item.paintScale, panMargin) !== undefined;
+  }, 3);
   // 3D views pressed while still, most recent first: each takes a live place ahead of the views by distance.
   const [wokenModelViews, setWokenModelViews] = createSolidSignal<
     readonly string[]
@@ -1072,6 +1078,11 @@ export function CanvasHost(props: {
     [],
     { equals: sameStringKeys },
   );
+  const mountedMediaIds = createMountedOverlayKeys(visibleMediaPreviewIds, (id) => {
+    const item = mediaPreviewById().get(id);
+    return detailedEditors() && item?.media.kind === "video" && !item.loading && item.opacity > 0 &&
+      mediaScreenRect(item.node, item.preview, settledEditorViewport(), canvasClientRect(), item.paintScale, panMargin) !== undefined;
+  }, 2);
   const valuePreviewById = createMemo(
     () => new Map(valuePreviews().map((item) => [item.id, livePreview(item)])),
   );
@@ -14787,7 +14798,7 @@ export function CanvasHost(props: {
           />
         )}
       </Show>
-      <For each={visibleMediaPreviewIds()}>
+      <For each={mountedMediaIds()}>
         {(id) => {
           const item = () => mediaPreviewById().get(id);
           const playbackScope = () => playbackScopeFor(id);
@@ -14807,6 +14818,7 @@ export function CanvasHost(props: {
                   editorViewport(),
                   canvasClientRect(),
                   current.paintScale,
+                  current.media.kind === "video" && !current.loading ? panMargin : 0,
                 );
           };
           const covers = createMemo(() => nodeCovers(id), [], {
@@ -14845,6 +14857,7 @@ export function CanvasHost(props: {
                     <NodeMediaOverlay
                       showAsset={props.showAsset}
                       ownerId={id}
+                      offscreen={!visibleMediaPreviewIds().includes(id)}
                       media={
                         currentItem().media as NodePreview & {
                           readonly kind: "video" | "audio";
@@ -15992,6 +16005,11 @@ export function CanvasHost(props: {
                   ? {
                       fallbackSrc: assetRenditionUrl(url, "video"),
                       local: localVideoWindow(facts, media, source.edits),
+                      // Only the editor can trade sub-frame audio alignment for immediate playback.
+                      editorClock: facts.unevenFrames === 0 && facts.startTime === 0 && facts.tickRate && facts.duration
+                        && source.edits.every(edit => edit.kind === "trim" || edit.kind === "crop")
+                        ? { ticks: facts.tickRate, duration: facts.duration, width: facts.width, height: facts.height }
+                        : undefined,
                       file: fileVideoSource(url, source.asset.mediaType, file.transport, file.signal),
                       inspection: fileVideoInspection(
                         {
@@ -16402,6 +16420,7 @@ export function CanvasHost(props: {
             };
           };
           const keepPicture = () => {
+            if (item()?.row.viewId === "core.trim" || item()?.row.viewId === "core.crop") return true;
             if (item()?.row.viewId !== "core.imageCompare") return false;
             const { image_a, image_b } = comparisonFrames();
             return ![image_a, image_b].some((frames: readonly CompareFrame[]) => frames[0]?.audio);

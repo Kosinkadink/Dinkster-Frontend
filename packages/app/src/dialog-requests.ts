@@ -174,7 +174,7 @@ export function installAssetConsent(p: {
     let owner: AssetConsentRequest
     unsubscribeModels?.()
     const exact = transfers ? (p.modelReferences ?? []).flatMap((requirement) => {
-      const missing = requirement.asset && assets.find((asset) => asset.digest === requirement.asset!.digest)
+      const missing = requirement.asset && assets.find((asset) => !asset.worker && asset.digest === requirement.asset!.digest)
       return missing ? [missing.sources.length ? { ...requirement, sources: missing.sources } : requirement] : []
     }) : []
     const keys = new Set<string>()
@@ -184,8 +184,8 @@ export function installAssetConsent(p: {
       keys.add(key)
       return true
     })
-    const remainingAssets = assets.filter((asset) => !exact.some((requirement) => requirement.asset?.digest === asset.digest))
-    if (requirements.length === 0 && result && 'assetsMissing' in result && p.result) {
+    const remainingAssets = assets.filter((asset) => asset.worker || !exact.some((requirement) => requirement.asset?.digest === asset.digest))
+    if (requirements.length === 0 && !remainingAssets.some(asset => asset.worker) && result && 'assetsMissing' in result && p.result) {
       clearIfOwned()
       p.onRejected(result.diagnostics)
       settle()

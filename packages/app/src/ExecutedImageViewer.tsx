@@ -1,7 +1,7 @@
 import { formatMediaDimensions } from './media-dimensions.js'
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { productGeometry } from '@dinkster/ui'
-import { assetRenditionUrl, fetchMediaBlob, type ConnectionStatus, type DinksterConnection, type ExecutionState, type SchemaRegistry } from '@dinkster/client'
+import { assetRenditionUrl, fetchMediaBlob, type ConnectionStatus, type DinksterConnection, type ExecutionState, type SchemaRegistry, type ThumbnailSize } from '@dinkster/client'
 import { savedAssetViews } from './asset-content.js'
 import { documentIdentityOf, documentResolver, t } from '@dinkster/core'
 import { COMPARISON_A, COMPARISON_B } from '@dinkster/core/display-tokens'
@@ -17,7 +17,7 @@ import { MediaInfo } from './MediaInfo.js'
 import SquareSplitHorizontal from 'lucide-solid/icons/square-split-horizontal'
 import X from 'lucide-solid/icons/x'
 import type { LucideIcon } from 'lucide-solid'
-import type { NodePreview } from '@dinkster/canvas'
+import { trackControlKey, wheelZoomFactor, type NodePreview } from '@dinkster/canvas'
 import { resolveNodeOccurrence } from './problem-display.js'
 import { ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { executedImageLabel, isPlayableMedia, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
@@ -89,7 +89,8 @@ const clamp = (value: number, count: number): number => Math.max(0, Math.min(Mat
 export function ViewerImage(props: {
   readonly image: ExecutedImage
   readonly place?: 'run' | 'collection'
-  readonly rendition?: 'bytes' | 'thumbnail'
+  readonly thumbnail?: ThumbnailSize | undefined
+  readonly dragSource?: string
   readonly alt: string
   readonly fit?: boolean
   /** Draws the transparency checker behind the picture. */
@@ -124,10 +125,10 @@ export function ViewerImage(props: {
     const load = async () => {
       if (controller.signal.aborted) return
       const result = image.asset !== undefined
-        ? await image.asset.blob(controller.signal, props.rendition ?? (image.mediaType.startsWith('video/') ? 'thumbnail' : 'bytes')).then(async (blob) => blob
+        ? await image.asset.blob(controller.signal, props.thumbnail || image.mediaType.startsWith('video/') ? 'thumbnail' : 'bytes').then(async (blob) => blob
           ? { available: true as const, bytes: await blob.arrayBuffer(), mime: !blob.type || blob.type === 'application/octet-stream' ? image.mediaType : blob.type }
           : undefined)
-        : await image.load?.(controller.signal)
+        : await image.load?.(controller.signal, props.thumbnail)
       if (controller.signal.aborted || image.asset?.current() === false) return
       if (result === undefined) { props.onError(); return }
       if (!result.available) { props.onError(`${result.reason}: ${result.error}`); return }
@@ -152,7 +153,7 @@ export function ViewerImage(props: {
     <Show when={!ready()}><span class="output-image-pending" aria-hidden="true" /></Show>
     <Show when={url()}>
       <ProductImage place={props.place ?? 'viewer'} src={url()} alt={props.alt} fit={props.fit} checker={props.checker} placement={props.placement}
-        loading="eager" draggable fallback={<></>}
+        loading="eager" draggable dragSource={props.dragSource ?? (props.thumbnail ? props.image.url : undefined)} fallback={<></>}
         onLoad={(event) => { setReady(true); props.onLoad?.(event.currentTarget) }} onError={() => props.onError()} />
     </Show>
     <Show when={color()}>{(label) => <span class="output-preview-color">{message('preview.displayColor', { color: label() })}</span>}</Show>
@@ -637,9 +638,6 @@ export function ResultStrip(props: {
   readonly shown: number
   readonly compared?: { readonly a: number; readonly b: number } | undefined
   readonly title?: (image: ExecutedImage) => string
-  readonly failure?: (image: ExecutedImage) => string | undefined
-  readonly onLoad?: (image: ExecutedImage, element: HTMLImageElement) => void
-  readonly onError?: (image: ExecutedImage, message?: string) => void
   readonly onChoose: (index: number) => void
 }) {
   const message = useAppMessage()
@@ -711,6 +709,7 @@ export function ResultStrip(props: {
             equals: (a, b) => a?.key === b?.key && a?.asset === b?.asset && (a?.asset !== undefined || a?.url === b?.url),
           })
           const [fallback, setFallback] = createSolidSignal<string>()
+          const [failed, setFailed] = createSolidSignal<ExecutedImage>()
           const tile = createMemo<ExecutedImage>(() => {
             const item = image()!
             if (props.compact && item?.load && fallback() !== item.key) {
@@ -733,13 +732,12 @@ export function ResultStrip(props: {
                 data-mark={mark()}
                 onClick={() => props.onChoose(index)}>
                 <Show when={kindOf(item().mediaType) === 'picture'} fallback={<ProductIcon icon={kindIcon(kindOf(item().mediaType))} />}>
-                  <Show when={!props.failure?.(item())} fallback={<ProductImageUnavailable />}>
-                    <ViewerImage image={tile()} rendition={props.compact && tile() !== item() ? 'thumbnail' : 'bytes'} alt="" checker onLoad={(element) => {
+                  <Show when={failed() !== item()} fallback={<ProductImageUnavailable />}>
+                    <ViewerImage image={tile()} thumbnail={fallback() === item().key ? undefined : 128} dragSource={item().url} alt="" checker onLoad={(element) => {
                       if (props.compact && tile().load) rememberStripThumbnail(props.imageAt, item().key, element)
-                      props.onLoad?.(item(), element)
-                    }} onError={(reason) => {
+                    }} onError={() => {
                       if (tile() !== item()) setFallback(item().key)
-                      else props.onError?.(item(), reason)
+                      else setFailed(item())
                     }} />
                   </Show>
                 </Show>
@@ -938,6 +936,8 @@ export function ViewerBody(props: ViewerResults & {
   const zoomLabel = () => { const value = zoom(); return value === 'fit' ? message('viewer.zoom.fit') : `${Math.round(value * 100)}%` }
 
   // The wheel zooms around the pointer; a drag moves the picture.
+  const controlKey = trackControlKey(window)
+  onCleanup(controlKey.dispose)
   const paneScale = (pane: HTMLElement, image: ExecutedImage | undefined): number | undefined => {
     const natural = image === undefined ? undefined : sizes().get(image.key)
     if (natural === undefined) return undefined
@@ -951,7 +951,8 @@ export function ViewerBody(props: ViewerResults & {
     const before = paneScale(pane, image)
     if (before === undefined || !(before > 0)) return
     event.preventDefault()
-    const after = Math.max(0.02, Math.min(32, before * Math.exp(-event.deltaY * 0.0015)))
+    const factor = wheelZoomFactor({ deltaY: event.deltaY, deltaMode: event.deltaMode, ctrlKey: event.ctrlKey, controlKeyDown: controlKey.isDown() }, 0.0015)
+    const after = Math.max(0.02, Math.min(32, before * factor))
     const rect = pane.getBoundingClientRect()
     const cx = event.clientX - (rect.left + rect.width / 2)
     const cy = event.clientY - (rect.top + rect.height / 2)
@@ -1114,7 +1115,7 @@ export function ViewerBody(props: ViewerResults & {
       <Show when={count() > 1}>
         <ResultStrip count={count()} imageAt={imageAt} shown={index()} title={title}
           compared={compare() === undefined ? undefined : { a: index(), b: compare()!.b }}
-          failure={failure} onLoad={recordSize} onError={(image, reason) => markFailed(image, reason)} onChoose={choose} />
+          onChoose={choose} />
       </Show>
     </div>
   )

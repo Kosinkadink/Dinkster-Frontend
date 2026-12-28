@@ -15,7 +15,7 @@ runs:
         echo "display=$display" >> "$GITHUB_OUTPUT"
         echo "snapshot=$snapshot" >> "$GITHUB_OUTPUT"
         echo "key=vulkan-$ID-$VERSION_ID-$(dpkg --print-architecture)-mesa-$mesa-display-$display" >> "$GITHUB_OUTPUT"
-    - uses: actions/cache@v4
+    - uses: actions/cache@v5
       id: downloads
       with:
         path: |

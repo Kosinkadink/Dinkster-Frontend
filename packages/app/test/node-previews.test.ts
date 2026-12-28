@@ -448,6 +448,24 @@ it('defers the original when Frames keeps the whole clip and keeps a changed win
   } finally { l.dispose(); vi.unstubAllGlobals() }
 })
 
+it('plays a long Trim on the original clock past the encoded preview limit', async () => {
+  const loader = createPreviewLoader({
+    assetUrlForExecution: () => '', assetUrlForInput: mediaUrl,
+    inputVideoAvailable: async () => true,
+    fileFacts: async () => ({ width: 1920, height: 1080, frames: 44817, fps: 30, duration: 1493.9, nativeClock: 1 }),
+    onDecoded: () => {},
+  })
+  try {
+    const output = loader.inputAssetSource!('clip', 'video/mp4', 'video', [
+      { kind: 'trim', unit: 'time', start: 417.87, length: 272.23 },
+    ])!
+    await expect(output.load()).resolves.toMatchObject({
+      videoSource: { local: { window: { offset: 417.87, duration: 272.23, firstPicture: expect.closeTo(0.03) } } },
+      videoInspection: { duration: 272.23, frameCount: 8166 },
+    })
+  } finally { loader.dispose() }
+})
+
 it('leaves an uncomputable before-run trim empty instead of marking its source unavailable', async () => {
   const l = createPreviewLoader({
     assetUrlForExecution: () => '/asset',
@@ -1049,6 +1067,37 @@ describe('peekSource negative cache', () => {
         expect(source.imageBatch?.count).toBe(6)
         expect(source.imageBatch?.imageAt(index)).toMatchObject({ listPath: [item], batchIndex: batch })
       }
+    } finally { l.dispose(); vi.unstubAllGlobals() }
+  })
+
+  it('loads bounded canvas and strip pictures but opens and saves the selected original', async () => {
+    const reads: string[] = []
+    const client = new DinksterValuesClient({ baseUrl: 'http://owner', clientId: 'client', fetchFn: async (url) => {
+      const params = new URL(url).searchParams
+      const kind = params.get('rendition')
+      if (!kind) return Response.json({ available: true,
+        descriptor: { typeId: 'IMAGE', fingerprint: 'fp', meta: { shape: [3, 1080, 1920, 3] } },
+        renditions: [{ kind: 'png', mime: 'image/png', default: true, parameters: ['batch'] },
+          { kind: 'thumbnail', mime: 'image/png', parameters: ['batch', 'size'] }],
+      })
+      reads.push([kind, params.get('batch'), params.get('size')].join(':'))
+      return new Response(kind, { headers: { 'Content-Type': 'image/png', 'X-Dinkster-Fingerprint': 'fp', 'X-Dinkster-Rendition': kind } })
+    } })
+    const l = loader()
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 512, height: 288 })))
+    try {
+      const signal = new AbortController().signal
+      const first = l.peekSource(client, exec({}), candidates, 'scene', 2)!
+      l.resolve(first); await flush(); await flush()
+      const image = first.imageBatch!.imageAt(1)
+      await image.load!(signal, 128)
+      const second = l.peekSource(client, exec({}), candidates, 'scene', 1)!
+      l.resolve(second); await flush(); await flush()
+      expect(l.resolve(first)).toMatchObject({ width: 1920, height: 1080 })
+      expect(reads).toEqual(['thumbnail:2:512', 'thumbnail:1:128', 'thumbnail:1:512'])
+      expect(await (await l.resolve(first)!.download!.load!(signal)).text()).toBe('png')
+      await image.load!(signal)
+      expect(reads.slice(3)).toEqual(['png:2:', 'png:1:'])
     } finally { l.dispose(); vi.unstubAllGlobals() }
   })
 

@@ -33,10 +33,19 @@
 .projects-page-first-run { flex: 1; height: 100%; min-height: 0; padding: var(--dinkster-space-24); overflow: auto; }
 .projects-page-content { flex: 1; min-height: 0; }
 .projects-page-detail { display: flex; flex-direction: column; gap: var(--dinkster-space-24); }
+.projects-page-detail .dinkster-project-fact dd:has(> .dinkster-menu-anchor) { display: flex; flex-wrap: wrap; }
+@container project-detail (max-width: 760px) {
+  .projects-page-detail:not(.installations-page-detail) .dinkster-project-facts { grid-template-columns: minmax(0, 1fr); }
+}
+@container project-detail (max-width: 420px) {
+  .projects-page-detail .dinkster-project-header:has(.dinkster-projects-back) > .dinkster-actions { grid-column: 1 / -1; grid-row: 3; flex-wrap: wrap; }
+  .projects-page-detail .dinkster-project-fact dd:has(> .dinkster-menu-anchor) { grid-column: 1 / -1; }
+}
 .installations-page-detail:has(> .dinkster-panel-message) { gap: var(--dinkster-space-16); }
 /* Like Projects, the facts sit 16px under the header; here they are inside their loading region. */
 .installations-page-detail > .dinkster-project-header + .dinkster-page-load { margin-top: calc(-1 * var(--dinkster-space-8)); }
 .dinkster-projects-detail .setup-host { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: max-content; }
+.dinkster-projects-detail .setup-actions { padding-inline-end: var(--dinkster-scrollbar-size); }
 .dinkster-projects-detail .setup-host > :first-child { grid-row: 1; }
 .dinkster-project-header + .setup-host { margin-top: calc(-1 * var(--dinkster-space-8)); }
 @container project-detail (max-width: 640px) {

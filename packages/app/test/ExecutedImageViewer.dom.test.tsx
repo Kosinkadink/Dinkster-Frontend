@@ -180,6 +180,9 @@ describe('ExecutedImageViewer', () => {
       Object.defineProperties(image, { naturalWidth: { value: 1600 }, naturalHeight: { value: 1200 } })
       image.dispatchEvent(new Event('load'))
     }
+    const thumbnail = viewer.tiles()[0]!.querySelector('img')!
+    Object.defineProperties(thumbnail, { naturalWidth: { value: 128 }, naturalHeight: { value: 96 } })
+    thumbnail.dispatchEvent(new Event('load'))
     const picture = () => viewer.root.querySelector<HTMLImageElement>('.viewer-layer img')!
     // Fit leaves 16px on each side: 800 / 1600 and 600 / 1200 both give half size.
     expect(picture().style.width).toBe('800px')
@@ -208,6 +211,9 @@ describe('ExecutedImageViewer', () => {
 
   it('shows an explicit unavailable state when a picture fails to decode', () => {
     const viewer = mount()
+    viewer.tiles()[0]!.querySelector('img')!.dispatchEvent(new Event('error'))
+    expect(viewer.tiles()[0]!.querySelector('[aria-label="Image unavailable"]')).not.toBeNull()
+    expect(viewer.root.querySelector('.viewer-stage [role="alert"]')).toBeNull()
     viewer.root.querySelector('.viewer-layer img')!.dispatchEvent(new Event('error'))
     expect(viewer.root.querySelector('.viewer-stage [role="alert"]')?.textContent).toBe('Image unavailablea.png')
     viewer.dispose()

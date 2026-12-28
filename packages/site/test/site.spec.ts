@@ -71,6 +71,109 @@ async function open(
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
 }
 
+test('visible account choices send the selected ID and lock during checkout', async ({
+  page,
+}) => {
+  const model = structuredClone(profile)
+  model.screen.blocks = [
+    { t: 'h1', text: 'Billing' },
+    {
+      t: 'select',
+      kind: 'radio',
+      id: 'credit-pack',
+      label: 'Credit pack',
+      options: ['$20 in credits for $19', '$5 in credits for $5'],
+      values: ['credit_2000', 'credit_500'],
+      value: 'credit_500',
+    },
+    { t: 'button', text: 'Buy credits', press: 'opens' },
+  ]
+  await open(page, model)
+  const group = page.getByRole('radiogroup', { name: 'Credit pack' })
+  const selected = group.getByRole('radio', { name: '$5 in credits for $5' })
+  await expect(selected).toBeChecked()
+  await selected.press('ArrowLeft')
+  await expect(group.getByRole('radio').first()).toBeChecked()
+  expect(await page.evaluate('window.changed')).toEqual({
+    id: 'credit-pack',
+    value: 'credit_2000',
+  })
+  await page.getByRole('button', { name: 'Buy credits' }).click()
+  await expect(selected).toBeDisabled()
+  await page.evaluate('window.finish()')
+  await expect(selected).toBeEnabled()
+})
+
+test('the only sign-in method keeps Unlink disabled and aligned with Link', async ({
+  page,
+}) => {
+  const model = structuredClone(profile)
+  model.screen.id = 'account.security'
+  model.screen.blocks = [
+    { t: 'h1', text: 'Security' },
+    {
+      t: 'section',
+      text: 'Sign-in methods',
+      blocks: [
+        {
+          t: 'panel',
+          blocks: [
+            {
+              t: 'rows',
+              items: [
+                {
+                  label: 'Password',
+                  detail: 'Not set',
+                  actions: [{ text: 'Set by email' }],
+                },
+                {
+                  label: 'Google',
+                  detail: 'Linked',
+                  actions: [
+                    {
+                      text: 'Unlink',
+                      role: 'remove',
+                      providerName: 'google',
+                      disabled: 'Your only sign-in method',
+                    },
+                  ],
+                },
+                {
+                  label: 'GitHub',
+                  detail: 'Not linked',
+                  actions: [
+                    { text: 'Link', role: 'add', providerName: 'github' },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  ]
+  await open(page, model)
+  const unlink = page.getByRole('button', { name: 'Unlink' })
+  const link = page.getByRole('button', { name: 'Link', exact: true })
+  await expect(unlink).toBeDisabled()
+  await expect(link).toBeEnabled()
+  await expect(page.getByText('Only method')).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 720 })
+    await page
+      .locator('.dinkster-panel')
+      .first()
+      .screenshot({ path: `test-results/captures/methods-${width}.png` })
+    const right = (element: Element) => element.getBoundingClientRect().right
+    expect(await unlink.evaluate(right)).toBe(await link.evaluate(right))
+    const heights = await page
+      .locator('[data-account-row]')
+      .evaluateAll((rows) => rows.map((row) => row.clientHeight))
+    expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(2)
+  }
+})
+
 test('administration waits for answers and retains controls while refreshing', async ({ page }, testInfo) => {
   await page.clock.install()
   await page.clock.pauseAt(new Date())
@@ -89,7 +192,7 @@ test('administration waits for answers and retains controls while refreshing', a
   }))
   await page.goto('/admin-fixture')
   await expect(page.getByRole('heading', { name: 'Accounts', exact: true })).toBeVisible()
-  await expect(page.getByText('QA environment - test accounts and data. Not production.')).toBeVisible()
+  await expect(page.getByText('QA environment - test accounts and data.', { exact: true })).toBeVisible()
   await expect(page.getByText('No accounts yet')).toHaveCount(0)
   await page.clock.runFor(199)
   await expect(page.getByRole('status').filter({ hasText: 'Loading accounts' })).toHaveCount(0)

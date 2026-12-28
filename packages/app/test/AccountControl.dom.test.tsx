@@ -136,6 +136,31 @@ describe('account control', () => {
     view.dispose()
   })
 
+  it('retires the pending Desktop request before starting again after launch refusal', async () => {
+    vi.useFakeTimers()
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const view = mount(signedOut)
+    const native = vi.fn(async () => {
+      view.become({ ...signedOut, signIn: 'pending', machineSignIn: { computerName: 'desktop' } })
+      if (native.mock.calls.length === 1) throw new Error('Browser refused')
+    })
+    vi.stubGlobal('dinksterDesktop', { locale: vi.fn(), info: vi.fn(), openAccountSignIn: native })
+    await settle()
+    view.root.querySelector<HTMLButtonElement>('button[aria-label="Sign in"]')!.click()
+    await settle()
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="machine-sign-in"] button')]
+    buttons.find(button => button.textContent === 'Sign in again')!.click()
+    await settle()
+    expect(native.mock.calls).toEqual([[], []])
+    expect(view.connection.cancelAccountSignIn.mock.invocationCallOrder[0]).toBeLessThan(native.mock.invocationCallOrder[1]!)
+    expect(open).not.toHaveBeenCalled()
+    expect(view.connection.startAccountSignIn).not.toHaveBeenCalled()
+    buttons.find(button => button.textContent === 'Cancel')!.click()
+    await settle()
+    expect(view.connection.cancelAccountSignIn).toHaveBeenCalledTimes(2)
+    view.dispose()
+  })
+
   it('shows a machine sign-in code only after the person says the page asks for it', async () => {
     vi.useFakeTimers()
     const open = vi.spyOn(window, 'open').mockReturnValue(null)

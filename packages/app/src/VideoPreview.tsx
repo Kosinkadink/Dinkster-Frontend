@@ -398,6 +398,11 @@ export function VideoPreview(props: {
   }
   createEffect(on(local.error, cause => {
     if (!motion() || !cause || closing) return
+    // The encoded fallback only covers the first two minutes of an edit.
+    if ((inspection()?.duration ?? 0) > 120) {
+      setInspection({ ...inspection()!, duration: 120 })
+      if (position() >= 120) setPosition(0)
+    }
     setMotion(undefined)
     sourceRequest?.abort(); sourceDispose?.(); sourceDispose = undefined
     setBuffering(true)
@@ -645,7 +650,9 @@ export function VideoPreview(props: {
         const time = Math.max(0, result.frameTime)
         presentedTime = time
         // A buffering playback seek retains its destination until native decode settles.
-        if (!buffering() || !edited() || typeof selector === 'number') setPosition(time)
+        if (!buffering() || !edited() || typeof selector === 'number') {
+          setPosition(opening && playbackSource()?.local && result.frameIndex === 0 ? 0 : time)
+        }
         if (video && !edited()) video.currentTime = time
       }
       if (edited()) settle()

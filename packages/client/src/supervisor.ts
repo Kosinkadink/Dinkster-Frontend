@@ -20,6 +20,7 @@
  */
 import type { FetchLike } from './connection-contract.js'
 import { supervisorApi } from './routes/index.js'
+import type { ProjectInstallationChoice } from './routes/home.js'
 import { SUPERVISOR_ABSENT_STATUSES } from './routes/supervisor.js'
 import {
   fetchRequest,
@@ -372,18 +373,18 @@ export async function fetchSupervisorInstallations<T = {
   }
 }
 
-/** The installation the project opens in; `root` is null when it has none. */
+/** The machine-local run preference, including an unavailable remembered identity. */
 export async function fetchSupervisorProjectInstallation(
   project: string,
   options?: {
     readonly baseUrl?: string | undefined
     readonly fetchFn?: FetchLike | undefined
   },
-): Promise<{ readonly root: string | null; readonly installationId?: unknown }> {
+): Promise<ProjectInstallationChoice> {
   return supervisorApi(options?.baseUrl ?? '', options?.fetchFn).home.projectInstallation(project)
 }
 
-/** Choose the installation the project opens in, at the project's revision. */
+/** Remember a local run target without changing portable project history. */
 export async function putSupervisorProjectInstallation(
   project: string,
   body: { readonly root: string; readonly revision: number },
@@ -391,8 +392,8 @@ export async function putSupervisorProjectInstallation(
     readonly baseUrl?: string | undefined
     readonly fetchFn?: FetchLike | undefined
   },
-): Promise<void> {
-  await supervisorApi(options?.baseUrl ?? '', options?.fetchFn).home.setProjectInstallation(project, body)
+): Promise<ProjectInstallationChoice> {
+  return supervisorApi(options?.baseUrl ?? '', options?.fetchFn).home.setProjectInstallation(project, body)
 }
 
 /** Show the project's Files folder in this machine's file manager. */

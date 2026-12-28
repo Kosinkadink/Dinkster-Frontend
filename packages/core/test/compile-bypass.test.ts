@@ -164,6 +164,23 @@ const codesOf = (diags: readonly { code: string }[]): string[] => diags.map((d) 
 
 describe('bypass passthrough basics', () => {
 
+  it('rejects ambiguous execution overrides without reactivating authored bypasses', () => {
+    const setting = { ...schemaOf('Setting', [inp('a', IMAGE), inp('b', IMAGE), out('out', IMAGE)]),
+      isOutputNode: false, editorRole: 'execution.placement' }
+    const run = (mode: 'active' | 'bypassed') => compile({
+      ...input(docOf({
+        nodes: { a: { type: 'ISrc' }, b: { type: 'ISrc' }, setting: { type: 'Setting', mode }, sink: { type: 'ISink' } },
+        links: [[P('a', 'out'), P('setting', 'a')], [P('b', 'out'), P('setting', 'b')], [P('setting', 'out'), P('sink', 'in')]],
+      })),
+      resolve: type => type === 'Setting' ? setting : resolve(type),
+      executionBypass: 'local',
+    })
+    const active = run('active')
+    expect(!active.ok && codesOf(active.diagnostics)).toContain('compile.bypass.unsafeSetting')
+    const bypassed = run('bypassed')
+    expect(bypassed.ok && bypassed.artifact.prompt['sink']?.inputs['in']).toEqual(['a', 0])
+  })
+
   it('keeps a dead first structural route selected without fallback and warns', () => {
     const make = (deadMode: 'active' | 'muted') => docOf({
       nodes: {

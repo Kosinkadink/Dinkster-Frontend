@@ -74,6 +74,7 @@ export function NodeOverlayRoot(props: {
 export function NodeMediaOverlay(props: {
   readonly showAsset?: ShowAsset | undefined;
   readonly ownerId?: string;
+  readonly offscreen?: boolean;
   readonly media: NodePreview & { readonly kind: "video" | "audio" };
   readonly rect: EditorWorldRect;
   readonly scale: number;
@@ -223,6 +224,8 @@ export function NodeMediaOverlay(props: {
       onContextMenu={(event) => forwardNodeMenu(event, props.canvas)}
       data-node-id={props.ownerId}
       data-media-kind={props.media.kind}
+      inert={props.offscreen}
+      aria-hidden={props.offscreen || undefined}
       use:productGeometry={style()}
       onWheel={forwardWheel}
     >

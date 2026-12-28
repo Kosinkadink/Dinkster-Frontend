@@ -175,7 +175,10 @@ it('plays a contiguous crop without boundary pictures and inspects in the edited
     this.dispatchEvent(new Event('loadedmetadata'))
     this.dispatchEvent(new Event('loadeddata'))
   })
-  const request = vi.fn(async () => new Response(null, { status: 410 }))
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  const request = vi.fn(async () => new Response(new Uint8Array([32]), { headers: {
+    'Content-Type': 'image/png', 'X-Dinkster-Frame-Time': '1.28',
+  } }))
   const inspection = fileVideoInspection({ frames: 100, fps: 25, duration: 4 }, { url: '/edited.mp4', fetch: request })!
   const box = { x: 100, y: 0, width: 1080, height: 720 }
   const source = { src: '/source.mp4', sourceBox: box, fps: 25, sourceFps: 25, inspection,
@@ -199,7 +202,8 @@ it('plays a contiguous crop without boundary pictures and inspects in the edited
   expect(request).not.toHaveBeenCalled()
   native.currentTime = 3.25
   transport.step(1)
-  await vi.waitFor(() => expect(request).toHaveBeenCalled())
+  await vi.waitFor(() => expect(transport.position()).toBe(1.28))
+  expect(transport.frame()).toBe(32)
   expect(request).toHaveBeenCalledWith(expect.stringContaining('frame=1.25s'), expect.anything())
 })
 
@@ -251,6 +255,8 @@ it('maps original frame inspection to one native playable timeline and retains s
   expect(transport.ready()).toBe(false)
   await expect(transport.play()).rejects.toThrow('Edited video unavailable')
   expect(transport.playing()).toBe(false)
+  expect(transport.error()).toBeUndefined()
+  expect(transport.picture()?.image).toBe(original)
   expect(original.src).toContain('/original.mp4')
   unavailable = false
   await transport.play()
@@ -626,6 +632,8 @@ it('steps saved files with decoded positions instead of their average frame rate
   expect(video.currentTime).toBe(0.31)
   expect(video.paused).toBe(false)
   let native!: HTMLVideoElement
+  let presented!: VideoFrameRequestCallback
+  vi.spyOn(HTMLVideoElement.prototype, 'requestVideoFrameCallback').mockImplementation(callback => { presented = callback; return 0 })
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLVideoElement) {
     native = this
     Object.defineProperties(this, {
@@ -834,10 +842,39 @@ it('steps saved files with decoded positions instead of their average frame rate
     expect(native.paused).toBe(true)
     transport.setLoop(true)
     await transport.play()
+    presented(0, { mediaTime: 0.31 } as VideoFrameCallbackMetadata)
+    expect(transport.display()).toBe(0.31)
     native.currentTime = 0.36
     await vi.advanceTimersByTimeAsync(51)
     expect(native.currentTime).toBe(0.08)
     expect(native.paused).toBe(false)
+    // The browser reports a rounded clock while finishing the wrap. Another
+    // seek here would restart decoding before the next picture can advance.
+    native.currentTime = 0.079
+    native.dispatchEvent(new Event('timeupdate'))
+    native.dispatchEvent(new Event('seeked'))
+    expect(native.currentTime).toBe(0.079)
+    expect(transport.position()).toBe(0.08)
+    expect(transport.display()).toBe(0.08)
+    // A completed seek can leave the decoder waiting with the next frame buffered.
+    Object.defineProperty(native, 'buffered', { configurable: true, value: { length: 1, start: () => 0, end: () => 0.96 } })
+    const seeks = vi.spyOn(native, 'currentTime', 'set')
+    for (let wrap = 0; wrap < 2; wrap++) {
+      native.currentTime = 0.36
+      native.dispatchEvent(new Event('timeupdate'))
+      native.dispatchEvent(new Event('seeked'))
+      seeks.mockClear()
+      native.dispatchEvent(new Event('waiting'))
+      await vi.advanceTimersByTimeAsync(250)
+      expect(seeks).toHaveBeenCalledWith(0.08)
+      native.dispatchEvent(new Event('waiting'))
+      await vi.advanceTimersByTimeAsync(250)
+      expect(seeks).toHaveBeenCalledTimes(1)
+    }
+    seeks.mockRestore()
+    native.currentTime = 0.14
+    native.dispatchEvent(new Event('timeupdate'))
+    expect(transport.position()).toBe(0.14)
     transport.pause()
   } finally { vi.useRealTimers() }
   lastFrame = undefined
