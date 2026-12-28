@@ -40,6 +40,7 @@ export function HomeSetup() {
   const [busy, setBusy] = createSignal(false)
   const [wrongOwner, setWrongOwner] = createSignal(false)
   const [problem, setProblem] = createSignal<string>()
+  const [launchFailure, setLaunchFailure] = createSignal<'visible' | 'dismissed'>()
   const [toast, setToast] = createSignal<{ message: string }>()
   const [confirm, setConfirm] = createSignal<{ label: string; notice: string; body: HomeSetupWrite }>()
   const [name, setName] = createSignal('')
@@ -128,7 +129,13 @@ export function HomeSetup() {
     try {
       if (write) {
         if (write === 'sign-in') {
-          if (signIn) await signIn()
+          // Desktop can create the pending request before the browser refuses to open.
+          try {
+            if (signIn) await signIn()
+            setLaunchFailure(undefined)
+          } catch {
+            setLaunchFailure('visible')
+          }
         } else {
           const answer = await mutation.run(() => api.homeSetup(write, signal))
           if (answer.ok !== true) throw new Error('Home setup refused')
@@ -139,6 +146,10 @@ export function HomeSetup() {
         cacheable: () => false,
       })()
       signal.throwIfAborted()
+      if (!next.status.pending) {
+        if (write === 'sign-in' && launchFailure() && !next.status.signedIn) setProblem(message('homeSetup.failed'))
+        setLaunchFailure(undefined)
+      }
       setState(next)
       setName('')
       setUid(next.allowed?.uid ?? '')
@@ -245,7 +256,14 @@ export function HomeSetup() {
           {({ status, projects, allowed, workflows, grants }) => (
             <Switch>
               <Match when={status.pending}>
-                <p class="dinkster-description">{message('shell.account.finishInBrowser')}</p>
+                <Show when={launchFailure() === 'visible'}>
+                  <ProductErrorBanner onDismiss={() => setLaunchFailure('dismissed')}>
+                    {message('homeSetup.launchFailed')}
+                  </ProductErrorBanner>
+                </Show>
+                <Show when={!launchFailure()}>
+                  <p class="dinkster-description">{message('shell.account.finishInBrowser')}</p>
+                </Show>
                 <div>
                   <ProductButton disabled={busy()} onClick={() => void refresh({ operation: 'sign-out' })}>
                     {message('shell.account.cancelSignIn')}

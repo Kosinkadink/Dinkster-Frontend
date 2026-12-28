@@ -30,7 +30,13 @@ test('Home setup uses only operator metadata and retires stale approval without 
   let stale = true
   let wrongOwner = false
   let offline = false
-  await page.exposeFunction('startOperator', () => { state.pending = true })
+  let launches = 0
+  let pendingReads = 0
+  let statusUnavailable = false
+  await page.exposeFunction('startOperator', () => {
+    state.pending = true
+    if (++launches === 1) throw new Error('Browser refused')
+  })
   await page.addInitScript(() => Object.assign(window, { dinksterDesktop: { signInHomeSetup: () => Reflect.get(window, 'startOperator')() } }))
   await page.route(/\/(api|supervisor)\//, route => {
     const request = route.request()
@@ -44,7 +50,10 @@ test('Home setup uses only operator metadata and retires stale approval without 
     if (wrongOwner && body.operation === 'status') return route.fulfill({ status: 403, json: { error: 'home-owner-required' } })
     if (offline && body.operation === 'projects') return route.fulfill({ status: 409, json: { error: 'home-setup-changed' } })
     switch (body.operation) {
-      case 'status': return route.fulfill({ json: state.signedIn ? state : { ...state, enrollment: null, allowedUid: null, approved: null } })
+      case 'status':
+        if (statusUnavailable) return route.fulfill({ status: 503, json: { error: 'home-setup-unavailable' } })
+        if (state.pending) pendingReads++
+        return route.fulfill({ json: state.signedIn ? state : { ...state, enrollment: null, allowedUid: null, approved: null } })
       case 'projects': return route.fulfill({ json: { projects: [{ ...project, name: 'Film' }] } })
       case 'workflows':
         expect(body).toEqual({ operation: 'workflows', ...project })
@@ -88,11 +97,24 @@ test('Home setup uses only operator metadata and retires stale approval without 
   await capture('sign-in')
   await button('Sign in').click()
   await expect(button('Cancel sign-in')).toBeVisible()
-  await capture('pending')
+  await expect.poll(() => pendingReads).toBeGreaterThan(1)
+  await expect(page.getByRole('alert')).toContainText('Cancel sign-in')
+  await capture('launch-refused')
+  statusUnavailable = true
+  await button('Refresh').click()
+  await expect(page.getByRole('alert')).toContainText('Home is unavailable')
+  await expect(button('Sign in')).toHaveCount(0)
+  await capture('status-unavailable')
+  statusUnavailable = false
+  await button('Refresh').click()
+  await expect(page.getByRole('alert')).toContainText('Cancel sign-in')
+  expect(launches).toBe(1)
   await button('Cancel sign-in').click()
   await expect(button('Sign in')).toBeVisible()
   await button('Sign in').click()
   await expect(button('Cancel sign-in')).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await capture('pending')
   state.pending = false; state.signedIn = true
   await expect(button('Enable remote access')).toBeVisible()
   expect(writes).toEqual([{ operation: 'sign-out' }])

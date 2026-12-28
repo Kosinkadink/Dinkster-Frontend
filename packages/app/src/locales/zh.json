@@ -1040,6 +1040,7 @@
   "log.scope.app": "应用",
   "homeSetup.title": "Home 访问权限",
   "homeSetup.openFailed": "无法打开 Home 访问权限。请检查此 Home 是否正在运行，然后重试。",
+  "homeSetup.launchFailed": "无法打开浏览器。请取消登录后重试。",
   "homeSetup.desktop": "请从 Dinkster 桌面版打开 Home 访问权限并登录。",
   "homeSetup.empty": "此项目中没有可用的已保存工作流。",
   "homeSetup.waiting": "选择已保存的修订版以查看其输出和运行目标。",
