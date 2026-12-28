@@ -196,7 +196,7 @@ export function MachineSignInDialog(props: { readonly session: AccountSession })
         }>
           <ProductPanel fill="quiet">
             <Show when={props.session.signInCode()?.code} fallback={<>
-              <p class="machine-sign-in-text">{message('shell.account.finishInBrowser')}</p>
+              <p class="machine-sign-in-text">{desktopBridge()?.openAccountSignIn ? message('shell.account.finishInDesktopBrowser') : message('shell.account.finishInBrowser')}</p>
               <span><ProductButton density="panel" icon={KeyRound} onClick={() => props.session.requestSignInCode()}>{message('shell.account.pageAsksForCode')}</ProductButton></span>
               <Show when={props.session.signInCode()?.failed}>
                 <p class="dinkster-field-error" role="alert"><ProductIcon icon={CircleAlert} />{message('shell.account.codeFailed')}</p>
