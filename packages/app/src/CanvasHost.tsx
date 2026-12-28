@@ -3196,8 +3196,7 @@ export function CanvasHost(props: {
       // Visible world rect from the live camera: omitted while the canvas
       // has no layout yet (zero CSS size would broadcast a degenerate rect).
       const vp = renderer.getViewport();
-      const cw = canvasEl.clientWidth;
-      const ch = canvasEl.clientHeight;
+      const { width: cw, height: ch } = canvasClientRect();
       const view =
         cw > 0 && ch > 0 && vp.scale > 0
           ? {
@@ -13207,12 +13206,12 @@ export function CanvasHost(props: {
     // pointerWorld is declared with the presence egress block above (the
     // controller's selection callback and these handlers share it).
     const rememberPointer = (e: PointerEvent): void => {
-      const rect = canvasEl.getBoundingClientRect();
+      const rect = canvasClientRect();
       if (
         e.clientX < rect.left ||
-        e.clientX > rect.right ||
+        e.clientX > rect.left + rect.width ||
         e.clientY < rect.top ||
-        e.clientY > rect.bottom
+        e.clientY > rect.top + rect.height
       ) {
         pointerWorld = undefined;
       } else {
