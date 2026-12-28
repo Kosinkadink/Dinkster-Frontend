@@ -1040,6 +1040,7 @@
   "log.scope.app": "App",
   "homeSetup.title": "Home access",
   "homeSetup.openFailed": "Could not open Home access. Check that this Home is running and try again.",
+  "homeSetup.launchFailed": "Could not open the browser. Cancel sign-in and try again.",
   "homeSetup.desktop": "Open Home access from Dinkster Desktop to sign in.",
   "homeSetup.empty": "No saved workflows are available in this project.",
   "homeSetup.waiting": "Choose a saved revision to review its output and run targets.",
