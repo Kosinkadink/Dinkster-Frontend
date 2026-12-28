@@ -33,6 +33,7 @@ export const ENGINE_ROUTES = {
     docAsset: { method: 'GET', path: '/api/packs/{packId}/docs/assets/{digest}' },
     docPage: { method: 'GET', path: '/api/packs/{packId}/docs/pages/{digest}' },
     docs: { method: 'GET', path: '/api/docs' },
+    estimate: { method: 'GET', path: '/api/nodes/estimate' },
     extensionSnapshot: { method: 'GET', path: '/api/extensions/snapshot' },
     locale: { method: 'GET', path: '/api/packs/{packId}/locales/{digest}' },
     nodes: { method: 'GET', path: '/api/nodes' },

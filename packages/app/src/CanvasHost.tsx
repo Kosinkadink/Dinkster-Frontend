@@ -9,6 +9,7 @@ import { editorUnfoldedByDefault, memberSpans, type WireStyle } from "@dinkster/
 import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type BlueprintFailure, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag } from "@dinkster/client"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
 import { resultBadge } from "./data-lens.js"
+import { createNodePrices } from "./node-prices.js"
 import { executionAtIterations } from "./region-iteration.js"
 import { buttonKey, type ButtonPlace, type ButtonState } from "./button-presses.js"
 import { canvasMeasures } from "./canvas-measures.js"
@@ -10369,6 +10370,8 @@ export function CanvasHost(props: {
       refreshSceneOverlays(tab);
     };
     let refreshProgress: ReturnType<typeof runningOverlayUpdates> | undefined;
+    const prices = createNodePrices(() => renderer.scheduleBeforePaint(refreshPreviews));
+    onCleanup(prices.dispose);
     function refreshSceneOverlays(tab: Tab | undefined): void {
       refreshProgress = undefined;
       closureRead = liveRead = NOT_READ;
@@ -10381,6 +10384,7 @@ export function CanvasHost(props: {
         return;
       deferredPeeks.clear();
       if (!tab) {
+        prices.clear();
         displayCompanionWorker.dispose();
         executedPreviews.clear();
         previewOwner = undefined;
@@ -10594,6 +10598,7 @@ export function CanvasHost(props: {
         props.app.settings.get<boolean>("execution.mirrorPreviews") === true;
       const displayBackend = props.app.backendForTab(tab);
       const fileFacts = frozen ? undefined : displayBackend.fileFacts;
+      const estimates = prices.begin(displayBackend.connection, tab.store.doc, gid, renderer.getDesignTokens().colors.title);
       const model = deriveSceneOverlays({
         scene,
         companionSources: (def, path, defaults, producerValue) => {
@@ -10714,6 +10719,7 @@ export function CanvasHost(props: {
           exec === undefined ? undefined : dismissedLogTabs().get(exec.key),
         rowProblems: projectedProblems.rows,
         resolveSchema: reg?.resolve,
+        price: frozen ? undefined : estimates.price,
         mirrorPreviews: props.app.settings.get<boolean>(
           "execution.mirrorPreviews",
         ),
@@ -10727,6 +10733,7 @@ export function CanvasHost(props: {
         values,
         typeDisplayNames: reg?.typeDisplayNames,
       });
+      estimates.finish();
 
       nodeProblems = model.nodeProblems;
       renderer.setNodeStates(model.states);

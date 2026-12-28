@@ -33,6 +33,7 @@ import {
   UNAVAILABLE_BADGE,
   type CompanionMap,
   type NodeBadge,
+  type SceneNode,
   type NodeOutputText,
   type NodePreview,
   type OutputTextMap,
@@ -959,6 +960,7 @@ export function deriveSceneOverlays(args: {
    */
   readonly runChanged?: (sceneNodeId: string, runtimeIds: readonly string[]) => boolean
   readonly resolveSchema: ((type: string) => NodeSchema | undefined) | undefined
+  readonly price?: ((node: SceneNode, schema: NodeSchema) => NodeBadge | undefined) | undefined
   /**
    * Locally evaluate schema-declared expression mirrors and display the
    * results as companion estimates (execution.mirrorPreviews setting).
@@ -1315,6 +1317,8 @@ export function deriveSceneOverlays(args: {
   for (const n of scene.nodes) {
     const list: NodeBadge[] = []
     const s = n.isSubgraph ? undefined : args.resolveSchema?.(n.node.type)
+    const price = s && args.price?.(n, s)
+    if (price) list.push(price)
     // Bottom lane, left to right: error, warning, info. The error tab is the
     // ONE visual for the job error report (rider on Dinkster #368: errors are
     // never a log level); dismissal hides it for this run only.

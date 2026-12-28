@@ -1,0 +1,107 @@
+import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
+
+test('partner labels follow the selected resolution without running a job or reusing a stale price', async ({ page, baseURL }) => {
+  const image = 'dinkster.remote.nanobanana3.image'
+  const video = 'dinkster.remote.kling45.video'
+  const combo = { kind: 'concrete', types: ['COMBO'] }
+  const generation = (displayName: string, options: string[], output: string) => ({
+    displayName, pack: 'remote', version: 1, idempotent: false, ioBound: true,
+    body: [
+      { kind: 'input', id: 'prompt', type: { kind: 'concrete', types: ['STRING'] }, widget: { type: 'STRING', multiline: true } },
+      { kind: 'input', id: 'resolution', type: combo, default: options[0], widget: { type: 'COMBO', options } },
+      { kind: 'output', id: output, type: { kind: 'asset', element: { kind: 'concrete', types: [output.toUpperCase()] } } },
+    ],
+  })
+  const unexpected: string[] = []
+  const reads: string[] = []
+  let rate: string | null = '4800000'
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route(url => /^https?:$/.test(url.protocol) && url.origin !== new URL(baseURL!).origin, route => {
+    unexpected.push(route.request().url())
+    return route.abort()
+  })
+  await page.route('https://registry.dinkster.org/static/replacements/index.json', route => route.fulfill({ status: 404 }))
+  await page.route('/supervisor/**', route => route.fulfill({ status: 404 }))
+  await page.route('/api/**', route => route.fulfill({ status: 503 }))
+  await mockProjectPacks(page, ['remote'])
+  await page.route('/api/nodes*', route => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, packs: { remote: { displayName: 'Partner' } },
+    nodes: {
+      [image]: { ...generation('Nano Banana 3', ['1K', '2K', '4K'], 'image'), deprecation: { message: 'Old edition' } },
+      [video]: generation('Kling 4.5', ['480p', '1080p'], 'video'),
+      Source: { displayName: 'Resolution', body: [{ kind: 'output', id: 'value', type: combo }] },
+    },
+  } }))
+  await page.route('/api/nodes/estimate?*', async route => {
+    const request = route.request()
+    const query = new URL(request.url()).searchParams
+    const nodeType = query.get('nodeType')
+    const resolution = query.get('resolution')
+    expect(request.method()).toBe('GET')
+    expect(request.postData()).toBeNull()
+    expect([...query.keys()].sort()).toEqual(['nodeType', 'resolution', 'schemaVersion'])
+    expect(query.get('schemaVersion')).toBe('1')
+    reads.push(`${nodeType}:${resolution}`)
+    if (resolution === '2K') await held
+    const amountUc = nodeType === video ? '155000000' : resolution === '2K' ? '7200000' : rate
+    await route.fulfill({ json: { nodeType, schemaVersion: 1, settings: { resolution }, amountUc,
+      unavailableReason: amountUc === null ? 'not_listed' : null } })
+  })
+  page.on('request', request => {
+    if (/\/(jobs|project-runs|quotes|reservations|v1)\b/.test(request.url()) && request.method() !== 'GET') unexpected.push(request.url())
+  })
+  await page.setViewportSize({ width: 1600, height: 950 })
+  await page.goto('/')
+  await waitForWorkspaceReady(page, 3)
+  await page.evaluate(async ({ image, video }) => {
+    const app = window.__dinksterTest!.app
+    app.settings.set('execution.reviewUpgrades', true)
+    await app.openDocument({ nodes: [
+      { id: 1, type: image, pos: [100, 120], widgets_values: ['A sunset', '1K'] },
+      { id: 2, type: video, pos: [470, 120], widgets_values: ['Ocean waves', '1080p'] },
+      { id: 3, type: image, pos: [100, 520], widgets_values: ['Trees', '1K'] },
+      { id: 4, type: 'Source', pos: [470, 520] },
+    ], links: [] }, 'Estimates')
+  }, { image, video })
+  const label = (id = 'n1') => page.evaluate(id => window.__dinksterTest!.renderer!.getBadges()[id]?.find(b => b.id === 'core.price')?.glyph, id)
+  const select = (value: string) => page.evaluate(value => {
+    const tab = window.__dinksterTest!.app.activeTab()!
+    const result = tab.store.dispatch({ command: 'node.setValue', params: { graphId: tab.store.doc.root, nodeId: 'n1', inputId: 'resolution', value } })
+    if (!result.ok) throw Error(JSON.stringify(result.diagnostics))
+  }, value)
+  await expect.poll(label).toBe('$0.048 per image')
+  await expect.poll(() => label('n2')).toBe('$1.55 per video')
+  expect(await label('n3')).toBe('$0.048 per image')
+  expect(reads.sort()).toEqual([`${image}:1K`, `${video}:1080p`].sort())
+  await select('2K')
+  await expect.poll(() => reads.includes(`${image}:2K`)).toBe(true)
+  await expect.poll(label).toBe('Checking price...')
+  rate = '15000000'
+  await select('4K')
+  await expect.poll(label).toBe('$0.15 per image')
+  const old = page.waitForEvent('requestfinished', request => request.url().includes('resolution=2K'))
+  release()
+  await old
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  expect(await label()).toBe('$0.15 per image')
+  rate = '333334'
+  const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await refresh()
+  await expect.poll(label).toBe('$0.00333334/image')
+  rate = null
+  await refresh()
+  await expect.poll(label).toBe('Price unavailable')
+  const count = reads.length
+  await page.evaluate(() => {
+    const tab = window.__dinksterTest!.app.activeTab()!
+    const result = tab.store.dispatch({ command: 'link.connect', params: {
+      graphId: tab.store.doc.root, from: { node: 'n4', port: 'value' }, to: { node: 'n1', port: 'resolution' },
+    } })
+    if (!result.ok) throw Error(JSON.stringify(result.diagnostics))
+  })
+  await expect.poll(label).toBe('Price from input')
+  expect(reads).toHaveLength(count)
+  expect(unexpected).toEqual([])
+})
