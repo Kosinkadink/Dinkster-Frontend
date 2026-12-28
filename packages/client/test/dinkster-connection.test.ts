@@ -3912,6 +3912,24 @@ describe("local asset catalog and availability", () => {
     await expect(conn.listProjectOutputs("absent")).rejects.toThrow("404");
   });
 
+  it("rechecks Trash locally without retiring a signed project's preview on local refusal", async () => {
+    const trash = `trash:studio:${"b".repeat(32)}`;
+    let localAccess = false;
+    const { conn } = submitHarness((_url, init) => {
+      const { scope, digests } = JSON.parse(String(init?.body));
+      if (scope === "local" && !localAccess) return jsonResponse(403, { error: "capability-required" });
+      return jsonResponse(200, { assets: digests.map((digest: string) => ({ digest, status: "available" })) });
+    });
+    const removed = conn.assetAuthority.observe(trash);
+    const project = conn.assetAuthority.observe(digest).get();
+    conn.assetAuthority.refresh();
+    await vi.waitFor(() => expect(removed.get()).toBeUndefined());
+    expect(conn.assetAuthority.observe(digest).get()).toBe(project);
+    localAccess = true;
+    conn.assetAuthority.refresh(true);
+    await vi.waitFor(() => expect(removed.get()).toBeDefined());
+  });
+
   it("checks each exact digest once without project, names, acquisition or writes", async () => {
     const { conn, requests, reply } = harness();
     reply({
