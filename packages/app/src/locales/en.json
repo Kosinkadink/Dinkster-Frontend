@@ -3361,6 +3361,7 @@
   "shell.account.signInRequiresEngineMachine": "Sign in from the computer that runs Dinkster.",
   "shell.account.signInTitle": "Sign in",
   "shell.account.finishInBrowser": "Finish signing in on the Dinkster page that opened in your browser.",
+  "shell.account.finishInDesktopBrowser": "Finish signing in to Dinkster in your browser. If the page didn't open or you closed it, choose Sign in again to start a new request.",
   "shell.account.pageAsksForCode": "The page asks for a code",
   "shell.account.codeFailed": "Could not get the code.",
   "shell.account.typeCode": "Type this code on the Dinkster page that opened in your browser.",
