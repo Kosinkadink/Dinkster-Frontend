@@ -1998,10 +1998,7 @@ export function CanvasHost(props: {
       return (
         backend.protocol === "dinkster" &&
         (
-          await backend.connection.checkAssetAvailability([digest], {
-            scope: "local",
-            ...(signal === undefined ? {} : { signal }),
-          })
+          await backend.connection.checkAssetAvailability([digest], signal ? { signal } : {})
         )[0]?.status === "available"
       );
     },

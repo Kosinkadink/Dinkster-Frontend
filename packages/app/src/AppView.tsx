@@ -482,9 +482,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       const tab = activeTab()
       if (tab === undefined) return false
       const backend = props.app.backendForTab(tab)
-      return backend.protocol === 'dinkster' && (await backend.connection.checkAssetAvailability([digest], {
-        scope: 'local', ...(signal === undefined ? {} : { signal }),
-      }))[0]?.status === 'available'
+      return backend.protocol === 'dinkster' && (await backend.connection.checkAssetAvailability([digest], signal ? { signal } : {}))[0]?.status === 'available'
     },
     onDecoded: () => setPreviewTick((value) => value + 1),
     validateMediaRendition: validateBrowserMediaRendition,

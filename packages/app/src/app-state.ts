@@ -3874,7 +3874,6 @@ export class AppState {
       const fileFacts = new FileFacts(
         (digest, signal, videoPreview) =>
           connection.fetchAssetMetadata(digest, {
-            scope: LIBRARY_SCOPE,
             signal,
             videoPreview,
           }),
@@ -3884,10 +3883,7 @@ export class AppState {
         digests: readonly string[],
         signal: AbortSignal,
       ): Promise<readonly string[]> => {
-        const assets = await connection.checkAssetAvailability(digests, {
-          scope: LIBRARY_SCOPE,
-          signal,
-        });
+        const assets = await connection.checkAssetAvailability(digests, { signal });
         return assets
           .filter((asset) => asset.status === "available")
           .map((asset) => asset.digest);
@@ -4308,6 +4304,7 @@ export class AppState {
                 (problem) =>
                   problem.owner !== tab.id ||
                   (!problem.code.startsWith("asset.availability.") &&
+                    problem.code !== "asset.facts.failed" &&
                     !problem.code.startsWith("model.availability.")),
               ),
             );

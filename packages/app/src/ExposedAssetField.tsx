@@ -41,7 +41,7 @@ export function ExposedAssetField(props: {
     const unsubscribe = backend.connection.status.subscribe(invalidate)
     const unprincipal = backend.connection.principalGeneration.subscribe(invalidate)
     onCleanup(() => { request.abort(); unsubscribe(); unprincipal() })
-    void backend.connection.checkAssetAvailability([value.digest], { scope: 'local',
+    void backend.connection.checkAssetAvailability([value.digest], {
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(5000)]) }).then((rows) => {
       if (!request.signal.aborted && backend.scopedClient.remoteChoiceAuthority() === authority &&
         rows.some((row) => row.digest === value.digest && row.status === 'missing'))

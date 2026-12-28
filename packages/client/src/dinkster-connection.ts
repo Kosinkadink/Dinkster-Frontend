@@ -2164,7 +2164,7 @@ export class DinksterConnection {
   /** Read local byte presence by exact identity, without acquisition or catalog recovery. */
   async checkAssetAvailability(
     digests: readonly string[],
-    options: { readonly scope: string; readonly signal?: AbortSignal },
+    options: { readonly scope?: string; readonly signal?: AbortSignal } = {},
   ): Promise<readonly AssetAvailability[]> {
     const requested = [...new Set(digests)];
     if (requested.length === 0) return [];
@@ -2174,7 +2174,7 @@ export class DinksterConnection {
     );
   }
 
-  private async readAvailability(requested: string[], scope: string, signal: AbortSignal) {
+  private async readAvailability(requested: string[], scope: string | undefined, signal: AbortSignal) {
     const endpoint = routeLabel("assets", "availability");
     const res = await this.api.assets.availability(requested, scope, signal);
     if (!res.ok) throw await requestFailure(res);
@@ -3438,24 +3438,28 @@ export class DinksterConnection {
 
   async fetchAssetMetadata(
     digest: string,
-    options?: { readonly scope: string; readonly signal?: AbortSignal; readonly videoPreview?: boolean },
+    options?: { readonly scope?: string; readonly signal?: AbortSignal; readonly videoPreview?: boolean },
   ): Promise<unknown | undefined> {
     options?.signal?.throwIfAborted();
+    const principal = this.assetAuthority.principalSignal;
     const res = await this.api.assets.metadata(
       digest,
       options === undefined
         ? {}
         : {
-            query: { scope: options.scope },
+            ...(options.scope === undefined ? {} : { query: { scope: options.scope } }),
             cache: "no-store",
             ...(options.videoPreview ? { headers: { Prefer: "video-preview" } } : {}),
             ...(options.signal === undefined ? {} : { signal: options.signal }),
           },
     );
+    principal.throwIfAborted();
     if (res.status === 404 || res.status === 415 || res.status === 501)
       return undefined;
     if (!res.ok) throw await requestFailure(res);
-    return res.json();
+    const payload = await res.json();
+    principal.throwIfAborted();
+    return payload;
   }
 
   /**
