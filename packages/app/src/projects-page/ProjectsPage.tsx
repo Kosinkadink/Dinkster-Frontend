@@ -305,6 +305,7 @@ export interface ProjectsPageShell {
     projectId: string,
     installation?: PageInstallation,
     projectName?: string,
+    workflowId?: string,
   ): void;
   showProjects(options?: {
     readonly newProject?: boolean;
@@ -1728,11 +1729,15 @@ export function ProjectsView(props: {
       !noInstallations() &&
       (installations() === undefined ||
         (bindingPage.value() === undefined && !bindingPage.error()));
-    const open = () => {
+    const openWorkflow = (workflowId?: string) => {
       const target = installation();
       setBannerShown(true);
-      props.shell.openProject(project().id, target, project().name);
+      if (workflowId === undefined)
+        props.shell.openProject(project().id, target, project().name);
+      else
+        props.shell.openProject(project().id, target, project().name, workflowId);
     };
+    const open = () => openWorkflow();
     const retryOpen = () => {
       const failure = here();
       open();
@@ -2144,7 +2149,7 @@ export function ProjectsView(props: {
                           ) : undefined
                         }
                         empty={<ProductIcon icon={Workflow} />}
-                        onClick={open}
+                        onClick={() => openWorkflow(workflow.id)}
                       />
                     );
                   }}

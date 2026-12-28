@@ -106,6 +106,7 @@ export interface ShellNavigation {
     projectId: string,
     installation?: ShellInstallation,
     projectName?: string,
+    workflowId?: string,
   ): void;
   showProjects(options?: {
     readonly newProject?: boolean;
@@ -483,6 +484,7 @@ export function Shell(props: {
     installation: ShellInstallation,
     reason: "older" | "development",
     run: number,
+    workflowId?: string,
   ): Promise<void> => {
     const name = nameOf(installation);
     const base = {
@@ -526,6 +528,7 @@ export function Shell(props: {
       const target = urlForView(new URL(status.installationFrontend + "/"), {
         kind: "editor",
         projectId,
+        ...(workflowId ? { workflowId } : {}),
       });
       recordOpened(projectId);
       (props.navigate ?? ((url) => location.assign(url)))(target.href);
@@ -539,6 +542,7 @@ export function Shell(props: {
     installation: ShellInstallation | undefined,
     run: number,
     projectName?: string,
+    workflowId?: string,
   ): Promise<void> => {
     const replacing =
       editorProject() !== undefined && editorProject() !== projectId;
@@ -628,7 +632,7 @@ export function Shell(props: {
     }
     if (run !== attempt) return;
     props.onContentReady?.();
-    push({ kind: "editor", projectId });
+    push({ kind: "editor", projectId, ...(workflowId ? { workflowId } : {}) });
     recordOpened(projectId);
     setOpening(undefined);
     if (switching) {
@@ -648,6 +652,7 @@ export function Shell(props: {
     projectId: string,
     installation?: ShellInstallation,
     projectName?: string,
+    workflowId?: string,
   ): Promise<void> => {
     const run = ++attempt;
     if (run !== 1) {
@@ -664,7 +669,7 @@ export function Shell(props: {
       if (installation !== undefined) await captureRunTarget(installation);
       if (run !== attempt) return;
       setOpening(undefined);
-      push({ kind: "editor", projectId });
+      push({ kind: "editor", projectId, ...(workflowId ? { workflowId } : {}) });
       delete editorHost.dataset["stage"];
       delete editorHost.dataset["stageScope"];
       void fadePage(false);
@@ -699,7 +704,7 @@ export function Shell(props: {
     }
     // Home serves portable work even when this machine has no chosen engine.
     if (installation === undefined)
-      return openHere(projectId, undefined, run, projectName);
+      return openHere(projectId, undefined, run, projectName, workflowId);
     let frontend =
       installation === undefined
         ? undefined
@@ -739,6 +744,7 @@ export function Shell(props: {
         { ...target, ...installation },
         path.reason,
         run,
+        workflowId,
       );
     if (path.kind === "unavailable") {
       push({ kind: "projects", newProject: false });
@@ -755,7 +761,7 @@ export function Shell(props: {
       });
       return;
     }
-    return openHere(projectId, installation, run, projectName);
+    return openHere(projectId, installation, run, projectName, workflowId);
   };
 
   const navigation: ShellNavigation = {
@@ -792,8 +798,8 @@ export function Shell(props: {
         });
     },
     runTarget: { expectedEnvironmentId, clear: () => setExpectedEnvironmentId(undefined) },
-    openProject: (projectId, installation, projectName) =>
-      void open(projectId, installation, projectName),
+    openProject: (projectId, installation, projectName, workflowId) =>
+      void open(projectId, installation, projectName, workflowId),
     returnToEditor: () => {
       const projectId = editorProject();
       if (projectId !== undefined) void open(projectId);
@@ -826,10 +832,11 @@ export function Shell(props: {
       if (
         current.kind === "editor" &&
         current.projectId === next.projectId &&
+        current.workflowId === next.workflowId &&
         !pageShown()
       )
         void resumeEditor();
-      else void open(next.projectId);
+      else void open(next.projectId, undefined, undefined, next.workflowId);
     } else {
       attempt += 1;
       setOpening(undefined);
@@ -888,7 +895,7 @@ export function Shell(props: {
       disposeEditor?.();
     });
     const initial = view();
-    if (initial.kind === "editor") void open(initial.projectId);
+    if (initial.kind === "editor") void open(initial.projectId, undefined, undefined, initial.workflowId);
     else props.onContentReady?.();
   });
 

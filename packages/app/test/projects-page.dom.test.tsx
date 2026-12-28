@@ -4037,6 +4037,7 @@ it("opens projects and workflow tiles without an installation while retaining re
     "p-film",
     undefined,
     "Film grain tests",
+    "w1",
   );
   expect(button("Restore")).toBeUndefined();
   failBinding(new Error("Binding unavailable"));
