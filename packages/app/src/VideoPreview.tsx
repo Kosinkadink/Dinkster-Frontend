@@ -120,10 +120,10 @@ export function VideoPreview(props: {
   }))
   const [src, setSrc] = createSignal<string>()
   const [incoming, setIncoming] = createSignal<string>()
-  const streams = createMemo(() => {
-    const current = src(), next = incoming()
-    return current ? next ? [next, current] : [current] : []
-  })
+  // Ordinary rendition changes keep the same video and scrubber. Only a live
+  // handoff adds a player behind it, then promotes that already-playing element.
+  const [front, setFront] = createSignal(0)
+  const players = createMemo(() => incoming() ? [front() + 1, front()] : [front()])
   const [mime, setMime] = createSignal<string>()
   const [position, setPosition] = createSignal(0)
   const [duration, setDuration] = createSignal(0)
@@ -225,6 +225,7 @@ export function VideoPreview(props: {
     const current = video
     if (!current) { abandonHandoff(); return }
     let frame = 0
+    const started = performance.now()
     const timeout = setTimeout(() => abandonHandoff(), 1000)
     onCleanup(() => {
       clearTimeout(timeout)
@@ -257,8 +258,11 @@ export function VideoPreview(props: {
           if (now - since < 80) return
           const lag = drift / samples
           drift = samples = 0
-          if (Math.abs(lag) < 0.012) {
-            if (next.playbackRate === current.playbackRate) fade = now
+          // When the smaller buffer is running out, prefer a ramp within one
+          // audio packet to unloading a playing decoder at the deadline.
+          const recovering = url === original && now - started > 700
+          if (Math.abs(lag) < (recovering ? 0.021 : 0.012)) {
+            if (recovering || next.playbackRate === current.playbackRate) fade = now
             next.playbackRate = current.playbackRate
           } else next.playbackRate = current.playbackRate * (1 + Math.max(-0.2, Math.min(0.2, lag * 5)))
           return
@@ -277,7 +281,7 @@ export function VideoPreview(props: {
         video = next
         windowed = url !== original
         nativeSeek = true
-        batch(() => { setIncoming(undefined); setSrc(url) })
+        batch(() => { setFront(id => id + 1); setIncoming(undefined); setSrc(url) })
         current.pause(); current.removeAttribute('src'); current.load()
         watchPlayer(next)
       }
@@ -1114,14 +1118,15 @@ export function VideoPreview(props: {
           <Show when={onDemand() && !edited() && !src() && !frame()}>
             <ProductImage place="viewer" src={undefined} image={props.media.image} alt={props.ariaLabel ?? message('videoPreview.preview')} />
           </Show>
-          <For each={streams()}>{url => {
-            const syncActive = () => { if (url === src()) sync() }
-            return <ProductImage place="viewer" src={url} alt={props.ariaLabel ?? message('videoPreview.preview')} fallback={null}
+          <For each={players()}>{id => {
+            const active = () => id === front()
+            const syncActive = () => { if (active()) sync() }
+            return <ProductImage place="viewer" src={active() ? src() : incoming()} alt={props.ariaLabel ?? message('videoPreview.preview')} fallback={null}
             testId={props.appView ? 'app-preview-video' : undefined}
             video={{ ref: (element) => {
               // At zero Chromium switches to a silent clock, then jumps when
               // audio resumes. Keep the output clock running below -140 dB.
-              element.volume = url === incoming() ? level() * 1e-8 : level()
+              element.volume = active() ? level() : level() * 1e-8
               element.onseeking = () => {
                 if (element !== video) return
                 if (incoming()) abandonHandoff(true)
@@ -1129,13 +1134,13 @@ export function VideoPreview(props: {
               }
               element.setAttribute('disablepictureinpicture', '')
               if (onDemand()) element.playbackRate = playbackRate
-              if (url === incoming()) { prepareHandoff(element, url); return }
+              if (!active()) { prepareHandoff(element, incoming()!); return }
               video = element
               if (edited()) {
                 element.onprogress = element.oncanplay = element.onseeked = settle
               }
             }, poster: props.poster,
-              preload: url === incoming() ? 'auto' : 'metadata',
+              preload: active() ? 'metadata' : 'auto',
               loop: preferences().loop, muted: muted(),
               onLoadedMetadata: (event) => {
               if (event.currentTarget !== video) return
@@ -1159,10 +1164,7 @@ export function VideoPreview(props: {
               // A new source is paused by default. Play may already be waiting for this metadata.
               if (event.currentTarget.paused && (resume?.playing ?? autoplay())) void play()
             }, onTimeUpdate: syncActive, onPlay: syncActive, onPause: syncActive }}
-            onError={() => {
-              if (url === incoming()) abandonHandoff()
-              else if (url === src()) failPlayback()
-            }} />
+            onError={() => active() ? failPlayback() : abandonHandoff()} />
           }}</For>
         <Show when={retainedPicture()}>{(picture) => <ProductImage place="viewer" src={undefined} image={picture().image}
           sourceBox={picture().sourceBox} alt={props.ariaLabel ?? message('videoPreview.preview')} />}</Show>
