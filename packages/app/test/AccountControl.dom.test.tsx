@@ -136,6 +136,28 @@ describe('account control', () => {
     view.dispose()
   })
 
+  it('starts and reopens in Desktop without a second browser request or popup', async () => {
+    vi.useFakeTimers()
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const view = mount(signedOut)
+    const native = vi.fn(async (_reopen: boolean) => {
+      view.become({ ...signedOut, signIn: 'pending', machineSignIn: { computerName: 'desktop' } })
+    })
+    vi.stubGlobal('dinksterDesktop', { locale: vi.fn(), info: vi.fn(), openAccountSignIn: native })
+    await settle()
+    view.root.querySelector<HTMLButtonElement>('button[aria-label="Sign in"]')!.click()
+    await settle()
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="machine-sign-in"] button')]
+    buttons.find(button => button.textContent === 'Open the page again')!.click()
+    expect(native.mock.calls).toEqual([[false], [true]])
+    expect(open).not.toHaveBeenCalled()
+    expect(view.connection.startAccountSignIn).not.toHaveBeenCalled()
+    buttons.find(button => button.textContent === 'Cancel')!.click()
+    await settle()
+    expect(view.connection.cancelAccountSignIn).toHaveBeenCalledOnce()
+    view.dispose()
+  })
+
   it('shows a machine sign-in code only after the person says the page asks for it', async () => {
     vi.useFakeTimers()
     const open = vi.spyOn(window, 'open').mockReturnValue(null)

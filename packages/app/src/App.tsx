@@ -3480,7 +3480,7 @@ export function App(props: {
           id: "account",
           label: message("shell.account.signingIn"),
           children: [
-            ...(account.authorizationUrl() === undefined
+            ...(!account.canOpenSignInPage()
               ? []
               : [
                   {
