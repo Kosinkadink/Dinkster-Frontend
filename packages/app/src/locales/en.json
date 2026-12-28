@@ -972,6 +972,7 @@
   "request.workflowSaveOnFailed": "The workflow could not be saved on {backend}.",
   "request.runSubmitFailed": "The run could not be submitted.",
   "runApproval.blocked": "Allow pop-ups for this editor, then run again.",
+  "runApproval.changed": "The run or its estimate changed. Check the price before running again.",
   "runApproval.pending": "Finish the open run approval first.",
   "runApproval.unavailable": "Run approval is unavailable. Check the Runs panel before trying again.",
   "request.imageUnavailable": "Image unavailable.",

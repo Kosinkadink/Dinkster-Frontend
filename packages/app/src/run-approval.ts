@@ -13,6 +13,7 @@ export function runApproval(
   lease: AbortSignal,
   current: () => boolean,
   problem: () => void,
+  changed: () => void,
 ): PairRun {
   // Asset acquisition retries keep the original job and requester proof.
   let proof: string | undefined
@@ -47,9 +48,16 @@ export function runApproval(
     const abandon = () => stop(true)
     let ticket: string | undefined
     let phase: 'ready' | 'challenge' | 'confirming' | 'review' = 'ready'
+    const finished = () => {
+      const status = store.executions.get().get(executionKey(ref))?.status
+      return status !== undefined && status !== 'queued' && status !== 'running'
+    }
     const receive = async (event: MessageEvent) => {
       if (event.source !== popup || event.origin !== origin || !live()) return
-      if (phase === 'ready' && event.data?.type === 'dinkster-ready') {
+      if (phase === 'review' && event.data?.type === 'dinkster-run-changed' && !finished()) {
+        abandon()
+        changed()
+      } else if (phase === 'ready' && event.data?.type === 'dinkster-ready') {
         phase = 'challenge'
         popup.postMessage({ type: 'dinkster-pair', ticket }, origin)
       } else if (phase === 'challenge' && event.data?.type === 'dinkster-challenge' &&
@@ -83,8 +91,7 @@ export function runApproval(
       window.addEventListener('pagehide', abandon)
       const started = performance.now()
       timer = window.setInterval(() => {
-        const status = store.executions.get().get(executionKey(ref))?.status
-        if (status && status !== 'queued' && status !== 'running') stop(false)
+        if (finished()) stop(false)
         else if (!live() || performance.now() - started > (phase === 'review' ? 900_000 : 30_000)) abandon()
       }, 250)
       popup.location.replace(`${origin}/account/run`)

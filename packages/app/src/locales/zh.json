@@ -972,6 +972,7 @@
   "request.workflowSaveOnFailed": "无法在 {backend} 上保存工作流。",
   "request.runSubmitFailed": "无法提交运行。",
   "runApproval.blocked": "请允许此编辑器打开弹出窗口，然后重新运行。",
+  "runApproval.changed": "运行内容或预估费用已更改。请核对价格后再运行。",
   "runApproval.pending": "请先完成已打开的运行审批。",
   "runApproval.unavailable": "运行审批不可用。请先查看“运行”面板再重试。",
   "request.imageUnavailable": "图像不可用。",

@@ -11344,8 +11344,9 @@ export function CanvasHost(props: {
             .getNodeBadgeLayout(node)
             .find((entry) => entry.badge.id === anchor.badge.id);
         if (!rect || rect.badge.price?.selection !== anchor.badge.price?.selection) return undefined;
-        const { x, y } = badgePosition(rect, renderer.getViewport());
-        if (anchor.x !== x || anchor.y !== y) return undefined;
+        const { x, y, priceAnchor } = badgePosition(rect, renderer.getViewport(), rect.badge.price ? node : undefined);
+        // The price label changes width while a new estimate loads.
+        if (anchor.y !== y || (anchor.priceAnchor?.left ?? anchor.x) !== (priceAnchor?.left ?? x)) return undefined;
         return { ...anchor, badge: rect.badge };
       });
       setSemanticSource({

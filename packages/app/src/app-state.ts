@@ -14690,6 +14690,10 @@ export class AppState {
           () => {
             if (!this.disposed && this.tabs.get().includes(tab))
               this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.approvalFailed", "runApproval.unavailable")]);
+          },
+          () => {
+            dataChanged(backend.connection, "node-estimate");
+            this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.approvalChanged", "runApproval.changed")]);
           }),
         } : {}),
         ...(remoteProject ? { remoteProject } : {}),
