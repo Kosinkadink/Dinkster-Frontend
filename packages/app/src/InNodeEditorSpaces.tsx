@@ -27,7 +27,7 @@ import { fieldKeys } from './editors/field-keys.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
 import { frameFromVideo, type WebcamDimensions } from './webcam.js'
-import { CANVAS_MEDIA_DOM_LIMIT, overlayClipStyle, type EditorWorldRect } from './widget-editor-position.js'
+import { CANVAS_MEDIA_DOM_LIMIT, overlayClipStyle, type CanvasBounds, type EditorWorldRect } from './widget-editor-position.js'
 
 type SpaceRow = Extract<LayoutRow, { kind: 'editorSpace' }>
 type FieldRow = Extract<LayoutRow, { kind: 'widget' }>
@@ -214,6 +214,7 @@ export function NodeEditorSpaceOverlay(props: {
   readonly rect: EditorWorldRect | undefined
   readonly scale: number
   readonly canvas: HTMLCanvasElement
+  readonly canvasBounds: CanvasBounds
   readonly saveTargetMenu?: (event: MouseEvent, part: 'mount' | 'name' | undefined) => void
   /** The canvas paints the node at a dragged picture height, and stores it when the drag ends. */
   readonly pictureHeight: {
@@ -322,7 +323,7 @@ export function NodeEditorSpaceOverlay(props: {
       data-offscreen={!props.rect || undefined}
       inert={!props.rect || props.item.departing === true}
       aria-hidden={!props.rect || props.item.departing === true ? true : undefined}
-      use:productGeometry={props.rect && { ...overlayClipStyle({ ...props.rect, height: props.rect.height + grown() * props.scale }, props.canvas, props.covers, clip()), opacity: props.item.opacity ?? 1 }}
+      use:productGeometry={props.rect && { ...overlayClipStyle({ ...props.rect, height: props.rect.height + grown() * props.scale }, props.canvasBounds, props.covers, clip()), opacity: props.item.opacity ?? 1 }}
       ref={(element) => {
         element.addEventListener('wheel', forwardWheel, { capture: true, passive: false })
         element.addEventListener('pointerdown', press, { capture: true })

@@ -8,6 +8,8 @@ vi.mock('../src/model3d-viewer.js', () => ({ mountModel3dViewer: orbit.mount }))
 
 afterEach(() => document.body.replaceChildren())
 
+const canvasBounds = { left: 10, top: 20, width: 800, height: 600 }
+
 describe('NodeOutputPager', () => {
   it('requires enough visible intersection to keep projected controls focusable', () => {
     const canvas = { left: 10, top: 20, width: 800, height: 600 }
@@ -21,10 +23,6 @@ describe('NodeOutputPager', () => {
     const root = document.createElement('div')
     document.body.append(root)
     const canvas = document.createElement('canvas')
-    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
-      x: 10, y: 20, left: 10, top: 20, right: 810, bottom: 620,
-      width: 800, height: 600, toJSON: () => ({}),
-    })
     const previous = vi.fn()
     const next = vi.fn()
     const open = vi.fn()
@@ -39,6 +37,7 @@ describe('NodeOutputPager', () => {
         rect={{ x: 100, y: 120, width: 300, height: 220 }}
         scale={1}
         canvas={canvas}
+        canvasBounds={canvasBounds}
         play={{ frameRate: 1 }}
         onPrevious={previous}
         onNext={next}
@@ -88,7 +87,7 @@ describe('NodeOutputPager', () => {
     const [play, setPlay] = createSignal({ frameRate: 8 })
     const dispose = render(() => <NodeOutputPager title="Batch" index={index()} count={9}
       scale={1} rect={{ x: 0, y: 0, width: 440, height: 300 }}
-      canvas={document.createElement('canvas')} play={play()}
+      canvas={document.createElement('canvas')} canvasBounds={canvasBounds} play={play()}
       onPrevious={() => setIndex((index) => index - 1)}
       onNext={() => setIndex((index) => index + 1)} onOpen={() => {}} />, root)
     try {
@@ -121,6 +120,7 @@ describe('NodeOutputPager', () => {
       return <NodeOutputPager title="Batch" index={index()} count={9}
         scale={1}
         rect={{ x: 0, y: 0, width: 300, height: 200 }} canvas={document.createElement('canvas')}
+        canvasBounds={canvasBounds}
         onPrevious={callbacks().previous} onNext={callbacks().next} />
     }, root)
     const next = root.querySelector<HTMLButtonElement>('[aria-label="Next image for Batch"]')!
@@ -150,6 +150,7 @@ describe('NodeOutputPager', () => {
         rect={{ x: 100, y: 120, width: 300, height: 220 }}
         scale={1}
         canvas={canvas}
+        canvasBounds={canvasBounds}
         onPrevious={previous}
         onNext={next}
       />
@@ -178,6 +179,7 @@ describe('NodeOutputPager', () => {
         rect={{ x: 100, y: 120, width: 300, height: 220 }}
         scale={1}
         canvas={canvas}
+        canvasBounds={canvasBounds}
         onPrevious={() => {}}
         onNext={() => {}}
       />
@@ -208,6 +210,7 @@ describe('NodeMediaOverlay', () => {
         rect={{ x: 10, y: 20, width: 300, height: 180 }}
         scale={1}
         canvas={canvas}
+        canvasBounds={canvasBounds}
         heading={{}}
         onActiveChange={active}
       />
@@ -236,7 +239,6 @@ describe('NodeModel3dOverlay', () => {
   it('keeps an open viewer across unchanged source refreshes and closes it for a new source', async () => {
     const root = document.createElement('div')
     document.body.append(root)
-    const canvas = document.createElement('canvas')
     const [state, setState] = createSignal({ src: 'blob:first' })
     orbit.mount.mockImplementation(async (host: HTMLElement) => {
       const viewport = document.createElement('canvas')
@@ -248,7 +250,7 @@ describe('NodeModel3dOverlay', () => {
         media={{ kind: 'model3d', src: state().src }}
         rect={{ x: 10, y: 20, width: 300, height: 180 }}
         scale={1}
-        canvas={canvas}
+        canvasBounds={canvasBounds}
       />
     ), root)
     try {
@@ -268,7 +270,6 @@ describe('NodeModel3dOverlay', () => {
   it('keeps a failed poster output downloadable', () => {
     const root = document.createElement('div')
     document.body.append(root)
-    const canvas = document.createElement('canvas')
     const dispose = render(() => (
       <NodeModel3dOverlay
         media={{
@@ -280,7 +281,7 @@ describe('NodeModel3dOverlay', () => {
         }}
         rect={{ x: 10, y: 20, width: 300, height: 180 }}
         scale={1}
-        canvas={canvas}
+        canvasBounds={canvasBounds}
       />
     ), root)
 

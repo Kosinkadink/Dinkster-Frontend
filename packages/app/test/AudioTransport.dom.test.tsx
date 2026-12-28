@@ -69,7 +69,7 @@ describe('shared audio transport lifecycle', () => {
       dispose = render(() => appView
         ? <AppPreviewSurface ariaLabelledBy="audio-title" surface={{ source, preview: media() }} loader={{} as PreviewLoader} />
         : <NodeMediaOverlay media={media()} heading={{}} rect={{ x: 0, y: 0, width: 500, height: 300 }} scale={1}
-          canvas={document.createElement('canvas')} />, root)
+          canvas={document.createElement('canvas')} canvasBounds={new DOMRect(0, 0, 500, 300)} />, root)
       for (const duration of [0, 0.01, null, 0]) {
         setMedia(preview(`duration-${duration}`, duration))
         await vi.waitFor(() => {
@@ -95,7 +95,7 @@ describe('shared audio transport lifecycle', () => {
       dispose = render(() => appView
         ? <AppPreviewSurface ariaLabelledBy="audio-title" surface={{ source, preview: media }} loader={{} as PreviewLoader} />
         : <NodeMediaOverlay media={media} rect={{ x: 0, y: 0, width: 500, height: 300 }} scale={1}
-          canvas={document.createElement('canvas')} />, root)
+          canvas={document.createElement('canvas')} canvasBounds={new DOMRect(0, 0, 500, 300)} />, root)
       await next()
       root.querySelector('audio')!.dispatchEvent(new Event('error'))
       expect(root.querySelector('[role="alert"]')?.textContent).toBe('This sound cannot be played.')

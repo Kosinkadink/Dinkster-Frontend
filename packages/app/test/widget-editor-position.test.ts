@@ -42,7 +42,7 @@ describe('mediaScreenRect', () => {
 })
 
 describe('overlayClipStyle', () => {
-  const canvas = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 200 }) } as HTMLCanvasElement
+  const canvas = { left: 0, top: 0, width: 400, height: 200 }
   const rect = { x: 100, y: 100, width: 200, height: 150 }
 
   it('cuts what is drawn in front out of the overlay, kept inside the canvas', () => {
