@@ -528,6 +528,7 @@
   "canvas.hover.badge.nodes": "{count, plural, one {{amount} node} other {{amount} nodes}}",
   "canvas.price.image": "{amount} per image",
   "canvas.price.video": "{amount} per video",
+  "canvas.price.estimate": "Estimated price (USD)",
   "canvas.price.pending": "Checking price...",
   "canvas.price.unavailable": "Price unavailable",
   "canvas.price.linked": "Price from input",

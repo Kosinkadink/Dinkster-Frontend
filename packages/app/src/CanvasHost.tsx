@@ -11331,7 +11331,7 @@ export function CanvasHost(props: {
           renderer
             .getNodeBadgeLayout(node)
             .find((entry) => entry.badge.id === anchor.badge.id);
-        if (!rect) return undefined;
+        if (!rect || rect.badge.price?.selection !== anchor.badge.price?.selection) return undefined;
         const vp = renderer.getViewport();
         if (
           anchor.x !== rect.x * vp.scale + vp.x ||

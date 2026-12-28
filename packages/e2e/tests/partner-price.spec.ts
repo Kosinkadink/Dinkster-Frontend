@@ -8,8 +8,8 @@ test('partner labels follow the selected resolution without running a job or reu
     displayName, pack: 'remote', version: 1, idempotent: false, ioBound: true,
     body: [
       { kind: 'input', id: 'prompt', type: { kind: 'concrete', types: ['STRING'] }, widget: { type: 'STRING', multiline: true } },
-      { kind: 'input', id: 'resolution', type: combo, default: options[0], widget: { type: 'COMBO', options } },
-      { kind: 'output', id: output, type: { kind: 'asset', element: { kind: 'concrete', types: [output.toUpperCase()] } } },
+      { kind: 'input', id: 'resolution', type: combo, required: false, default: options[0], widget: { type: 'COMBO', options } },
+      { kind: 'output', id: output, preview: true, type: { kind: 'asset', element: { kind: 'concrete', types: [output.toUpperCase()] } } },
     ],
   })
   const unexpected: string[] = []
@@ -29,7 +29,7 @@ test('partner labels follow the selected resolution without running a job or reu
   await page.route('/api/nodes*', route => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, packs: { remote: { displayName: 'Partner' } },
     nodes: {
-      [image]: { ...generation('Nano Banana 3', ['1K', '2K', '4K'], 'image'), deprecation: { message: 'Old edition' } },
+      [image]: generation('Nano Banana 3', ['1K', '2K', '4K'], 'image'),
       [video]: generation('Kling 4.5', ['480p', '1080p'], 'video'),
       Source: { displayName: 'Resolution', body: [{ kind: 'output', id: 'value', type: combo }] },
     },
@@ -75,9 +75,29 @@ test('partner labels follow the selected resolution without running a job or reu
   await expect.poll(() => label('n2')).toBe('$1.55 per video')
   expect(await label('n3')).toBe('$0.048 per image')
   expect(reads.sort()).toEqual([`${image}:1K`, `${video}:1080p`].sort())
+  const canvas = page.getByTestId('graph-canvas')
+  const details = page.getByRole('dialog', { name: 'Estimated price (USD)' })
+  const openPrice = async (id: string, expected: string) => {
+    const count = reads.length
+    const position = await page.evaluate(id => {
+      const renderer = window.__dinksterTest!.renderer!
+      const vp = renderer.getViewport()
+      const node = renderer.getScene().nodes.find(node => node.id === id)!
+      const rect = renderer.getNodeBadgeLayout(node).find(entry => entry.badge.id === 'core.price')!
+      return { x: (rect.x + rect.width / 2) * vp.scale + vp.x, y: (rect.y + rect.height / 2) * vp.scale + vp.y }
+    }, id)
+    await canvas.click({ position })
+    await expect(details).toContainText(expected)
+    expect(reads).toHaveLength(count)
+  }
+  await openPrice('n2', '$1.55 per video')
+  await page.keyboard.press('Escape')
+  await expect(details).toHaveCount(0)
+  await openPrice('n1', '$0.048 per image')
   await select('2K')
   await expect.poll(() => reads.includes(`${image}:2K`)).toBe(true)
   await expect.poll(label).toBe('Checking price...')
+  await expect(details).toHaveCount(0)
   rate = '15000000'
   await select('4K')
   await expect.poll(label).toBe('$0.15 per image')
@@ -87,8 +107,16 @@ test('partner labels follow the selected resolution without running a job or reu
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   expect(await label()).toBe('$0.15 per image')
   const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  rate = '333334'
+  await refresh()
+  await expect.poll(label).toBe('$0.003 per image')
+  await openPrice('n1', '$0.00333334 per image')
+  await canvas.click({ position: { x: 40, y: 300 } })
+  await expect(details).toHaveCount(0)
+  const nav = page.getByTestId('canvas-semantic-navigator')
+  await nav.focus()
+  await expect(nav.getByRole('option', { name: /Node: Nano Banana 3,.*\$0\.00333334 per image/ }).first()).toBeVisible()
   for (const [uc, price] of [
-    ['333334', '$0.003'],
     ['99999', '<$0.001'],
     ['100000', '$0.001'],
     ['349999', '$0.003'],

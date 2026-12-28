@@ -28,6 +28,7 @@ export interface NodeBadge {
   /** A pressed title control marks its icon without changing its chrome. */
   readonly pressed?: boolean
   readonly machine?: { readonly ready: boolean; readonly name?: string }
+  readonly price?: { readonly selection: string; readonly exact: string }
   /** The tab's color: its line, icon and words, and a tint of it as its fill. */
   readonly color: string
   /** A filled tab without a line: its fill is the theme's neutral gray, its icon and words keep `color`. */

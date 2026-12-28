@@ -44,6 +44,14 @@ export function BadgePopover(props: {
       data-testid="badge-popover"
       data-badge={props.anchor.badge.id}
       tabindex="-1"
+      role={props.anchor.badge.price ? 'dialog' : undefined}
+      aria-label={props.anchor.badge.price ? message('canvas.price.estimate') : undefined}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !props.anchor.badge.price) return
+        event.preventDefault()
+        event.stopPropagation()
+        props.onClose()
+      }}
       ref={(el) => queueMicrotask(() => el.focus())}
       use:productGeometry={{ left: `${props.anchor.x}px`, top: `${props.anchor.y}px` }}
       onFocusOut={(e) => {
@@ -51,6 +59,12 @@ export function BadgePopover(props: {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) props.onClose()
       }}
     >
+      <Show when={props.anchor.badge.price}>
+        {(price) => <>
+          <div class="badge-popover-title">{message('canvas.price.estimate')}</div>
+          <p class="badge-popover-line">{price().exact}</p>
+        </>}
+      </Show>
       <Show when={props.anchor.badge.id.startsWith('core.problem.')}>
         {(() => {
           const kind = props.anchor.badge.id.slice('core.problem.'.length) as NodeProblemKind

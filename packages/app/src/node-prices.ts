@@ -79,7 +79,14 @@ export function createNodePrices(repaint: () => void) {
           next.set(key, price)
           if (price.amount === undefined) return badge(t('canvas.price.pending'))
           if (price.amount === null) return badge(t('canvas.price.unavailable'))
-          return badge(t(`canvas.price.${output}`, { amount: dollars(price.amount) }))
+          const digits = price.amount.padStart(9, '0')
+          const fraction = digits.slice(-8).replace(/0+$/, '').padEnd(2, '0')
+          const exact = t(`canvas.price.${output}`, { amount: `$${digits.slice(0, -8)}.${fraction}` })
+          return {
+            id: 'core.price', color, neutralGround: true,
+            glyph: t(`canvas.price.${output}`, { amount: dollars(price.amount) }),
+            price: { selection: key, exact },
+          } satisfies NodeBadge
         },
         finish() { current = next },
       }

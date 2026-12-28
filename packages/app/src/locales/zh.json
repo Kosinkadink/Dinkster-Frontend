@@ -528,6 +528,7 @@
   "canvas.hover.badge.nodes": "{count} 个节点",
   "canvas.price.image": "每张图片 {amount}",
   "canvas.price.video": "每个视频 {amount}",
+  "canvas.price.estimate": "预估价格（美元）",
   "canvas.price.pending": "正在查询价格...",
   "canvas.price.unavailable": "价格不可用",
   "canvas.price.linked": "价格取决于输入",
