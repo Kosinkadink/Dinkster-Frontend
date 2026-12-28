@@ -278,11 +278,16 @@ export function createVideoTransport(options: {
   const [sampling, setSampling] = createSignal<VideoPlayableSource>()
   const [moving, setMoving] = createSignal<number>()
   const [firstTime, setFirstTime] = createSignal<number>()
+  const [lastTime, setLastTime] = createSignal<number>()
   // A native seek can land a microsecond either side of the decoded timestamp.
   const firstPicture = (time: number) => Math.abs(time - (firstTime() ?? Infinity)) <= 1e-6
   const display = () => {
     const range = options.range?.()
-    if (range?.unit === 'seconds' && !playing() && !options.previewRange?.() && firstPicture(position())) return range.start
+    if (range && !playing() && !options.previewRange?.()) {
+      if (firstPicture(position())) return range.start
+      // The right cut is exclusive; anchor its last included picture without seeking beyond it.
+      if (Math.abs(position() - (lastTime() ?? Infinity)) <= 1e-6) return range.end
+    }
     return moving()
   }
   let controls: { volume(value: number): void; muted(value: boolean): void; loop(value: boolean): void } | undefined
@@ -293,6 +298,7 @@ export function createVideoTransport(options: {
   createEffect(on([source, playback], ([source, playback]) => {
     setPicture(undefined); setReady(false); setPending(false); setError(undefined); setPlaying(false); setConfirmedFrame(undefined)
     setFirstTime(undefined)
+    setLastTime(undefined)
     setRangeFrameCount(undefined)
     if (source === undefined) return
     const carried = playback?.continueSample?.(source.inspection)
@@ -623,6 +629,7 @@ export function createVideoTransport(options: {
       timedRange = undefined
       presented = undefined
       setFirstTime(undefined)
+      setLastTime(undefined)
       setRangeFrameCount(undefined)
       if (local && count !== undefined) {
         const firstIndex = seconds ? Math.ceil(start * source.fps - 1e-6) : start
@@ -631,6 +638,7 @@ export function createVideoTransport(options: {
           timedRange = { start: firstIndex / source.fps, last: lastIndex / source.fps,
             end: seconds ? end : end / source.fps, firstIndex, lastIndex }
           setFirstTime(timedRange.start)
+          setLastTime(timedRange.last)
           setRangeFrameCount(lastIndex - firstIndex + 1)
           setPending(false)
           if (keep) { setAtFirst(at <= firstIndex); setAtLast(at >= lastIndex) }
@@ -687,6 +695,7 @@ export function createVideoTransport(options: {
         if (closed || signal.aborted) return
         if (lower.time >= upper || lower.time > last.time) throw new Error('Video range contains no frames')
         timedRange = { start: lower.time, last: last.time, end: upper, firstIndex: lower.index, lastIndex: last.index }
+        setLastTime(last.time)
         setRangeFrameCount(last.index !== undefined && lower.index !== undefined ? last.index - lower.index + 1 : undefined)
         if (inspected) {
           setAtFirst(inspected.time <= lower.time); setAtLast(inspected.time >= last.time)
