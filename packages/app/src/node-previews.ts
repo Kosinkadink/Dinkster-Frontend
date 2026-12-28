@@ -1429,10 +1429,10 @@ export function createPreviewLoader(deps: {
           if (mediaKind === 'video') {
             const count = media.frames?.length ?? facts.frames
             const duration = media.frames && media.fps ? media.frames.length / media.fps : facts.duration
-            const window = duration && duration <= 120 ? localVideoWindow(facts, media, edits) : undefined
+            const window = localVideoWindow(facts, media, edits, 'output')
             const videoInspection = fileVideoInspection({ width: media.width, height: media.height,
               ...(media.fps === undefined ? {} : { fps: media.fps }),
-              ...(duration === undefined ? {} : { duration: Math.min(duration, 120) }),
+              ...(duration === undefined ? {} : { duration: window?.duration ?? Math.min(duration, 120) }),
               ...(count === undefined ? {} : { frames: count }) },
             { url: renditionUrl, sampleKey: videoSampleKey(url, facts, media, edits),
               ...(imageInput?.authority && { signal: imageInput.authority }), ...(videoFetch === undefined ? {} : { fetch: videoFetch }) })!
