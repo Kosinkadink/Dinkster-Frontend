@@ -24,6 +24,7 @@ export interface AccountSession {
   readonly machineSignIn: Accessor<MachineSignInState | undefined>
   /** The code the browser page may ask for, read only after the person asks for it. */
   readonly signInCode: Accessor<{ readonly code?: string; readonly failed?: true } | undefined>
+  readonly nativeSignIn: Accessor<boolean>
   signIn(): void
   cancelSignIn(): void
   signOut(): void
@@ -31,7 +32,7 @@ export interface AccountSession {
   requestSignInCode(): void
 }
 
-export function createAccountSession(connection: Accessor<AccountConnection>, baseUrl: string): AccountSession {
+export function createAccountSession(connection: Accessor<AccountConnection>, baseUrl: string | Accessor<string>, useNativeSignIn: Accessor<boolean> = () => true): AccountSession {
   const [status, setStatus] = createSignal<AccountStatus>()
   const [reopen, setReopen] = createSignal<() => void>()
   const [dialogOpen, setDialogOpen] = createSignal(false)
@@ -87,7 +88,7 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
     setReopen(undefined)
     setDialogOpen(false)
     const channel = typeof globalThis.BroadcastChannel === 'function'
-      ? new BroadcastChannel(`dinkster-account:${baseUrl}`) : undefined
+      ? new BroadcastChannel(`dinkster-account:${typeof baseUrl === 'function' ? baseUrl() : baseUrl}`) : undefined
     notifications = channel
     // Notifications carry no identity; only the engine's reply can change authority.
     channel?.addEventListener('message', () => {
@@ -128,9 +129,10 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
     canOpenSignInPage: () => reopen() !== undefined,
     machineSignIn,
     signInCode,
+    nativeSignIn: () => useNativeSignIn() && desktopBridge()?.openAccountSignIn !== undefined,
     signIn: function signIn() {
       if (changing) return
-      const native = desktopBridge()?.openAccountSignIn
+      const native = useNativeSignIn() ? desktopBridge()?.openAccountSignIn : undefined
       const identity = connection().api.identity
       request(async () => {
         if (native) {
@@ -196,7 +198,7 @@ export function MachineSignInDialog(props: { readonly session: AccountSession })
         }>
           <ProductPanel fill="quiet">
             <Show when={props.session.signInCode()?.code} fallback={<>
-              <p class="machine-sign-in-text">{desktopBridge()?.openAccountSignIn ? message('shell.account.finishInDesktopBrowser') : message('shell.account.finishInBrowser')}</p>
+              <p class="machine-sign-in-text">{props.session.nativeSignIn() ? message('shell.account.finishInDesktopBrowser') : message('shell.account.finishInBrowser')}</p>
               <span><ProductButton density="panel" icon={KeyRound} onClick={() => props.session.requestSignInCode()}>{message('shell.account.pageAsksForCode')}</ProductButton></span>
               <Show when={props.session.signInCode()?.failed}>
                 <p class="dinkster-field-error" role="alert"><ProductIcon icon={CircleAlert} />{message('shell.account.codeFailed')}</p>
@@ -214,7 +216,7 @@ export function MachineSignInDialog(props: { readonly session: AccountSession })
         <footer class="dinkster-dialog-actions">
           <Show when={state() === 'waiting' && props.session.canOpenSignInPage()}>
             <div class="dinkster-dialog-secondary-action">
-              <ProductButton density="panel" icon={ExternalLink} onClick={() => props.session.openSignInPage()}>{desktopBridge()?.openAccountSignIn ? message('shell.account.signInAgain') : message('shell.account.openPageAgain')}</ProductButton>
+              <ProductButton density="panel" icon={ExternalLink} onClick={() => props.session.openSignInPage()}>{props.session.nativeSignIn() ? message('shell.account.signInAgain') : message('shell.account.openPageAgain')}</ProductButton>
             </div>
           </Show>
           <div class="dinkster-dialog-primary-actions">
@@ -239,23 +241,23 @@ export function AccountControl(props: { readonly session: AccountSession; readon
   return (
     <Show when={status()?.available}>
       <Show
-        when={status()!.signedIn && !props.session.pending()}
+        when={status()?.signedIn && !props.session.pending()}
         fallback={
           <ProductSignInControl
             pending={props.session.pending()}
-            unavailableReason={status()!.signInUnavailableReason === 'account-sign-in-requires-engine-machine'
+            unavailableReason={status()?.signInUnavailableReason === 'account-sign-in-requires-engine-machine'
               ? message('shell.account.signInRequiresEngineMachine')
               : ''}
             rail={props.rail ?? false}
             onSignIn={() => props.session.signIn()}
             onCancel={() => props.session.cancelSignIn()}
-            onOpenSignInPage={!desktopBridge()?.openAccountSignIn && props.session.canOpenSignInPage() ? () => props.session.openSignInPage() : undefined}
+            onOpenSignInPage={!props.session.nativeSignIn() && props.session.canOpenSignInPage() ? () => props.session.openSignInPage() : undefined}
           />
         }
       >
         <ProductAccountMenu
-          name={status()!.profile?.displayName ?? null}
-          email={status()!.profile?.email ?? null}
+          name={status()?.profile?.displayName ?? null}
+          email={status()?.profile?.email ?? null}
           rail={props.rail ?? false}
           onSignOut={() => props.session.signOut()}
         />

@@ -14,6 +14,13 @@ const enginePath =
   /\/(?:api|memory|cache|supervisor|packs|v1)(?:[/?]|$)|\/assets(?:[/?]|$)/u
 
 const PATH_IDENTITIES = {
+  packReconnectTarget: {
+    file: 'packages/client/src/routes/packs.ts',
+    operation: 'PacksRoutes.reconnectTarget',
+    literal: '/api/packs/install/targets/',
+    reason:
+      'Validates a preparation-bound target prefix returned by the engine; never constructs a request path',
+  },
   extensionSnapshotModule: {
     file: 'packages/core/src/extensions/manifest.ts',
     operation: 'frontendRows',

@@ -71,6 +71,7 @@ const PERSON_ONLY_ACTIONS: Readonly<Record<typeof PERSON_ONLY_ROUTES[number], st
   'packs.preparationCancel': 'agentPermissions.personOnly.packs',
   'packs.preparationStatus': 'agentPermissions.personOnly.packs',
   'packs.prepare': 'agentPermissions.personOnly.packs',
+  'packs.reconnect': 'agentPermissions.personOnly.packs',
   'runtimeSettings.answerSecurity': 'agentPermissions.personOnly.security',
 }
 const personOnlyActions = [...new Set(PERSON_ONLY_ROUTES.map((route) => PERSON_ONLY_ACTIONS[route]))]

@@ -1564,13 +1564,21 @@ export interface MissingAsset {
 }
 
 export interface PackPreparationProgress {
-  readonly sequence: number;
   readonly stage: string;
   readonly completed: number;
-  readonly total: number;
+  readonly total: number | null;
+}
+
+export interface PackInstallSelection {
+  readonly project: string;
+  readonly revision: number;
+  readonly scope: "every-project" | "only-project";
 }
 
 export type PackInstallPlan = {
+  readonly preparation: string;
+  readonly confirmation: string;
+  readonly scope: PackInstallSelection["scope"];
   readonly plan: Readonly<Record<string, unknown>> & {
     readonly packChanges?:
       | readonly {
@@ -1583,20 +1591,14 @@ export type PackInstallPlan = {
   };
   readonly review: string;
   readonly expiresInSeconds: number;
-} & (
-  | { readonly confirmation: string; readonly commands?: undefined }
-  | { readonly confirmation?: undefined; readonly commands: readonly string[] }
-);
+};
 
 export interface PackInstallResult {
-  readonly generation: number;
-  readonly activation: {
-    readonly epoch: number;
-    readonly added: readonly string[];
-    readonly removed: readonly string[];
-    readonly reloaded: readonly string[];
-    readonly unchanged: readonly string[];
-  };
+  readonly current: number;
+  readonly preferredEnvironmentId?: string;
+  readonly environment?: { readonly id: string; readonly snapshot: string };
+  readonly project?: LibraryProject;
+  readonly destination?: string;
 }
 
 export class PackInstallError extends Error {

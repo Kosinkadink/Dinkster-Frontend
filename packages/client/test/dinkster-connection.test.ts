@@ -877,17 +877,21 @@ it("retains the newer import catalog when an older refresh completes last", asyn
   expect(etags).toEqual([null, null, '"newer"']);
 });
 
+const packSelection = { project: 'film', revision: 7, scope: 'every-project' as const };
+const packApproval = { preparation: 'preparation-1', confirmation: 'token', scope: 'every-project' as const };
+const packCompletion = { current: 3 };
+
 function preparedReview(result: unknown) {
   return {
     preparation: "preparation-1",
     state: "ready",
     progress: {
-      sequence: 2,
       stage: "retaining-review",
       completed: 1,
       total: 1,
     },
-    result,
+    result: typeof result === 'object' && result !== null && !Array.isArray(result)
+      ? { scope: 'every-project', ...result } : result,
   };
 }
 
@@ -929,24 +933,13 @@ it.each([
     ],
   },
 ])(
-  "plans exact pack selections with an opaque host plan and applies only confirmation",
+  "plans exact project pack selections and observes the retained completion",
   async (hostPlan) => {
     const plan = {
       confirmation: "opaque-review-token",
       plan: hostPlan,
       review: "Install sampling 2.1 and image 3.2",
       expiresInSeconds: 900,
-    };
-    const activation = {
-      generation: 3,
-      epoch: 7,
-      added: ["sampling", "image"],
-      removed: [],
-      reloaded: ["models"],
-      unchanged: ["base"],
-      failed: {},
-      diagnostics: [],
-      rolledBack: false,
     };
     const calls: { url: string; body: unknown }[] = [];
     const fetchFn: FetchLike = async (url, init) => {
@@ -955,7 +948,8 @@ it.each([
         200,
         url.endsWith("/prepare")
           ? preparedReview(plan)
-          : { generation: 3, activation },
+          : { preparation: 'preparation-1', state: 'applied', progress: null,
+            result: { ...packCompletion, status: 'applied', plan: [], engines: [] } },
       );
     };
     const connection = new DinksterConnection({
@@ -968,8 +962,8 @@ it.each([
     const reviewed = await connection.api.packs.planInstall([
       { pack: "sampling", version: "2.1" },
       { pack: "image", version: "3.2" },
-    ]);
-    expect(reviewed).toEqual(plan);
+    ], packSelection);
+    expect(reviewed).toEqual({ ...plan, preparation: 'preparation-1', scope: 'every-project' });
     expect(calls).toEqual([
       {
         url: "/selected/api/packs/install/prepare",
@@ -978,39 +972,39 @@ it.each([
             { pack: "sampling", version: "2.1" },
             { pack: "image", version: "3.2" },
           ],
+          ...packSelection,
         },
       },
     ]);
-    if (reviewed.commands !== undefined)
-      throw new Error("Expected a gateway confirmation");
-    expect(await connection.api.packs.apply(reviewed.confirmation)).toEqual({
-      generation: 3,
-      activation: {
-        epoch: 7,
-        added: ["sampling", "image"],
-        removed: [],
-        reloaded: ["models"],
-        unchanged: ["base"],
-      },
-    });
+    expect(await connection.api.packs.apply(reviewed)).toEqual(packCompletion);
     expect(calls[1]).toEqual({
       url: "/selected/api/packs/install/apply",
-      body: { confirmation: "opaque-review-token" },
+      body: { preparation: 'preparation-1', confirmation: "opaque-review-token", scope: 'every-project' },
     });
   },
 );
 
 it.each(["every-project", "only-project"] as const)(
-  "retains explicit %s consent in preparation, not status or Apply",
+  "retains explicit %s consent and recovers a lost Apply acknowledgement without replay",
   async (scope) => {
     const packs = [{ pack: "image", version: "3.2" }];
+    const completion = scope === 'every-project' ? packCompletion : {
+      ...packCompletion, preferredEnvironmentId: 'candidate', destination: '/host/retained-sibling',
+      environment: { id: 'candidate', snapshot: '3' },
+      project: { id: 'film', uid: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', name: 'Film',
+        created: '2026-01-01T00:00:00Z', revision: 7, deleted: false,
+        environment: { id: 'last-run', lastSnapshot: '1', lastRunAt: '2026-01-01T00:00:00Z' } },
+    };
     const plan = {
+      scope,
       confirmation: "retained-scope-token",
       plan: { format: "dinkster.project-pack-plan/1" },
       review: "Reviewed project scope",
       expiresInSeconds: 900,
     };
     const calls: { action: string; body: unknown }[] = [];
+    let applying = false;
+    let unavailable = true;
     const connection = new DinksterConnection({
       id: C0,
       baseUrl: "/selected",
@@ -1023,50 +1017,73 @@ it.each(["every-project", "only-project"] as const)(
             preparation: "preparation-1",
             state: "preparing",
             progress: {
-              sequence: 1,
               stage: "resolving",
               completed: 0,
               total: 1,
             },
           });
         if (action === "preparation/status")
-          return jsonResponse(200, preparedReview(plan));
-        return jsonResponse(200, {
-          generation: 3,
-          activation: {
-            generation: 3,
-            epoch: 7,
-            added: ["image"],
-            removed: [],
-            reloaded: [],
-            unchanged: [],
-            failed: {},
-            rolledBack: false,
-          },
-        });
+          if (!applying) return jsonResponse(200, preparedReview(plan));
+          else if (unavailable) { unavailable = false; return jsonResponse(503, { error: 'replacing' }); }
+          else return jsonResponse(200, { preparation: 'preparation-1', state: 'applied', progress: null,
+            result: { ...completion, status: 'applied', plan: [], engines: [] } });
+        applying = true;
+        throw new TypeError('Acknowledgement lost');
       },
       webSocketFactory: () => ({}) as WebSocketLike,
     });
     const reviewed = await connection.api.packs.planInstall(
       packs,
-      undefined,
-      undefined,
-      scope,
+      { ...packSelection, scope },
     );
-    expect(reviewed).toEqual(plan);
-    if (reviewed.commands !== undefined)
-      throw new Error("Expected a gateway confirmation");
-    expect(
-      (await connection.api.packs.apply(reviewed.confirmation)).activation
-        .added,
-    ).toEqual(["image"]);
+    expect(reviewed).toEqual({ ...plan, preparation: 'preparation-1' });
+    expect(await connection.api.packs.apply(reviewed)).toEqual(completion);
     expect(calls).toEqual([
-      { action: "prepare", body: { packs, scope } },
+      { action: "prepare", body: { packs, ...packSelection, scope } },
       { action: "preparation/status", body: { preparation: "preparation-1" } },
-      { action: "apply", body: { confirmation: "retained-scope-token" } },
+      { action: "apply", body: { preparation: 'preparation-1', confirmation: "retained-scope-token", scope } },
+      { action: "preparation/status", body: { preparation: "preparation-1" } },
+      { action: "preparation/status", body: { preparation: "preparation-1" } },
     ]);
   },
 );
+
+it('does not treat a refused status read as a refused Apply after the job was accepted', async () => {
+  const calls: string[] = [];
+  const connection = new DinksterConnection({
+    id: C0,
+    baseUrl: '/selected',
+    clientId: 'installer',
+    fetchFn: async (url) => {
+      calls.push(url);
+      return url.endsWith('/apply')
+        ? jsonResponse(202, { preparation: 'preparation-1', state: 'applying', progress: null })
+        : jsonResponse(403, { error: 'access-denied' });
+    },
+    webSocketFactory: () => ({}) as WebSocketLike,
+  });
+  const failure = await connection.api.packs.apply(packApproval).catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure).not.toBeInstanceOf(PackInstallError);
+  expect(failure).toHaveProperty('message', expect.stringContaining('Do not install again'));
+  expect(calls).toEqual(['/selected/api/packs/install/apply', '/selected/api/packs/install/preparation/status']);
+});
+
+it.each(['available', 'wrong-path', 'wrong-project', 'failed'] as const)('retains the original job through an unanswered reconnect and checks its target: %s', async (scenario) => {
+  const calls: string[] = [];
+  const target = { state: 'available', basePath: scenario === 'wrong-path' ? 'https://other.test/target' : '/api/packs/install/targets/preparation-1',
+    project: scenario === 'wrong-project' ? 'other' : 'film', installationId: 'b'.repeat(32), engine: 'main', instance: 'target-engine', authentication: 'target-required' };
+  const connection = new DinksterConnection({ id: C0, baseUrl: '/source', clientId: 'installer',
+    fetchFn: async (url, init) => {
+      calls.push(url);
+      expect(JSON.parse(String(init?.body))).toEqual({ preparation: 'preparation-1' });
+      if (url.endsWith('/reconnect')) throw new TypeError('acknowledgement lost');
+      return jsonResponse(200, { preparation: 'preparation-1', state: 'applied', reconnect: scenario === 'failed' ? { state: 'failed', project: 'film' } : target });
+    }, webSocketFactory: () => ({}) as WebSocketLike });
+  if (scenario === 'available') await expect(connection.api.packs.reconnectTarget('preparation-1', 'film')).resolves.toEqual(target);
+  else await expect(connection.api.packs.reconnectTarget('preparation-1', 'film')).rejects.toThrow();
+  expect(calls).toEqual(['/source/api/packs/install/preparation/reconnect', '/source/api/packs/install/preparation/status']);
+});
 
 it.each([
   {},
@@ -1131,12 +1148,12 @@ it.each([
       webSocketFactory: () => ({}) as WebSocketLike,
     });
     await expect(
-      connection.api.packs.planInstall([{ pack: "image", version: "3.2" }]),
+      connection.api.packs.planInstall([{ pack: "image", version: "3.2" }], packSelection),
     ).rejects.toThrow("Malformed pack installation impact");
   },
 );
 
-it("retains terminal-only installation commands without granting HTTP confirmation", async () => {
+it("refuses terminal-only installation commands instead of treating them as managed consent", async () => {
   const plan = {
     plan: { format: "dinkster.project-pack-plan/1" },
     review: "Install on the backend host",
@@ -1153,9 +1170,9 @@ it("retains terminal-only installation commands without granting HTTP confirmati
     fetchFn: async () => jsonResponse(200, preparedReview(plan)),
     webSocketFactory: () => ({}) as WebSocketLike,
   });
-  expect(
-    await connection.api.packs.planInstall([{ pack: "image", version: "3.2" }]),
-  ).toEqual(plan);
+  await expect(
+    connection.api.packs.planInstall([{ pack: "image", version: "3.2" }], packSelection),
+  ).rejects.toThrow('Malformed');
 });
 
 it.each([404, 409, 422])(
@@ -1180,8 +1197,8 @@ it.each([404, 409, 422])(
       webSocketFactory: () => ({}) as WebSocketLike,
     });
     for (const request of [
-      () => connection.api.packs.planInstall([{ pack: "image", version: "1" }]),
-      () => connection.api.packs.apply("token"),
+      () => connection.api.packs.planInstall([{ pack: "image", version: "1" }], packSelection),
+      () => connection.api.packs.apply(packApproval),
     ]) {
       await expect(request()).rejects.toMatchObject({
         status,
@@ -1190,13 +1207,13 @@ it.each([404, 409, 422])(
       });
     }
     expect(requests).toBe(2);
-    await expect(connection.api.packs.apply("token")).rejects.toBeInstanceOf(
+    await expect(connection.api.packs.apply(packApproval)).rejects.toBeInstanceOf(
       PackInstallError,
     );
   },
 );
 
-it("rejects malformed installation success and activation rollback instead of reporting installed", async () => {
+it("rejects malformed installation reviews and incomplete scoped completion instead of reporting installed", async () => {
   let response: unknown;
   const fetchFn: FetchLike = async (url) =>
     jsonResponse(
@@ -1237,30 +1254,26 @@ it("rejects malformed installation success and activation rollback instead of re
   ]) {
     response = invalid;
     await expect(
-      connection.api.packs.planInstall([{ pack: "image", version: "1" }]),
+      connection.api.packs.planInstall([{ pack: "image", version: "1" }], packSelection),
     ).rejects.toThrow("Malformed");
   }
-  const activation = {
-    generation: 2,
-    epoch: 3,
-    added: ["image"],
-    removed: [],
-    reloaded: [],
-    unchanged: [],
-    failed: {},
-    rolledBack: false,
+  const completion = {
+    current: 3, status: 'applied', plan: [], engines: [],
+    preferredEnvironmentId: 'candidate', destination: '/host/retained-sibling',
+    environment: { id: 'candidate', snapshot: '3' },
+    project: { id: 'film', name: 'Film', created: '2026-01-01T00:00:00Z', revision: 7, deleted: false },
   };
   for (const invalid of [
     null,
-    { ...activation, epoch: -1 },
-    { ...activation, generation: 3 },
-    { ...activation, added: [4] },
-    { ...activation, failed: { image: "failure" } },
-    { ...activation, failed: [] },
-    { ...activation, rolledBack: true },
+    { ...completion, current: 0 },
+    { ...completion, status: 'failed' },
+    { ...completion, project: undefined },
+    { ...completion, preferredEnvironmentId: 'another' },
+    { ...completion, environment: { id: 'candidate', snapshot: '2' } },
+    { ...completion, destination: undefined },
   ]) {
-    response = { generation: 2, activation: invalid };
-    await expect(connection.api.packs.apply("token")).rejects.toThrow(
+    response = { preparation: 'preparation-1', state: 'applied', progress: null, result: invalid };
+    await expect(connection.api.packs.apply({ ...packApproval, scope: 'only-project' })).rejects.toThrow(
       "Malformed",
     );
   }
@@ -1287,15 +1300,15 @@ it("bounds install planning and forwards cancellation without retrying apply", a
       webSocketFactory: () => ({}) as WebSocketLike,
     });
     const planning = expect(
-      connection.api.packs.planInstall([{ pack: "image", version: "1" }]),
-    ).rejects.toThrow("could not be acknowledged within 30 seconds");
+      connection.api.packs.planInstall([{ pack: "image", version: "1" }], packSelection),
+    ).rejects.toThrow("could not be acknowledged");
     await vi.advanceTimersByTimeAsync(30_000);
     await planning;
     expect(signals[0]!.aborted).toBe(true);
     const controller = new AbortController();
     const applying = expect(
-      connection.api.packs.apply("token", controller.signal),
-    ).rejects.toThrow("cancelled");
+      connection.api.packs.apply(packApproval, controller.signal),
+    ).rejects.toThrow("aborted");
     controller.abort();
     await applying;
     expect(signals[1]!.aborted).toBe(true);
@@ -1327,9 +1340,8 @@ it("cancels a late preparation acknowledgement after the caller stops waiting", 
   const stopped = expect(
     connection.api.packs.planInstall(
       [{ pack: "image", version: "1" }],
+      { ...packSelection, scope: 'only-project' },
       controller.signal,
-      undefined,
-      "only-project",
     ),
   ).rejects.toThrow("Aborted");
   controller.abort(new Error("Aborted"));
@@ -1343,6 +1355,7 @@ it("cancels a late preparation acknowledgement after the caller stops waiting", 
         url: "/selected/api/packs/install/prepare",
         body: {
           packs: [{ pack: "image", version: "1" }],
+          project: 'film', revision: 7,
           scope: "only-project",
         },
       },

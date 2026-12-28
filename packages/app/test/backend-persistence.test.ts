@@ -109,6 +109,16 @@ describe('backend persistence', () => {
     expect(new AppState().backends.get()).toHaveLength(1)
   })
 
+  it('never saves a temporary installation target when repairing corrupt storage', () => {
+    const app = new AppState()
+    app.addBackend('/api/packs/install/targets/retained', 'Separate', false, 'dinkster', 'temporary')
+    expect(stored().backends).toEqual([])
+    globalThis.localStorage.setItem(KEY, 'not json')
+    app.addBackend('http://engine:3639', 'Engine', false)
+    expect(stored().backends).toEqual([{ baseUrl: 'http://engine:3639', label: 'Engine', protocol: 'dinkster' }])
+    expect(new AppState().backends.get().map((backend) => backend.baseUrl)).toEqual(['', 'http://engine:3639'])
+  })
+
   it('an absolute URL aliasing this origin collides with the default and is never persisted', () => {
     ;(globalThis.location as { origin?: string }).origin = 'http://test'
     try {

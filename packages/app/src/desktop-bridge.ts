@@ -260,10 +260,6 @@ export function isProjectBackend(baseUrl: string, projectId: string): boolean {
     new URL(baseUrl || '/', window.location.href).origin === window.location.origin
 }
 
-export function isNativeProjectBackend(baseUrl: string, projectId: string): boolean {
-  return desktopFileBridge() !== undefined && isProjectBackend(baseUrl, projectId)
-}
-
 function nativeAssetRef(value: unknown): AssetRef | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const asset = value as AssetRef

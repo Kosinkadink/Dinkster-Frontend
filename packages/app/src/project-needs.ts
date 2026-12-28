@@ -1,12 +1,12 @@
 import { gte, valid as validVersion } from "@renovatebot/pep440"
 import { ProjectNeedsCheckError } from "./request-failure.js"
 import { canonicalJson, createSignal, diag, t, resolveImportedNodePacks } from "@dinkster/core"
-import { RequestFailure, PackInstallError, type LibraryProject, type ProjectNeeds, type PackPreparationProgress } from "@dinkster/client"
+import { RequestFailure, PackInstallError, type LibraryProject, type ProjectNeeds, type PackPreparationProgress, type PackInstallResult } from "@dinkster/client"
 import { type AssetConsentRequest, type ImportAssetReference } from "./dialog-requests.js"
 import { activeProjectId, scopedStorageKey } from "./projects.js"
 import { type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview } from "./app-state-persistence.js"
 import type { AppState } from "./app-state.js";
-import type { BackendLifecycle } from "./app-state-piece.js";
+import type { BackendLifecycle, TabLifecycle } from "./app-state-piece.js";
 
 type ProjectNeedsHost = Pick<
   AppState,
@@ -24,6 +24,10 @@ type ProjectNeedsHost = Pick<
   | "libraryLinks"
   | "disposed"
   | "activeTabId"
+  | "addBackend"
+  | "startBackend"
+  | "setTabTarget"
+  | "machines"
 >;
 
 /**
@@ -31,7 +35,7 @@ type ProjectNeedsHost = Pick<
  * engine's packs against the open workflows, its review and notices, and
  * enabling or installing the packs the person accepts.
  */
-export class ProjectNeedsController implements BackendLifecycle {
+export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
   constructor(private readonly app: ProjectNeedsHost) {}
 
   readonly projectNeedsReview = createSignal<ProjectNeedsReview | undefined>(
@@ -56,8 +60,119 @@ export class ProjectNeedsController implements BackendLifecycle {
   >();
   readonly projectPackInstallations = new Map<
     Backend,
-    "applying" | "uncertain"
+    "applying" | "uncertain" | "installed"
   >();
+  readonly projectPackContinuations = createSignal<ReadonlyMap<string, {
+    readonly tabId: string;
+    readonly busy: boolean;
+    readonly error?: string;
+    readonly retry: () => Promise<void>;
+  }>>(new Map());
+  private readonly releaseContinuations = new Map<string, () => void>();
+
+  private async reconnectSeparateProject(
+    review: ProjectNeedsReview,
+    prepared: ProjectPackInstallationReview,
+    result: PackInstallResult,
+    tab: ReturnType<ProjectNeedsHost["activeTab"]>,
+  ): Promise<void> {
+    if (!tab || !review.owned() || this.app.backendForTab(tab) !== review.backend) {
+      this.projectPackInstallations.delete(review.backend);
+      return;
+    }
+    const store = tab.store;
+    const document = store.doc;
+    const revision = store.revision;
+    let target: Backend | undefined;
+    let released = false;
+    const release = (): void => {
+      if (released) return;
+      released = true;
+      this.releaseContinuations.delete(tab.id);
+      this.projectPackContinuations.update((current) => {
+        const next = new Map(current);
+        next.delete(tab.id);
+        return next;
+      });
+      this.projectPackInstallations.delete(review.backend);
+      if (target) this.projectPackInstallations.delete(target);
+    };
+    this.releaseContinuations.set(tab.id, release);
+    const owned = (): boolean => {
+      const live = this.app.liveTabContinuing(store);
+      return !released && !this.app.disposed && activeProjectId() === review.project.id && live !== undefined &&
+        this.app.backendForTab(live) === (target ?? review.backend);
+    };
+    const retry = async (): Promise<void> => {
+      if (!owned()) { release(); return; }
+      if (this.projectPackContinuations.get().get(tab.id)?.busy) return;
+      this.projectPackContinuations.update((current) => new Map(current).set(tab.id, { tabId: tab.id, busy: true, retry }));
+      try {
+        const route = await review.backend.connection.api.packs.reconnectTarget(prepared.installation.preparation, review.project.id);
+        if (!owned()) return;
+        if (route.installationId !== result.preferredEnvironmentId) throw new Error(t("projectNeeds.activationChanged"));
+        const source = new URL(review.backend.baseUrl || "/", location.href);
+        const url = new URL(route.basePath, source.origin);
+        if (url.origin !== location.origin || url.search || url.hash) throw new Error(t("projectNeeds.activationChanged"));
+        const existing = this.app.backends.get().find((backend) => backend.baseUrl === url.pathname);
+        target ??= existing ?? this.app.addBackend(url.pathname, review.project.name, false, "dinkster", "temporary");
+        if (!target) throw new Error(t("projectNeeds.activationReconnect"));
+        this.projectPackInstallations.set(target, "installed");
+        const live = this.app.liveTabContinuing(store);
+        if (!live) return;
+        // Retarget only this live document. Account controls can now authenticate at the target prefix.
+        if (this.app.backendForTab(live) === review.backend) this.app.setTabTarget(live.id, target.id);
+        await this.app.startBackend(target);
+        const generation = target.connection.principalGeneration.get();
+        const environment = await target.connection.activeEnvironment();
+        const project = await target.connection.getProject(review.project.id);
+        const needs = await target.connection.projectNeeds(review.project.id);
+        if (!owned()) return;
+        const status = target.supervisor.get();
+        const destination = environment?.runDestination;
+        if (environment?.id !== result.preferredEnvironmentId || environment.snapshot !== String(result.current) ||
+          !project.uid || project.uid !== review.project.uid || project.deleted || needs.installed === undefined || needs.unknown.length > 0 ||
+          !destination || status?.state !== "ready" || status.instance !== route.instance ||
+          status.homeId !== destination.homeId || String(status.selectionEpoch) !== destination.selection ||
+          destination.environmentId !== environment.id || destination.snapshot !== environment.snapshot || !status.open || status.open.root !== result.destination ||
+          status.open.installationId !== environment.id || generation !== target.connection.principalGeneration.get())
+          throw new Error(t("projectNeeds.activationChanged"));
+        const selectionCurrent = (): boolean => {
+          const latest = target!.supervisor.get();
+          return latest?.state === "ready" && latest.instance === status.instance && latest.homeId === destination.homeId &&
+            String(latest.selectionEpoch) === destination.selection && latest.open?.root === status.open!.root &&
+            latest.open.installationId === environment.id && generation === target!.connection.principalGeneration.get();
+        };
+        const installed = new Map(needs.installed.map(({ pack, version }) => [pack, version]));
+        const expected = new Map(review.needs.installed.map(({ pack, version }) => [pack, version]));
+        for (const { pack, version } of review.changes) expected.set(pack, version!);
+        const selected = [...new Set([...review.enable, ...review.changes.map(({ pack }) => pack)])];
+        if (selected.some((pack) => installed.get(pack) !== expected.get(pack))) throw new Error(t("projectNeeds.activationChanged"));
+        await this.app.refreshBackendSchemas(target);
+        if (!target.registry.get() || !owned()) throw new Error(t("projectNeeds.activationReconnect"));
+        const latest = await target.connection.getProject(project.id);
+        const current = this.app.liveTabContinuing(store);
+        if (!owned() || latest.uid !== project.uid || latest.revision !== project.revision ||
+          !selectionCurrent() ||
+          current?.store.revision !== revision || canonicalJson(current.store.doc) !== canonicalJson(document)) throw new Error(t("projectNeeds.activationChanged"));
+        await target.connection.setProjectExtraPacks(project.id, [...new Set([...needs.extra, ...selected])].sort(), latest.revision);
+        if (!owned()) return;
+        if (!selectionCurrent()) throw new Error(t("projectNeeds.activationChanged"));
+        this.app.machines.bind(current, target, { id: project.id, uid: project.uid, name: project.name,
+          destination, generation, root: status.open.root });
+        if (this.projectNeedsReview.get() === review) this.projectNeedsReview.set(undefined);
+        release();
+        this.projectPackNotification.set({ message: t("projectNeeds.enabled") });
+        await this.app.refreshBackendSchemas(target);
+      } catch (error) {
+        this.app.log("warn", "Project installation reconnect", error instanceof Error ? error.message : String(error));
+        if (owned()) this.projectPackContinuations.update((current) => new Map(current).set(tab.id, { tabId: tab.id, busy: false, error: t("projectNeeds.installedReconnectFailed"), retry }));
+      } finally {
+        if (!owned()) release();
+      }
+    };
+    await retry();
+  }
 
   private clearProjectNeedsFailure(backend: Backend): void {
     const owner = this.projectNeedsFailureOwners.get(backend);
@@ -367,6 +482,7 @@ export class ProjectNeedsController implements BackendLifecycle {
             ...enable,
             ...changes.map(({ pack }) => pack),
           ].join("\n"),
+          { data: { backendId: backend.id } },
         ),
       ]);
       const cause = canonicalJson({
@@ -461,7 +577,7 @@ export class ProjectNeedsController implements BackendLifecycle {
     review: ProjectNeedsReview,
     signal: AbortSignal,
     onProgress: (progress: PackPreparationProgress) => void,
-    scope?: "every-project" | "only-project",
+    scope: "every-project" | "only-project" = "every-project",
   ): Promise<ProjectPackInstallationReview> {
     const current = (): void => {
       signal.throwIfAborted();
@@ -470,7 +586,7 @@ export class ProjectNeedsController implements BackendLifecycle {
       if (
         this.projectNeedsReview.get() !== review ||
         !review.current() ||
-        (scope !== undefined && review.project.uid === undefined)
+        review.project.uid === undefined
       ) {
         throw new Error(t("projectNeeds.changed"));
       }
@@ -492,8 +608,7 @@ export class ProjectNeedsController implements BackendLifecycle {
         project.revision !== review.project.revision ||
         JSON.stringify(needs) !== JSON.stringify(review.needs) ||
         running?.id !== environment?.id ||
-        running?.snapshot !== environment?.snapshot ||
-        (project.environment != null && project.environment.id !== running?.id)
+        running?.snapshot !== environment?.snapshot
       ) {
         throw new Error(t("projectNeeds.changed"));
       }
@@ -518,12 +633,12 @@ export class ProjectNeedsController implements BackendLifecycle {
     }));
     const plan = await review.backend.connection.api.packs.planInstall(
       packs,
+      { project: review.project.id, revision: review.project.revision, scope },
       signal,
       (progress) => {
         current();
         onProgress(progress);
       },
-      scope,
     );
     const expiresAt = performance.now() + plan.expiresInSeconds * 1000;
     await recheck();
@@ -532,14 +647,13 @@ export class ProjectNeedsController implements BackendLifecycle {
     const prepared = {
       installation: plan,
       expiresAt,
-      ...(scope === undefined ? {} : { scope }),
+      scope,
     };
     const retain = (
       affectedProjects: readonly LibraryProject[] | null,
     ): ProjectPackInstallationReview => {
       const result = { ...prepared, affectedProjects };
       if (
-        scope !== undefined &&
         environment !== null &&
         plan.confirmation !== undefined &&
         plan.plan["format"] === "dinkster.project-pack-plan/1"
@@ -654,13 +768,19 @@ export class ProjectNeedsController implements BackendLifecycle {
     if (performance.now() >= prepared.expiresAt)
       throw new Error(t("search.installExpired"));
     const backend = review.backend;
+    const initiatingTab = this.app.activeTab();
     let acknowledged = false;
     this.projectPackInstallations.set(backend, "applying");
     try {
       const result = await backend.connection.api.packs.apply(
-        prepared.installation.confirmation,
+        prepared.installation,
       );
       acknowledged = true;
+      if (prepared.scope === "only-project") {
+        this.projectPackInstallations.set(backend, "installed");
+        await this.reconnectSeparateProject(review, prepared, result, initiatingTab);
+        return;
+      }
       if (backend.connection.status.get() !== "connected") {
         await new Promise<void>((resolve, reject) => {
           const timer = setTimeout(() => {
@@ -709,11 +829,8 @@ export class ProjectNeedsController implements BackendLifecycle {
         environment === null ||
         running?.id !== environment.id ||
         running.snapshot !== environment.snapshot ||
-        environment.snapshot !== String(result.generation) ||
-        project.environment?.id !== environment.id ||
-        (prepared.scope === "every-project"
-          ? environment.id !== retained.environment.id
-          : environment.id === retained.environment.id) ||
+        environment.snapshot !== String(result.current) ||
+        environment.id !== retained.environment.id ||
         needs.unknown.length > 0 ||
         selected.some(
           (pack) =>
@@ -760,7 +877,12 @@ export class ProjectNeedsController implements BackendLifecycle {
     this.clearProjectNeedsFailure(backend);
   }
 
+  sessionReleased(id: string): void {
+    this.releaseContinuations.get(id)?.();
+  }
+
   dispose(): void {
+    for (const release of this.releaseContinuations.values()) release();
     for (const controller of this.projectNeedsChecks.values())
       controller.abort();
     this.projectNeedsChecks.clear();

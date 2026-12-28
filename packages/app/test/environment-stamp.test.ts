@@ -24,7 +24,7 @@ import { AppState, visibleProblems, type Tab } from '../src/app-state.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 // AppState builds its WS url from the page origin; give the node test env one.
-;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
+;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test', origin: 'http://test', href: 'http://test/' }
 
 const appRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const FRONTEND_VERSION = (
@@ -562,7 +562,7 @@ describe('workflow-open requirements', () => {
     expect(savedExtra).toEqual(['other-window-choice'])
   })
 
-  it.each([undefined, 'every-project', 'only-project'] as const)('prepares one exact project software review with scope %s without enabling or installing packs', async (scope) => {
+  it.each(['every-project', 'only-project'] as const)('prepares one exact project software review with scope %s without enabling or installing packs', async (scope) => {
     app = prepareWorkflowApp(new AppState())
     loadDinksterSchemas()
     const backend = app.backends.get()[0]!
@@ -575,7 +575,7 @@ describe('workflow-open requirements', () => {
     })
     await app.projectNeeds.checkProjectNeeds(backend)
     const review = app.projectNeeds.projectNeedsReview.get()!
-    const prepared = { plan: { format: 'dinkster.project-pack-plan/1' }, confirmation: 'opaque', review: 'Reviewed software', expiresInSeconds: 900 }
+    const prepared = { plan: { format: 'dinkster.project-pack-plan/1' }, preparation: 'retained', scope, confirmation: 'opaque', review: 'Reviewed software', expiresInSeconds: 900 }
     const originalEnvironment = { id: 'a'.repeat(32), snapshot: '2' }
     let running = originalEnvironment
     vi.spyOn(backend.connection, 'activeEnvironment').mockImplementation(async () => running)
@@ -583,10 +583,11 @@ describe('workflow-open requirements', () => {
     let preparedScope: string | undefined
     let enabled: readonly string[] = ['kept']
     let installed = false
-    vi.spyOn(backend.connection.api.packs, 'planInstall').mockImplementation(async (packs, _signal, progress, requestedScope) => {
+    vi.spyOn(backend.connection.api.packs, 'planInstall').mockImplementation(async (packs, selection, _signal, progress) => {
       selections = packs
-      preparedScope = requestedScope
-      progress?.({ stage: 'retaining-review', sequence: 1, completed: 1, total: 1 })
+      preparedScope = selection.scope
+      expect(selection).toEqual({ project: 'default', revision: 7, scope })
+      progress?.({ stage: 'retaining-review', completed: 1, total: 1 })
       return prepared
     })
     vi.spyOn(backend.connection, 'setProjectExtraPacks').mockImplementation(async (_id, extra) => {
@@ -614,7 +615,8 @@ describe('workflow-open requirements', () => {
     await expect(app.projectNeeds.reviewProjectPackInstallation(review, new AbortController().signal, () => undefined, scope)).rejects.toThrow('changed')
     vi.spyOn(backend.connection, 'getProject').mockResolvedValue({ ...project,
       environment: { id: 'b'.repeat(32), lastSnapshot: '2', lastRunAt: '2026-11-19T15:00:00Z' } })
-    await expect(app.projectNeeds.reviewProjectPackInstallation(review, new AbortController().signal, () => undefined)).rejects.toThrow('changed')
+    vi.spyOn(backend.connection.api.packs, 'planInstall').mockResolvedValue(prepared)
+    await expect(app.projectNeeds.reviewProjectPackInstallation(review, new AbortController().signal, () => undefined, scope)).resolves.toMatchObject({ installation: prepared })
 
     let revision = 7
     vi.spyOn(backend.connection, 'getProject').mockImplementation(async () => ({ ...project, revision }))
@@ -629,8 +631,98 @@ describe('workflow-open requirements', () => {
     await expect(app.projectNeeds.reviewProjectPackInstallation(review, new AbortController().signal, () => undefined)).rejects.toThrow('changed')
   })
 
-  it.each(['shared', 'isolated', 'shared-reconnect', 'isolated-reconnect', 'reconnect-timeout', 'lost-response', 'refused', 'changed-uid', 'closed-document', 'dismissed',
-    'wrong-environment', 'wrong-snapshot', 'wrong-version', 'unknown-needs', 'revision-conflict', 'expired', 'stale-before', 'unscoped'] as const)(
+  it.each(['reconnect', 'closed-during-apply', 'closed-awaiting-sign-in'] as const)('keeps a separate install scoped to its live draft: %s', async (scenario) => {
+    app = prepareWorkflowApp(new AppState())
+    loadDinksterSchemas()
+    const source = app.backends.get()[0]!
+    vi.spyOn(source.connection.status, 'get').mockReturnValue('connected')
+    const project: LibraryProject = { id: 'default', uid: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', name: 'Film',
+      created: '2026-11-18T12:00:00Z', revision: 7, deleted: false,
+      environment: { id: 'a'.repeat(32), lastSnapshot: '1', lastRunAt: '2026-11-18T12:00:00Z' } }
+    const missing = { packs: [{ pack: 'newpack', version: '2.1' }], extra: ['kept'], unknown: [], installed: [{ pack: 'kept', version: '1.0' }] }
+    vi.spyOn(source.connection, 'getProject').mockResolvedValue(project)
+    vi.spyOn(source.connection, 'activeEnvironment').mockResolvedValue({ id: 'a'.repeat(32), snapshot: '2' })
+    vi.spyOn(source.connection, 'projectNeeds').mockResolvedValue(missing)
+    vi.spyOn(source.connection.api.packs, 'planInstall').mockResolvedValue({ preparation: 'retained', confirmation: 'opaque',
+      scope: 'only-project', plan: { format: 'dinkster.project-pack-plan/1' }, review: 'Review', expiresInSeconds: 900 })
+    const other = await open(docJson('other', ['std.a']))
+    const tab = await open(docJson('separate', ['std.a']))
+    const document = tab.store.doc
+    await app.projectNeeds.checkProjectNeeds(source)
+    const review = app.projectNeeds.projectNeedsReview.get()!
+    const prepared = await app.projectNeeds.reviewProjectPackInstallation(review, new AbortController().signal, () => undefined, 'only-project')
+    const apply = vi.spyOn(source.connection.api.packs, 'apply').mockResolvedValue({ current: 4, project,
+      preferredEnvironmentId: 'b'.repeat(32), environment: { id: 'b'.repeat(32), snapshot: '4' }, destination: '/host/reviewed-sibling' })
+    vi.spyOn(source.connection.api.packs, 'reconnectTarget').mockResolvedValue({ basePath: '/api/packs/install/targets/retained', project: 'default',
+      installationId: 'b'.repeat(32), engine: 'main', instance: 'candidate-engine', authentication: 'target-required' })
+    const target = app.addBackend('/api/packs/install/targets/retained', 'Separate', false, 'dinkster', false)!
+    let signedIn = false
+    const destination = { homeId: 'retained-target', selection: '3', principalId: 'person', ownerId: 'person',
+      environmentId: 'b'.repeat(32), snapshot: '4' }
+    target.supervisor.set({ protocol: 1, role: 'home', state: 'ready', instance: 'candidate-engine', homeId: destination.homeId,
+      selectionEpoch: 3, open: { root: '/host/reviewed-sibling', engine: 'main', installationId: destination.environmentId } })
+    vi.spyOn(app, 'startBackend').mockResolvedValue()
+    vi.spyOn(app, 'refreshBackendSchemas').mockImplementation(async (backend) => { backend.registry.set(source.registry.get()) })
+    vi.spyOn(target.connection, 'activeEnvironment').mockImplementation(async () => {
+      if (!signedIn) throw new Error('target-sign-in-required')
+      return { id: 'b'.repeat(32), snapshot: '4', runDestination: destination }
+    })
+    vi.spyOn(target.connection, 'getProject').mockResolvedValue(project)
+    vi.spyOn(target.connection, 'projectNeeds').mockResolvedValue({ ...missing, extra: ['kept', 'other-window'], installed: [...missing.installed, { pack: 'newpack', version: '2.1' }] })
+    const sourceWrite = vi.spyOn(source.connection, 'setProjectExtraPacks').mockRejectedValue(new Error('must never write source'))
+    let extra: readonly string[] = []
+    vi.spyOn(target.connection, 'setProjectExtraPacks').mockImplementation(async (id, packs, revision) => {
+      expect(id).toBe('default'); expect(revision).toBe(7); extra = packs; return { ...project, revision: 8 }
+    })
+    if (scenario === 'closed-during-apply') apply.mockImplementation(async () => {
+      app!.closeTab(tab.id)
+      return { current: 4, project, preferredEnvironmentId: 'b'.repeat(32), environment: { id: 'b'.repeat(32), snapshot: '4' }, destination: '/host/reviewed-sibling' }
+    })
+    await app.projectNeeds.applyReviewedProjectPacks(review, prepared)
+    if (scenario === 'closed-during-apply') {
+      expect(app.projectNeeds.projectPackContinuations.get().size).toBe(0)
+      expect(app.projectNeeds.projectPackInstallations.size).toBe(0)
+      expect(extra).toEqual([])
+      expect(app.backendForTab(other)).toBe(source)
+      return
+    }
+    expect(app.backendForTab(tab)).toBe(target)
+    expect(app.backendForTab(other)).toBe(source)
+    expect(tab.store.doc).toBe(document)
+    expect(app.projectNeeds.projectPackContinuations.get().get(tab.id)).toMatchObject({ tabId: tab.id, busy: false, error: expect.stringContaining('Software is installed') })
+    expect(extra).toEqual([])
+    if (scenario === 'closed-awaiting-sign-in') {
+      const retry = app.projectNeeds.projectPackContinuations.get().get(tab.id)!.retry
+      app.closeTab(tab.id)
+      expect(app.projectNeeds.projectPackContinuations.get().size).toBe(0)
+      expect(app.projectNeeds.projectPackInstallations.size).toBe(0)
+      signedIn = true
+      await retry()
+      expect(extra).toEqual([])
+      expect(apply).toHaveBeenCalledTimes(1)
+      expect(app.backendForTab(other)).toBe(source)
+      return
+    }
+    signedIn = true
+    destination.selection = '2'
+    await app.projectNeeds.projectPackContinuations.get().get(tab.id)!.retry()
+    expect(extra).toEqual([])
+    expect(app.machines.project(tab, target)).toBeUndefined()
+    destination.selection = '3'
+    await app.projectNeeds.projectPackContinuations.get().get(tab.id)!.retry()
+    expect(extra).toEqual(['kept', 'newpack', 'other-window'])
+    expect(app.machines.project(tab, target)?.destination).toEqual(destination)
+    expect(sourceWrite).not.toHaveBeenCalled()
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(app.projectNeeds.projectPackContinuations.get().get(tab.id)).toBeUndefined()
+    expect(tab.store.doc).toBe(document)
+    expect(app.backendForTab(other)).toBe(source)
+    vi.spyOn(target.connection.principalGeneration, 'get').mockReturnValue(target.connection.principalGeneration.get() + 1)
+    expect(app.machines.project(tab, target)).toBeUndefined()
+  })
+
+  it.each(['shared', 'shared-reconnect', 'reconnect-timeout', 'lost-response', 'refused', 'changed-uid', 'closed-document', 'dismissed',
+    'wrong-environment', 'wrong-snapshot', 'wrong-version', 'unknown-needs', 'revision-conflict', 'expired', 'stale-before'] as const)(
     'applies a retained project review once and protects post-activation writes: %s', async (scenario) => {
       app = prepareWorkflowApp(new AppState())
       loadDinksterSchemas()
@@ -642,26 +734,26 @@ describe('workflow-open requirements', () => {
       let activated = false
       let refreshed = false
       let uid = '48bb018e-5b17-4e68-bd81-c6412c4bcd72'
-      const environmentId = () => activated && scenario.startsWith('isolated') ? 'b'.repeat(32) : sourceId
+      const environmentId = () => activated && scenario === 'wrong-environment' ? 'c'.repeat(32)
+        : sourceId
       const project = (): LibraryProject => ({ id: 'default', uid, name: 'Film', created: '2026-11-18T12:00:00Z',
         revision: activated ? 11 : 7, deleted: false,
-        environment: { id: activated && scenario === 'wrong-environment' ? 'c'.repeat(32) : environmentId(), lastSnapshot: null, lastRunAt: null } })
+        environment: { id: sourceId, lastSnapshot: '1', lastRunAt: '2026-11-18T12:00:00Z' } })
       vi.spyOn(backend.connection, 'getProject').mockImplementation(async () => project())
       vi.spyOn(backend.connection, 'activeEnvironment').mockImplementation(async () => ({ id: environmentId(),
         snapshot: activated ? scenario === 'wrong-snapshot' ? '5' : '4' : '2' }))
       vi.spyOn(backend.connection, 'projectNeeds').mockImplementation(async () => ({
-        packs: scenario === 'shared' || scenario === 'isolated' ? [] : [{ pack: 'newpack', version: '2.1' }],
+        packs: scenario === 'shared' ? [] : [{ pack: 'newpack', version: '2.1' }],
         extra: activated ? ['kept', 'other-window'] : ['kept'],
         unknown: refreshed || activated && scenario === 'unknown-needs' ? [{ scope: 'local', id: 'unreadable' }] : [],
         installed: [{ pack: 'kept', version: '1.0' }, ...(activated ? [{ pack: 'newpack', version: scenario === 'wrong-version' ? '2.0' : '2.1' }] : [])],
       }))
-      vi.spyOn(backend.connection.api.packs, 'planInstall').mockResolvedValue({ plan: { format: 'dinkster.project-pack-plan/1' },
+      vi.spyOn(backend.connection.api.packs, 'planInstall').mockResolvedValue({ plan: { format: 'dinkster.project-pack-plan/1' }, preparation: 'retained', scope: 'every-project',
         confirmation: 'opaque', review: 'Reviewed software', expiresInSeconds: 900 })
       const tab = await open(docJson('apply-project', ['std.a']))
-      await app.projectNeeds.checkProjectNeeds(backend, scenario === 'shared' || scenario === 'isolated' ? [{ pack: 'newpack', version: '2.1' }] : undefined)
+      await app.projectNeeds.checkProjectNeeds(backend, scenario === 'shared' ? [{ pack: 'newpack', version: '2.1' }] : undefined)
       const review = app.projectNeeds.projectNeedsReview.get()!
-      const prepared = await app.projectNeeds.reviewProjectPackInstallation(review, new AbortController().signal, () => undefined,
-        scenario === 'unscoped' ? undefined : scenario.startsWith('isolated') ? 'only-project' : 'every-project')
+      const prepared = await app.projectNeeds.reviewProjectPackInstallation(review, new AbortController().signal, () => undefined)
       let installations = 0
       vi.spyOn(backend.connection.api.packs, 'apply').mockImplementation(async () => {
         installations++
@@ -678,7 +770,7 @@ describe('workflow-open requirements', () => {
         if (scenario === 'changed-uid') uid = '7b42c8d9-2f8b-4ce9-9d87-82fc78a31457'
         if (scenario === 'closed-document') app.closeTab(tab.id)
         if (scenario === 'dismissed') app.projectNeeds.projectNeedsReview.set(undefined)
-        return { generation: 4, activation: { epoch: 8, added: ['newpack'], removed: [], reloaded: [], unchanged: [] } }
+        return { current: 4 }
       })
       let saved: readonly string[] = ['kept']
       vi.spyOn(backend.connection, 'setProjectExtraPacks').mockImplementation(async (id, extra, revision) => {
@@ -693,7 +785,7 @@ describe('workflow-open requirements', () => {
       })
       if (scenario === 'expired') vi.spyOn(performance, 'now').mockReturnValue(prepared.expiresAt + 1)
       if (scenario === 'stale-before') uid = '7b42c8d9-2f8b-4ce9-9d87-82fc78a31457'
-      if (scenario === 'shared' || scenario === 'isolated' || scenario.endsWith('-reconnect')) {
+      if (scenario === 'shared' || scenario.endsWith('-reconnect')) {
         await app.projectNeeds.applyReviewedProjectPacks(review, prepared)
         expect(saved).toEqual(['kept', 'newpack', 'other-window'])
         expect(app.projectNeeds.projectPackNotification.get()).toBeDefined()
@@ -709,7 +801,7 @@ describe('workflow-open requirements', () => {
         expect(app.projectNeeds.projectPackNotification.get()).toBeUndefined()
       }
       await expect(app.projectNeeds.applyReviewedProjectPacks(review, prepared)).rejects.toThrow()
-      expect(installations).toBe(['expired', 'stale-before', 'unscoped'].includes(scenario) ? 0 : 1)
+      expect(installations).toBe(['expired', 'stale-before'].includes(scenario) ? 0 : 1)
       if (scenario === 'lost-response') {
         await app.projectNeeds.checkProjectNeeds(backend)
         const reopened = app.projectNeeds.projectNeedsReview.get()!
@@ -729,7 +821,7 @@ describe('workflow-open requirements', () => {
     const environment = { id: 'a'.repeat(32), snapshot: '2' }
     const base = { created: '2026-11-18T12:00:00Z', revision: 7, deleted: false,
       environment: { id: environment.id, lastSnapshot: '1', lastRunAt: '2026-11-18T12:00:00Z' } }
-    const project = { ...base, id: 'default', name: 'Film' }
+    const project = { ...base, id: 'default', uid: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', name: 'Film' }
     const workflow = { ...base, id: 'workflow', name: 'Workflow user' }
     const extra = { ...base, id: 'extra', name: 'Extra pack user' }
     const untouched = { ...base, id: 'untouched', name: 'Unaffected' }
@@ -762,7 +854,7 @@ describe('workflow-open requirements', () => {
     let impact: typeof changes | null | undefined = changes
     vi.spyOn(backend.connection.api.packs, 'planInstall').mockImplementation(async () => ({
       plan: { format: 'dinkster.project-pack-plan/1', ...(impact === undefined ? {} : { packChanges: impact }) },
-      confirmation: 'opaque', review: 'Reviewed software', expiresInSeconds: 900,
+      preparation: 'retained', scope: 'every-project', confirmation: 'opaque', review: 'Reviewed software', expiresInSeconds: 900,
     }))
     await app.projectNeeds.checkProjectNeeds(backend)
     const review = app.projectNeeds.projectNeedsReview.get()!

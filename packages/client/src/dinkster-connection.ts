@@ -308,6 +308,7 @@ export {
   type RunJournalPage,
   type MissingAsset,
   type PackPreparationProgress,
+  type PackInstallSelection,
   type PackInstallPlan,
   type PackInstallResult,
   type AssetSelectionOption,

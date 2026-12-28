@@ -4411,6 +4411,8 @@ export class AppState {
     }
   }
 
+  private readonly temporaryBackends = new WeakSet<Backend>();
+
   /**
    * Connect an additional backend. Returns diagnostics on rejection
    * (duplicate url/id). `start` (default true) also connects + fetches
@@ -4421,7 +4423,7 @@ export class AppState {
     label?: string,
     start = true,
     protocol: BackendProtocol = "dinkster",
-    persist = true,
+    persist: boolean | "temporary" = true,
   ): Backend | undefined {
     const trimmed = canonicalBackendUrl(baseUrl);
     const id = asConnectionId(trimmed || "local");
@@ -4437,12 +4439,13 @@ export class AppState {
       trimmed,
       protocol,
     );
+    if (persist === "temporary") this.temporaryBackends.add(entry);
     this.retiredBackends.delete(id); // re-adding revives the live entry
     this.backends.update((list) => [...list, entry]);
     this.problems.clearAction("backend.duplicate", id);
     this.log("info", "Machines", `machine added: ${entry.label}`);
     this.backendsTick.update((v) => v + 1);
-    if (persist) this.persistBackendAdd(entry);
+    if (persist === true) this.persistBackendAdd(entry);
     if (start) void this.startBackend(entry);
     return entry;
   }
@@ -4570,6 +4573,7 @@ export class AppState {
     return this.backends
       .get()
       .slice(1)
+      .filter((backend) => !this.temporaryBackends.has(backend))
       .map((backend) => ({
         baseUrl: backend.baseUrl,
         label: backend.label,
@@ -13309,6 +13313,7 @@ export class AppState {
     this.workflowChecks,
     this.machines,
     this.executionSettings,
+    this.projectNeeds,
   ];
   /** Compile against the tab's TARGET backend: its registry, its identity. */
   compileTab(
