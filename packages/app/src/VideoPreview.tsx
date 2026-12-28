@@ -187,11 +187,12 @@ export function VideoPreview(props: {
   const startWindows = (required: boolean) => {
     const saved = playbackSource(), length = total()
     if (!saved?.windows || !sourceRequest || !(length > 0)) return false
-    if (required) { original = undefined; setBuffering(true) }
+    if (required) { original = undefined; setBuffering(playing()) }
     windows ??= saved.windows(sourceRequest.signal, length, url => {
       windowed = true
       changeStream(url)
     }, () => {
+      windows = undefined
       if (original && windowed) changeStream(original)
       else if (!original) { setBuffering(false); setPlaying(false); setDecodeFailed(true) }
       windowed = false
@@ -368,13 +369,14 @@ export function VideoPreview(props: {
   const pause = (explicit = false): void => {
     if (explicit && playback?.intent) playback.intent.paused = true
     setPlaying(false)
+    if (windows && !windowed && !original) setBuffering(false)
     if (motion()) { setBuffering(false); local.pause() }
     video?.pause()
   }
   const play = async (): Promise<void> => {
     if (unavailable()) return
     cancelFrame()
-    if (!onDemand() || (!edited() && video && !buffering())) return startPlayback()
+    if (!onDemand() || (!edited() && video && !video.error && !buffering())) return startPlayback()
     setPlaying(true)
     setBuffering(true)
     if (!sourceRequest) loadVideo()
