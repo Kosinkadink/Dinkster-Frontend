@@ -5737,16 +5737,26 @@ describe('gesture ownership and cancellation', () => {
     expect(harness.dispatched).toEqual([])
   })
 
-  it('a node resize survives a same-graph scene replacement but not its node vanishing', () => {
-    const harness = interactionHarness(interactionScene())
+  it.each([false, true])('a node resize preserves its outer bounds through remeasurement (preview: %s)', (preview) => {
+    const initial = interactionScene()
+    const harness = interactionHarness({ ...initial, nodes: initial.nodes.map((node) => node.id === 'n1' && preview
+      ? { ...node, layout: { ...node.layout, preview: { x: 0, y: 20, width: 100, height: 20 } } } : node) })
     harness.fire('pointerdown', 110, 54) // n1 SE corner handle
     harness.fire('pointermove', 120, 64)
-    harness.replaceScene({ ...interactionScene() })
+    const remeasured = interactionScene()
+    // An editor readout unwraps while the pointer is held, changing natural height.
+    harness.replaceScene({ ...remeasured, nodes: remeasured.nodes.map((node) => node.id === 'n1'
+      ? { ...node, layout: { ...node.layout, height: 40, minHeight: 40,
+        ...(preview ? { preview: { x: 0, y: 16, width: 100, height: 20 } } : {}) } } : node) })
+    expect(harness.overlays.at(-1)).toHaveProperty('resizePreview', {
+      nodeId: 'n1', x: 10, y: 10, width: 110, height: 54,
+    })
     harness.fire('pointerup', 140, 84)
     expect(harness.dispatched).toEqual([
       expect.objectContaining({
         command: 'view.setNodeSize',
-        params: expect.objectContaining({ graphId: 'g0', nodeId: 'n1' }),
+        params: { graphId: 'g0', nodeId: 'n1', size: { width: 130, height: 74 }, position: { x: 10, y: 10 },
+          ...(preview ? { previewHeight: 54 } : {}) },
       }),
     ])
 

@@ -39,9 +39,16 @@ export function VideoControls(props: {
 }) {
   const message = useAppMessage()
   const clock = () => `${props.precise ? formatMediaTimestamp(props.position) : formatMediaClock(props.position, props.duration)} / ${formatMediaClock(props.duration, props.duration)}`
-  const frameText = () => {
+  const clockReserve = () => `${formatMediaTimestamp(props.duration)} / ${formatMediaClock(props.duration, props.duration)}`
+  const frameText = (reserve = false) => {
     const { fps, frameCount: count, frameCountKind, canSelectFrame } = props.inspection ?? {}
     const approximate = !['exact', 'header', 'decoded'].includes(frameCountKind ?? '')
+    if (reserve) {
+      const frame = Math.max((props.frame ?? -1) + 1, count ?? 0, Math.ceil(props.duration * (fps ?? 0)))
+      if (!frame) return
+      if (!count) return message('videoPreview.estimatedFrame', { frame })
+      return message(approximate ? 'videoPreview.estimatedPair' : 'videoPreview.estimatedFrameOf', { frame, count })
+    }
     if (props.frame !== undefined && canSelectFrame) {
       const frame = props.frame + 1
       return count === undefined ? message('videoPreview.frame', { frame })
@@ -82,10 +89,16 @@ export function VideoControls(props: {
       <MediaVolume value={props.volume ?? 0} unmutedValue={props.unmutedVolume} onInput={onInput()} />
     }</Show>
     <span ref={slot} class="video-preview-timing"><span ref={labels} class="video-preview-labels">
-      <Show when={!props.loading} fallback={<span role="status">{message('videoPreview.loading')}</span>}>
-        <span class="media-player-time" data-testid="video-timing">{props.frame === undefined ? clock() : frameText()}</span>
-        <Show when={props.frame === undefined ? frameText() : clock()}>{text => <span data-clock={props.frame !== undefined}>{text()}</span>}</Show>
-      </Show>
+      <span class="video-preview-label" data-clock={props.frame === undefined}>
+        <span class="video-preview-reserve" aria-hidden="true" data-reserve={props.frame === undefined ? clockReserve() : frameText(true)} />
+        <Show when={!props.loading} fallback={<span role="status">{message('videoPreview.loading')}</span>}>
+          <span class="media-player-time" data-testid="video-timing">{props.frame === undefined ? clock() : frameText()}</span>
+        </Show>
+      </span>
+      <Show when={props.frame === undefined ? frameText(true) : clockReserve()}>{reserve => <span class="video-preview-label" data-clock={props.frame !== undefined}>
+        <span class="video-preview-reserve" aria-hidden="true" data-reserve={reserve()} />
+        <span>{!props.loading && (props.frame === undefined ? frameText() : clock())}</span>
+      </span>}</Show>
       <Show when={props.target}><span role="status" aria-busy="true">{message('videoPreview.stepping')}</span></Show>
     </span></span>
     <span ref={gap} class="media-player-gap" />

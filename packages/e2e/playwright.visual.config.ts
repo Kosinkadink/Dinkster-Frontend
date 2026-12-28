@@ -22,6 +22,7 @@ export default defineConfig({
         ...specs,
         'canvas-work-counts.spec.ts',
         'settings-keybindings.spec.ts',
+        'video-timeline-playback.spec.ts',
       ].map((name) => `tests/${name}`),
     },
   ],

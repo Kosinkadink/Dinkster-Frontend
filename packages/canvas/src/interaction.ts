@@ -1919,7 +1919,6 @@ type Gesture =
       readonly minH: number
       /** Difference between visible height and the document size request. */
       readonly heightOffset: number
-      readonly previewHeight?: number
       moved: boolean
     }
   | {
@@ -2420,11 +2419,9 @@ export class InteractionController {
         g.kind === 'pan' ||
         (idResolved &&
           scene.graphId === this.gestureGraphId &&
-          (g.kind !== 'resize' || scene.nodes.some((node) =>
-            node.id === g.nodeId && node.x === g.start.x && node.y === g.start.y &&
-            node.layout.width === g.start.width && node.layout.height === g.start.height &&
-            node.layout.minWidth === g.minW && node.layout.minHeight === g.minH,
-          )))
+          // Remeasured controls can change natural size as the resize preview
+          // unwraps them. The gesture still owns its captured edges until release.
+          (g.kind !== 'resize' || scene.nodes.some((node) => node.id === g.nodeId)))
       if (!survives) {
         // Cancellation publishes the pruned overlay.
         this.cancelGesture('scene-replaced')
@@ -3322,7 +3319,6 @@ export class InteractionController {
           minW: west ? hit.node.frame?.minWidthFromWest ?? l.minWidth : l.minWidth,
           minH: north ? hit.node.frame?.minHeightFromNorth ?? l.minHeight : l.minHeight,
           heightOffset: l.resizeHeightOffset ?? 0,
-          ...(l.preview === undefined ? {} : { previewHeight: l.preview.height - (l.resizeHeightOffset ?? 0) }),
           moved: false,
         }
         return
@@ -5809,7 +5805,8 @@ export class InteractionController {
         // Same-graph rebuilds mid-drag keep the gesture alive, so the node
         // may have been deleted underneath it: commit only if it survived
         // (matching how move commits skip vanished ids).
-        if (g.moved && scene.nodes.some((n) => n.id === g.nodeId)) {
+        const node = scene.nodes.find((n) => n.id === g.nodeId)
+        if (g.moved && node) {
           // Round to whole world units: manual sizes are user-visible document
           // state and sub-pixel float noise has no meaning there.
           const bounds = resizedNodeBounds(
@@ -5826,10 +5823,14 @@ export class InteractionController {
           // into the node position.
           const x = g.handle.includes('w') ? g.anchorX - width : g.anchorX
           const y = g.handle.includes('n') ? g.anchorY - visibleHeight : g.anchorY
+          // The preview absorbs any change in the body's measured height,
+          // keeping the captured outer bounds when controls unwrap mid-drag.
+          const previewHeight = node.layout.preview === undefined ? undefined
+            : node.layout.preview.height - (node.layout.resizeHeightOffset ?? 0) + visibleHeight - node.layout.height
           this.host.dispatch({
             command: 'view.setNodeSize',
             params: { graphId: scene.graphId, nodeId: g.nodeId, size: { width, height }, position: { x, y },
-              ...(g.previewHeight === undefined ? {} : { previewHeight: Math.max(1, Math.round(g.previewHeight + visibleHeight - g.start.height)) }) },
+              ...(previewHeight === undefined ? {} : { previewHeight: Math.max(1, Math.round(previewHeight)) }) },
           })
         }
         this.idlePointer = { clientX, clientY }
