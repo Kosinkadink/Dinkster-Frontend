@@ -126,6 +126,7 @@ export function NodeMediaOverlay(props: {
   const [videoDownload, setVideoDownload] =
     createSolidSignal<NonNullable<NodePreview["download"]>>();
   const [actionFocused, setActionFocused] = createSolidSignal(false);
+  const [infoOpen, setInfoOpen] = createSolidSignal(false);
   const download = () =>
     props.media.kind === "video" ? videoDownload() : props.media.download;
   const [inspection, setInspection] = createSolidSignal<ReturnType<typeof videoInspectionOf>>()
@@ -174,6 +175,7 @@ export function NodeMediaOverlay(props: {
   const actionsShown = () =>
     hovered() ||
     actionFocused() ||
+    infoOpen() ||
     globalThis.matchMedia?.("(hover: hover)").matches !== true;
   const headingLeft = () =>
     pictureCaptionControls(
@@ -274,6 +276,7 @@ export function NodeMediaOverlay(props: {
               </Show>
               <Show when={props.media.kind === 'audio'} fallback={<>
                 <MediaInfo name={videoName()} mediaType={file()?.mediaType ?? download()?.mediaType ?? props.media.mime ?? 'video/'}
+                  onOpenChange={setInfoOpen}
                   size={file()?.size} path={file()?.virtualPath} source={props.media.sourceSize}
                   dimensions={inspection()} duration={inspection()?.duration} fps={inspection()?.fps} digest={download()?.digest} />
                 <menu.More />
@@ -1040,9 +1043,11 @@ export function NodeOutputPager(props: {
   const [actionFocused, setActionFocused] = createSolidSignal<
     "download" | "open" | undefined
   >(undefined);
+  const [infoOpen, setInfoOpen] = createSolidSignal(false);
   const actionsShown = () =>
     props.hovered === true ||
     actionFocused() !== undefined ||
+    infoOpen() ||
     globalThis.matchMedia?.("(hover: hover)").matches !== true;
   const fit = () =>
     pictureHeadingFit(
@@ -1237,6 +1242,7 @@ export function NodeOutputPager(props: {
             </Show>
             <Show when={props.onOpen || props.download || props.picture?.download}>
               <MediaInfo name={props.picture?.file?.name || selection().download?.name || message('media.image')} mediaType={props.picture?.file?.mediaType ?? props.picture?.mime ?? 'image/png'}
+                onOpenChange={setInfoOpen}
                 size={props.picture?.file?.size} source={props.picture?.sourceSize}
                 dimensions={props.picture} digest={selection().download?.digest} path={props.picture?.file?.virtualPath ?? savedPaths()[props.index]} />
               <context.More />

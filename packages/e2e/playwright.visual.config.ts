@@ -21,6 +21,7 @@ export default defineConfig({
       testMatch: [
         ...specs,
         'canvas-work-counts.spec.ts',
+        'node-preview-info.spec.ts',
         'settings-keybindings.spec.ts',
       ].map((name) => `tests/${name}`),
     },
