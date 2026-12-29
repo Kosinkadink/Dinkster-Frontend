@@ -425,23 +425,33 @@ export function CanvasMediaPicture(props: {
       const at = sample(images.length, count)
       video.currentTime = (frames?.[at] ?? at) / rate
     }
-    let nextSeek: number | undefined
+    // Reading a decoded frame can block a paint. Let the visible player and
+    // canvas go first, but keep filling the strip during a continuous pan.
+    let cancel: (() => void) | undefined
+    const schedule = (work: () => void) => {
+      if (typeof requestIdleCallback === 'function') {
+        const id = requestIdleCallback(work, { timeout: 100 })
+        cancel = () => cancelIdleCallback(id)
+      } else {
+        const id = requestAnimationFrame(work)
+        cancel = () => cancelAnimationFrame(id)
+      }
+    }
     const release = () => {
-      if (nextSeek !== undefined) cancelAnimationFrame(nextSeek)
+      cancel?.()
       video.onloadeddata = null; video.onseeked = null; video.removeAttribute('src'); video.load()
     }
     video.onloadeddata = seek
-    video.onseeked = () => {
+    video.onseeked = () => schedule(() => {
       const context = thumb.getContext('2d')!
       context.clearRect(0, 0, thumb.width, thumb.height)
       paintContainedImage(context, video, { x: 0, y: 0, width: thumb.width, height: thumb.height }, box)
       images.push(thumb.toDataURL('image/jpeg', 0.6))
-      // Give the canvas a paint opportunity between synchronous video readbacks.
-      if (images.length < stripLength) nextSeek = requestAnimationFrame(seek)
+      if (images.length < stripLength) seek()
       else release()
       publish()
-    }
-    video.src = src
+    })
+    schedule(() => { video.src = src })
     onCleanup(release)
   })
   createEffect(() => {

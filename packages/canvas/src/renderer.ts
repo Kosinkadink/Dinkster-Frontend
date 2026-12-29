@@ -1797,7 +1797,26 @@ export class CanvasRenderer {
 
   /** What folded editor rows read, per node and value key. Derived, never stored. */
   setEditorSummaries(summaries: EditorSummaryMap): void {
-    this.updateNodePaint(this.editorSummaries, summaries, () => { this.editorSummaries = summaries })
+    const before = this.editorSummaries
+    this.editorSummaries = summaries
+    const changed = new Set([...Object.keys(before), ...Object.keys(summaries)].filter(id => !structuralEqual(before[id], summaries[id])))
+    if (!changed.size) return
+    // A file thumbnail arrives independently of the full preview. Repair its
+    // row without repainting the picture below it or the attached wires.
+    for (const node of this.scene.nodes) {
+      if (!changed.has(node.id) || node.frame || node.layout.minimized || this.folds.size) continue
+      const old = before[node.id], next = summaries[node.id]
+      const keys = new Set([...Object.keys(old ?? {}), ...Object.keys(next ?? {})])
+      for (const row of node.layout.rows) {
+        if (row.kind !== 'widget' || row.viewId !== 'core.asset' || row.unfolded || !keys.delete(row.valueKey)) continue
+        if (structuralEqual(old?.[row.valueKey], next?.[row.valueKey])) continue
+        const minY = node.y + row.y
+        this.invalidateGraphBounds({ minX: node.x, minY, maxX: node.x + node.layout.width, maxY: minY + row.height })
+      }
+      if (!keys.size) changed.delete(node.id)
+    }
+    this.invalidateNodeTiles(changed)
+    this.requestRender()
   }
 
   private presence: readonly PresenceActor[] = []
