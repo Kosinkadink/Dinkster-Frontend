@@ -211,7 +211,7 @@ describe('F0 authored and effective manifests', () => {
       authorizedPrivileges: ['app-workflow'], contributions: [],
     })
     const row = {
-      id: 'demo', version: '1.0.0', packageDigest: digest,
+      id: 'demo', version: '1.0.0', packageDigest: `blake3:${'b'.repeat(64)}`,
       contributionIds: ['demo.second', 'demo.first'],
       selectorResolutions: [{ selector: 'z', points: ['second', 'first'] }, { selector: 'a', points: ['other'] }],
       serviceProviders: [{ service: 'z', provider: 'demo.z' }, { service: 'a', provider: 'demo.a' }],
@@ -234,6 +234,9 @@ describe('F0 authored and effective manifests', () => {
       }).snapshot).toBeUndefined()
     }
     expect(decodeEffectiveExtensionSnapshot({ ...snapshot, extensions: [row, row] }).snapshot).toBeUndefined()
+    for (const packageDigest of [`md5:${'b'.repeat(64)}`, `blake3:${'b'.repeat(63)}`, `blake3:${'B'.repeat(64)}`]) {
+      expect(decodeEffectiveExtensionSnapshot({ ...snapshot, extensions: [{ ...row, packageDigest }] }).snapshot).toBeUndefined()
+    }
     expect(decodeEffectiveExtensionSnapshot({
       ...snapshot, extensions: [{ ...row, selectorResolutions: [{ selector: 'z', points: ['same', 'same'] }] }],
     }).snapshot).toBeUndefined()
@@ -259,6 +262,7 @@ describe('F0 authored and effective manifests', () => {
     for (const change of [
       { moduleUrl: 'https://external.test/code.js' }, { moduleUrl: `${module.moduleUrl}?version=2` },
       { moduleDigest: `sha256:${'b'.repeat(64)}` }, { id: 'other.frontend' },
+      { moduleDigest: `blake3:${'b'.repeat(64)}`, moduleUrl: `/api/extension-assets/demo/blake3:${'b'.repeat(64)}/demo.frontend.js` },
       { authorizedPrivileges: ['event-consumer', 'event-consumer'] }, { authorizedPrivileges: ['admin'] },
       { contributions: [{ id: 'demo.consumer', kind: 'eventConsumer', event: 'unnamespaced' }] },
     ]) expect(decode({ ...module, ...change }).snapshot).toBeUndefined()
