@@ -1,6 +1,9 @@
-import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
+import { For, Show, batch, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
 import { containRect } from '@dinkster/canvas'
-import { ProductIconButton } from './controls.js'
+import { ProductButton, ProductIcon, ProductIconButton } from './controls.js'
+import { ProductSlider } from './slider.js'
+import { clamp, createRulerViewport } from './ruler-viewport.js'
+import Search from 'lucide-solid/icons/search'
 import { ProductImage } from './image.js'
 import { formatProductString, useProductStrings } from './strings.js'
 import Play from 'lucide-solid/icons/play'
@@ -10,7 +13,7 @@ import Pause from 'lucide-solid/icons/pause'
 export function createRulerPointer(enabled: () => boolean, seekAt: (event: PointerEvent) => void, finish?: () => void) {
   let seeking: number | undefined
   return {
-    onPointerDown: (event: PointerEvent & { currentTarget: HTMLElement }) => {
+    onPointerDown: (event: PointerEvent & { currentTarget: Element }) => {
       if (!enabled() || event.button !== 0) return
       event.preventDefault(); seeking = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); seekAt(event)
     },
@@ -134,7 +137,7 @@ export function CanvasCropOverlay(props: {
 /** Clear space for the handles and the picture's resize bar, in layout px. */
 export const CANVAS_EDITOR_INSET = 12
 
-/** The full incoming timeline; the ruler seeks and the kept interval moves as a unit. */
+/** The viewport never writes to the selection or the transport. */
 export function CanvasTrimStrip(props: {
   start: number; end: number; total: number; disabled?: boolean; label: string
   minimumSpan?: number
@@ -153,17 +156,25 @@ export function CanvasTrimStrip(props: {
 }) {
   const strings = useProductStrings()
   let svg!: SVGSVGElement
-  let rulerIn!: HTMLSpanElement
   const [knob, setKnob] = createSignal<HTMLSpanElement>()
   const [width, setWidth] = createSignal(1000)
   const displayed = () => props.displayPlayhead ?? props.playhead!
-  createEffect(() => {
-    rulerIn.style.left = `${props.total > 0 ? props.start / props.total * 100 : 0}%`
-    rulerIn.style.width = `${props.total > 0 ? (props.end - props.start) / props.total * 100 : 0}%`
-  })
+  const gap = () => props.minimumSpan ?? 0.001
+  const { view, at, fraction, zoom, pan } = createRulerViewport(() => props.total, gap)
+  const visible = (value: number) => fraction(value) >= -1e-8 && fraction(value) <= 1 + 1e-8
+  const scale = () => Math.max(0, Math.log2(props.total / gap()))
+  const clock = (value: number) => {
+    const ms = Math.round(value * 1000 / (props.secondSpan ?? 1))
+    const seconds = `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`
+    return view().span < (props.secondSpan ?? 1) * 10 ? `${seconds}.${String(ms % 1000).padStart(3, '0')}` : seconds
+  }
+  const pointer = (x: number) => {
+    const rect = svg.getBoundingClientRect()
+    return (x - rect.left) / rect.width
+  }
   createEffect(() => {
     const element = knob()
-    if (element) element.style.left = `${props.total > 0 ? displayed() / props.total * 100 : 0}%`
+    if (element) element.style.left = `${fraction(displayed()) * 100}%`
   })
   onMount(() => {
     // The layout width, not the on-screen one: the canvas zoom must not
@@ -172,9 +183,9 @@ export function CanvasTrimStrip(props: {
     observer.observe(svg)
     onCleanup(() => observer.disconnect())
   })
-  let drag: { id: number; handle: string; x: number; start: number; end: number } | undefined
-  const gap = () => props.minimumSpan ?? 0.001
-  const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value))
+  let drag: { id: number; handle: string; origin: number; start: number; end: number } | undefined
+  let animation = 0
+  onCleanup(() => cancelAnimationFrame(animation))
   const snap = (value: number) => Math.round(value / gap()) * gap()
   const locked = (handle: string) => props.disabled || (handle === 'seek' ? !props.onSeek : handle === 'end' ? props.endFixed : props.startFixed)
   const change = (handle: string, value: number, from = props.start, to = props.end) => {
@@ -183,35 +194,73 @@ export function CanvasTrimStrip(props: {
       const start = clamp(snap(value), 0, props.total - (to - from))
       props.onMove(start, start + to - from, start)
     } else if (handle === 'end') {
-      const end = clamp(snap(value), props.start + gap(), props.total)
-      props.onMove(props.start, end, Math.max(props.start, end - gap()))
+      const end = clamp(snap(value), from + gap(), props.total)
+      props.onMove(from, end, Math.max(from, end - gap()))
     } else {
-      const start = clamp(snap(value), 0, props.end - gap())
-      props.onMove(start, props.end, start)
+      const start = clamp(snap(value), 0, to - gap())
+      props.onMove(start, to, start)
     }
   }
   const move = (event: PointerEvent) => {
     if (!drag || drag.id !== event.pointerId || props.disabled) return
-    const rect = svg.getBoundingClientRect()
-    const moving = drag.handle === 'move' || (drag.handle === 'start' && props.endFixed)
-    change(drag.handle, moving ? drag.start + (event.clientX - drag.x) / rect.width * props.total
-      : (event.clientX - rect.left) / rect.width * props.total, drag.start, drag.end)
+    cancelAnimationFrame(animation)
+    const x = pointer(event.clientX)
+    const { handle, start, end, origin } = drag
+    if (handle === 'seek') return seek(at(x))
+    const edge = handle === 'end' ? end : start
+    const update = () => {
+      if (!drag || locked(handle)) return
+      const value = edge + (at(x) - origin)
+      change(handle, value, start, end)
+      const offset = handle === 'move' ? x : fraction(value)
+      const direction = offset < 0 ? -1 : offset > 1 ? 1 : 0
+      if (direction && (direction < 0 ? at(0) > 0 : at(1) < props.total)) {
+        animation = requestAnimationFrame(() => { pan(at(direction * 0.015)); update() })
+      }
+    }
+    update()
   }
   const end = (event: PointerEvent) => {
     if (drag?.id !== event.pointerId) return
     const handle = drag.handle
     drag = undefined
+    cancelAnimationFrame(animation)
     if (handle === 'seek') props.onSeekEnd?.()
     else props.onEnd(event.type !== 'pointerup')
   }
-  const position = (value: number) => props.total > 0 ? value / props.total * width() : 0
+  const position = (value: number) => clamp(fraction(value), 0, 1) * width()
   const seek = (value: number) => props.onSeek?.(clamp(snap(value), props.start, Math.max(props.start, props.end - gap())))
   const seekAt = (event: PointerEvent) => {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-    seek((event.clientX - rect.left) / rect.width * props.total)
+    seek(at((event.clientX - rect.left) / rect.width))
   }
   const rulerPointer = createRulerPointer(() => !!props.onSeek, seekAt, () => props.onSeekEnd?.())
-  return <div class="dinkster-trim-strip">
+  let overviewOffset = 0
+  const overview = createRulerPointer(() => view().span < props.total, event => {
+    const rect = (event.currentTarget as Element).getBoundingClientRect()
+    const value = (event.clientX - rect.left) / rect.width * props.total
+    if (event.type === 'pointerdown') overviewOffset = visible(value) ? value - at(0) : view().span / 2
+    pan(value - overviewOffset)
+  })
+  let pinch: { width: number; span: number; anchor: number } | undefined
+  const pinchZoom = (event: TouchEvent) => {
+    const [left, right] = Array.from(event.touches)
+    if (!left || !right) { pinch = undefined; return }
+    event.preventDefault(); event.stopPropagation()
+    if (drag) { drag = undefined; cancelAnimationFrame(animation); props.onEnd(true) }
+    const offset = clamp(pointer((left.clientX + right.clientX) / 2), 0, 1)
+    const distance = Math.max(1, Math.abs(left.clientX - right.clientX))
+    pinch ??= { width: distance, span: view().span, anchor: at(offset) }
+    zoom(pinch.span * pinch.width / distance, pinch.anchor, offset)
+  }
+  return <div class="dinkster-trim-strip"
+    on:touchstart={pinchZoom} on:touchmove={pinchZoom} on:touchend={pinchZoom} on:touchcancel={pinchZoom}
+    on:wheel={event => {
+      if (!(event.ctrlKey || event.metaKey) || !props.total) return
+      event.preventDefault(); event.stopPropagation()
+      const offset = clamp(pointer(event.clientX), 0, 1)
+      zoom(view().span * Math.exp(event.deltaY * 0.01), at(offset), offset)
+    }}>
     <div class="dinkster-trim-ruler" role="slider" tabindex={props.onSeek ? 0 : -1} aria-label={props.label}
       aria-valuemin={props.start} aria-valuemax={props.end} aria-valuenow={props.playhead ?? props.start}
       aria-valuetext={props.format(props.playhead ?? props.start)} aria-disabled={!props.onSeek}
@@ -224,8 +273,8 @@ export function CanvasTrimStrip(props: {
         event.preventDefault(); seek((props.playhead ?? props.start) + (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? props.secondSpan ?? 1 : gap()))
         props.onSeekEnd?.()
       }}>
-      <span class="dinkster-trim-ruler-in" ref={rulerIn} />
-      <Show when={props.playhead !== undefined}><span class="dinkster-trim-knob" ref={setKnob} /></Show>
+      <For each={width() >= 420 ? [0, 0.25, 0.5, 0.75, 1] : [0, 0.5, 1]}>{tick => <span>{clock(at(tick))}</span>}</For>
+      <Show when={props.playhead !== undefined && visible(displayed())}><span class="dinkster-trim-knob" ref={setKnob} /></Show>
     </div>
     <svg ref={svg} viewBox={`0 0 ${width()} 30`} preserveAspectRatio="none" role="group" aria-label={props.label}
       onPointerDown={(event) => {
@@ -233,15 +282,20 @@ export function CanvasTrimStrip(props: {
         const handle = (event.target as Element).getAttribute('data-handle')
         if (!handle || locked(handle)) return
         event.preventDefault()
-        drag = { id: event.pointerId, handle, x: event.clientX, start: props.start, end: props.end }
+        if (drag || pinch) return
+        drag = { id: event.pointerId, handle, origin: at(pointer(event.clientX)), start: props.start, end: props.end }
         svg.setPointerCapture(event.pointerId)
       }} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
       onKeyDown={(event) => {
         const handle = (event.target as Element).getAttribute('data-handle')
         if (!handle || locked(handle) || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
         event.preventDefault()
-        change(handle, (handle === 'end' ? props.end : props.start) + (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? props.secondSpan ?? 1 : gap()))
-        props.onEnd(false)
+        const edge = () => handle === 'end' ? props.end : props.start
+        batch(() => {
+          change(handle, edge() + (event.key === 'ArrowLeft' ? -1 : 1) * gap() * (event.shiftKey ? 10 : 1))
+          if (!visible(edge())) pan(edge() - view().span / 2)
+          props.onEnd(false)
+        })
       }}>
       <rect class="dinkster-trim-track" width={width()} height="30" />
       <For each={props.thumbnails}>{(src, index) => <image href={src} x={width() * index() / props.thumbnails!.length}
@@ -250,21 +304,52 @@ export function CanvasTrimStrip(props: {
       <rect class="dinkster-trim-cut" x={position(props.end)} width={Math.max(0, width() - position(props.end))} height="30" />
       <Show when={props.startKnown !== false && props.endKnown !== false}>
         <rect class="dinkster-trim-kept" data-handle="move" tabindex={locked('move') ? -1 : 0}
-          data-fixed={locked('move')} x={position(props.start)} width={position(props.end - props.start)} height="30" />
+          data-fixed={locked('move')} x={position(props.start)} width={Math.max(0, position(props.end) - position(props.start))} height="30" />
         <path class="dinkster-trim-outline" d={`M${position(props.start)} 1H${position(props.end)} M${position(props.start)} 29H${position(props.end)}`} />
       </Show>
-      <Show when={props.playhead !== undefined}>
+      <Show when={props.playhead !== undefined && visible(displayed())}>
         <line class="dinkster-trim-playhead" x1={position(displayed())} x2={position(displayed())} y1="0" y2="30" />
         <Show when={props.onSeek}><line class="dinkster-trim-playhead" data-handle="seek"
           x1={position(displayed())} x2={position(displayed())} y1="0" y2="30" /></Show>
       </Show>
-      <For each={['start', 'end'] as const}>{(handle) => <Show when={handle === 'start' ? props.startKnown !== false : props.endKnown !== false}>
+      <For each={['start', 'end'] as const}>{(handle) => {
+        const x = () => position(props[handle]) - (handle === 'start' ? 14 : 0)
+        return <Show when={visible(props[handle]) && (handle === 'start' ? props.startKnown !== false : props.endKnown !== false)}>
         <rect class="dinkster-trim-handle" data-handle={handle} data-fixed={locked(handle)} tabindex={locked(handle) ? -1 : 0}
           role="slider" aria-label={formatProductString(handle === 'start' ? strings.trimStart : strings.trimEnd, { label: props.label })} aria-disabled={locked(handle)} aria-valuenow={props[handle]}
           fill={handle === 'start' ? props.startColor : props.endColor}
-          x={Math.max(0, Math.min(width() - 7, position(props[handle]) - 3))} width="7" height="30" />
-      </Show>}</For>
+          aria-valuemin={0} aria-valuemax={props.total} aria-valuetext={props.format(props[handle])}
+          x={x()} width="14" height="30" rx="3" />
+        <path class="dinkster-trim-grip" d={`M${x()+6} 10v10m3 -10v10`} />
+      </Show>}}</For>
     </svg>
+    <Show when={props.total > 0 && props.startKnown !== false && props.endKnown !== false}>
+      <svg class="dinkster-trim-overview" role="slider" aria-label={strings.trimPan} tabindex={view().span < props.total ? 0 : -1}
+        aria-valuemin={0} aria-valuemax={props.total - view().span} aria-valuenow={at(0)} aria-valuetext={props.format(at(0))}
+        onPointerDown={overview.onPointerDown} onPointerMove={overview.onPointerMove} onPointerUp={overview.onPointerUp} onPointerCancel={overview.onPointerCancel}
+        onKeyDown={event => {
+          if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return
+          event.preventDefault(); pan(at(event.key === 'ArrowLeft' ? -0.25 : 0.25))
+        }}>
+        <rect class="dinkster-trim-track" width="100%" height="100%" />
+        <rect class="dinkster-trim-mark" x={`${props.start / props.total * 100}%`} width={`${(props.end - props.start) / props.total * 100}%`} height="100%" />
+        <rect class="dinkster-trim-window" x={`${at(0) / props.total * 100}%`} width={`${view().span / props.total * 100}%`} height="100%" />
+      </svg>
+      <div class="dinkster-trim-tools">
+        <div class="dinkster-trim-zoom"><ProductIcon icon={Search} />
+          <ProductSlider variant="media" ariaLabel={strings.trimZoom} min={0} max={scale()} step={0.01}
+            value={Math.log2(props.total / view().span)} disabled={!scale()} onInput={level => {
+              const offset = visible(displayed()) ? fraction(displayed()) : 0.5
+              zoom(props.total / 2 ** level, at(offset), offset)
+            }} />
+          <span>{clock(view().span)}</span>
+        </div>
+        <div class="dinkster-trim-presets">
+          <ProductButton density="panel" onClick={() => zoom((props.end - props.start) * 1.5, (props.start + props.end) / 2)}>{strings.trimFit}</ProductButton>
+          <ProductButton density="panel" onClick={() => zoom(props.total, 0)}>{strings.trimFull}</ProductButton>
+        </div>
+      </div>
+    </Show>
   </div>
 }
 

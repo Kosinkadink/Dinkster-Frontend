@@ -57,7 +57,6 @@ import {
   ProductScrollbar,
 } from '../src/index.js'
 import { MARGIN } from './row-editing.js'
-import trimThumbnail from '../../e2e/fixtures/media-overlay/with_metadata.png?url'
 
 type SpaceRow = Extract<LayoutRow, { kind: 'editorSpace' }>
 
@@ -393,21 +392,27 @@ function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declar
       </>
     }
     case 'core.trim': {
-      const [window, setWindow] = createSignal({ start: 0.5, end: 2.5 })
-      const [playing, setPlaying] = createSignal(false)
-      const [playhead, setPlayhead] = createSignal(0.5)
+      const long = state()['long'] === true
+      const fps = long ? 30 : 24
+      const total = long ? 1500 : 6
+      const start = long ? 750 : 0.5
       const frames = state()['frames'] === true
-      const format = (value: number) => frames ? `${Math.round(value * 24)} frames` : `${value.toFixed(2)} s`
+      const [window, setWindow] = createSignal({ start, end: start + (long ? frames ? 1 / fps : 10 : 2) })
+      const [playing, setPlaying] = createSignal(false)
+      const [playhead, setPlayhead] = createSignal(start)
+      const format = (value: number) => frames ? `${Math.round(value * fps)} frames` : `${value.toFixed(2)} s`
       return <>
         {picture(<><Still kind="image-a" /><CanvasMediaPlayback playing={playing()} label={playing() ? 'Pause' : 'Play'} time={format(playhead())}
           onClick={() => setPlaying(!playing())} /></>)}
-        <CanvasTrimStrip start={window().start} end={window().end} total={6} playhead={playhead()} label="Trim picture" format={format}
-          thumbnails={Array.from({ length: 10 }, () => trimThumbnail)}
-          minimumSpan={1 / 24} startFixed={state()['wired'] === 'start'} endFixed={state()['wired'] === 'duration'}
+        <CanvasEditorControls measured={props.measured}>
+        <CanvasTrimStrip start={window().start} end={window().end} total={total} playhead={playhead()} label="Trim picture" format={format}
+          thumbnails={Array.from({ length: long && !frames ? 10 : 5 }, () => '/templates/valley.jpg')}
+          minimumSpan={1 / fps} startFixed={state()['wired'] === 'start'} endFixed={state()['wired'] === 'duration'}
           startColor={state()['wired'] === 'start' ? defaultTokens.typeColors['FLOAT'] : undefined}
           endColor={state()['wired'] === 'duration' ? defaultTokens.typeColors['FLOAT'] : undefined}
           onSeek={setPlayhead} onMove={(start, end, preview) => { setWindow({ start, end }); setPlayhead(preview) }} onEnd={() => {}} />
-        <CanvasMediaSummary incoming={`${format(6)} in`} kept={`keeps ${frames ? Math.round(window().start * 24) : format(window().start)} to ${frames ? Math.round(window().end * 24) : format(window().end)}, ${Math.round((window().end - window().start) * 24)} frames`} />
+        <CanvasMediaSummary incoming={`${format(total)} in`} kept={frames ? `${Math.round(window().start * fps)} to ${Math.round(window().end * fps)}` : `keeps ${format(window().start)} to ${format(window().end)}, ${Math.round((window().end - window().start) * fps)} frames`} />
+        </CanvasEditorControls>
       </>
     }
     case 'core.cameraAngle': {
@@ -525,7 +530,7 @@ export function InNodeEditorExampleCard(props: { example: InNodeEditorExample; t
         const shapeRows = shape === undefined ? undefined
           : (shape['shape'] === 'polygon' && shape['wired'] !== true) || shape['shape'] === 'points' ? 2 : num(shape, 'frames') !== undefined ? 1 : 0
         return { ...measured,
-          ...(measured.viewId === 'core.regions' ? { editorControls: heights['picture'] ?? 0 }
+          ...(measured.viewId === 'core.regions' || measured.viewId === 'core.trim' ? { editorControls: heights['picture'] ?? 0 }
             : noBackend ? { editorControls: noBackendHeight(space) } : shapeRows !== undefined ? { editorControls: shapeRows * tokens.rowHeight } : {}) }
       })
       const built = createInNodeEditorScene(tokens, measure, widgetMeasure, example, { x: MARGIN, y: MARGIN })
