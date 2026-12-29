@@ -416,7 +416,8 @@ function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declar
           startColor={state()['wired'] === 'start' ? defaultTokens.typeColors['FLOAT'] : undefined}
           endColor={state()['wired'] === 'duration' ? defaultTokens.typeColors['FLOAT'] : undefined}
           onSeek={setPlayhead} onMove={(start, end, preview) => { setWindow({ start, end }); setPlayhead(preview) }} onEnd={() => {}} />
-        <CanvasMediaSummary incoming={`${format(total)} in`} kept={count() === 1 ? 'Keeps 1 frame' : `keeps ${edge(window().start)} to ${edge(window().end)}, ${count()} frames`} />
+        <CanvasMediaSummary incoming={`${format(total)} in`} compact={count() > 1 ? `Keeps ${count()} frames` : undefined}
+          kept={count() === 1 ? 'Keeps 1 frame' : `keeps ${edge(window().start)} to ${edge(window().end)}, ${count()} frames`} />
         </CanvasEditorControls>
       </>
     }

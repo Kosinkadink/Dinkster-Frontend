@@ -234,6 +234,8 @@ it('previews both outward trim edges natively and restores committed bounds on c
   expect(element.querySelector('[aria-label="Video position"]')).toBeNull()
   const position = () => Number(element.querySelector('.dinkster-trim-ruler')!.getAttribute('aria-valuenow'))
   await vi.waitFor(() => expect(position()).toBe(0.25))
+  const summary = element.querySelector('.dinkster-media-summary')!
+  await vi.waitFor(() => expect(summary.textContent).toContain('30 frames'))
   for (const [handle, origin, target, expected] of [['end', 750, 900, 1.75], ['start', 125, 50, 0.0833333333]] as const) {
     const before = reads
     drag(element, `[data-handle="${handle}"]`, [origin, 10], [target, 10], () => {
@@ -242,7 +244,9 @@ it('previews both outward trim edges natively and restores committed bounds on c
       native.dispatchEvent(new Event('timeupdate'))
       expect(position()).toBeCloseTo(expected)
       expect(reads).toBe(before)
+      expect(summary.textContent).not.toContain('frames')
     }, true)
+    expect(summary.textContent).toContain('30 frames')
     await vi.waitFor(() => expect(position()).toBeCloseTo(handle === 'end' ? 35 / 24 : 0.25))
     expect(commits).toBe(0)
   }

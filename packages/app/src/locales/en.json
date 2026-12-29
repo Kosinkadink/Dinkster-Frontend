@@ -374,6 +374,7 @@
   "inNodeCrop.kept": "keeps {width} x {height}",
   "inNodeCrop.lastRun": "Last run: {size}",
   "inNodeTrim.oneFrame": "Keeps 1 frame",
+  "inNodeTrim.keptCount": "Keeps {count} frames",
   "inNodeTrim.frames": "{value} frames",
   "inNodeTrim.incoming": "{value} in",
   "inNodeTrim.kept": "keeps {start} to {end}, {count} frames",

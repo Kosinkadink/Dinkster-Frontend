@@ -24,6 +24,7 @@ export function MediaVolume(props: { readonly value: number; readonly unmutedVal
     if (root && (onPicture || root.closest('.dinkster-canvas-editor-controls')) && popup) {
       const owner = root
       const surface = popup
+      const transport = onPicture && owner.closest('.media-player-row')
       surface.setAttribute('popover', 'manual')
       surface.showPopover()
       const place = (): void => {
@@ -32,7 +33,7 @@ export function MediaVolume(props: { readonly value: number; readonly unmutedVal
         const gap = parseFloat(getComputedStyle(surface).getPropertyValue('--dinkster-space-4')) * scale
         surface.style.scale = String(scale)
         const width = surface.offsetWidth * scale
-        const above = anchor.top - gap - surface.offsetHeight * scale
+        const above = (transport?.getBoundingClientRect().top ?? anchor.top) - gap - surface.offsetHeight * scale
         const left = onPicture ? anchor.left : anchor.right - width
         surface.style.left = `${Math.max(gap, Math.min(left, window.innerWidth - gap - width))}px`
         surface.style.top = `${onPicture && above >= gap ? above : anchor.bottom + gap}px`
