@@ -9,7 +9,7 @@ import Info from 'lucide-solid/icons/info'
 import Pause from 'lucide-solid/icons/pause'
 import Play from 'lucide-solid/icons/play'
 import { ProductIcon, ProductSlider } from '@dinkster/ui'
-import { VideoControls } from './VideoControls.js'
+import { createVideoOverlay, VideoControls } from './VideoControls.js'
 import { createFrameSteps } from './frame-steps.js'
 import { createPreviewMenu, menuKey, PlayerMenu, type ShowAsset } from './PreviewMenu.js'
 import { useAppMessage } from './locale.js'
@@ -969,16 +969,9 @@ export function VideoPreview(props: {
   const host = useContext(PlayerMenu)
   const context = host ?? createPreviewMenu(props.showAsset)
   createEffect(on([() => props.media.src, () => inspection()?.index], context.reset))
-  const [touch, setTouch] = createSignal(globalThis.matchMedia?.('(hover: none)').matches === true)
+  const overlay = createVideoOverlay(playing)
+  const { reveal } = overlay
   const [captured, setCaptured] = createSignal(false)
-  const [idle, setIdle] = createSignal(false)
-  let hideTimer: ReturnType<typeof setTimeout> | undefined
-  const reveal = () => {
-    setIdle(false)
-    clearTimeout(hideTimer)
-    if (playing()) hideTimer = setTimeout(() => setIdle(true), 1800)
-  }
-  createEffect(on(playing, reveal))
   const [fullscreen, setFullscreen] = createSignal(false)
   const [fullscreenFailed, setFullscreenFailed] = createSignal(false)
   const toggleFullscreen = async () => {
@@ -990,7 +983,6 @@ export function VideoPreview(props: {
       setFullscreenFailed(true)
     }
   }
-  onCleanup(() => clearTimeout(hideTimer))
   const snapshot = () => {
     const player = video
     const known = inspection()
@@ -1034,8 +1026,8 @@ export function VideoPreview(props: {
   return (
     <div class="video-preview" data-unavailable={unavailable()} data-poster={mime()?.startsWith('image/') === true || props.media.image !== undefined || savedPoster() !== undefined} data-refused={inspection()?.notice !== undefined} role="group" aria-label={message('videoPreview.controls')} aria-live="off" tabindex="0"
       onContextMenu={(event) => showMenu(event.currentTarget, event)}
-      data-controls={context.isOpen() || captured() ? 'shown' : idle() ? 'idle' : touch() || fullscreen() ? 'shown' : 'hover'}
-      onPointerEnter={(event) => { setTouch(event.pointerType === 'touch'); reveal(); void showThumbs() }}
+      data-controls={context.isOpen() || captured() ? 'shown' : overlay.state(fullscreen())}
+      onPointerEnter={(event) => { overlay.enter(event); void showThumbs() }}
       onPointerMove={reveal} onPointerDown={reveal}
       onPointerLeave={() => setHovering(false)}
       onFocusIn={() => { focused = true; void showThumbs(); props.onActiveChange?.(true) }}
