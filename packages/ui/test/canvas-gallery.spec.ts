@@ -53,7 +53,7 @@ test('the ruler zooms at the pointer and pans without seeking or editing', async
   expect(await offset()).toBeCloseTo(limit / 4, -1)
   expect(Number(await overview.getAttribute('aria-valuemax'))).toBe(limit)
   await expect(ruler).toHaveAttribute('aria-valuenow', '750')
-  await expect(card).toContainText('keeps 12:30 to 12:40, 300 frames')
+  await expect(card).toContainText('Keeps 12:30 to 12:40, 300 frames')
 })
 
 test('both grips remain reachable for one frame in a 25-minute video', async ({ page }) => {
