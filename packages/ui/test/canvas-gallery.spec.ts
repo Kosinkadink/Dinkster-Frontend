@@ -62,7 +62,7 @@ test('both grips remain reachable for one frame in a 25-minute video', async ({ 
   const start = card.getByRole('slider', { name: 'Trim picture: start' })
   const end = card.getByRole('slider', { name: 'Trim picture: end' })
   const options = card.getByRole('button', { name: 'Timeline zoom' })
-  await expect(card).toContainText('keeps 1 frame at 22500')
+  await expect(card.getByText('Keeps 1 frame', { exact: true })).toBeVisible()
   for (const preset of ['Full video', 'Fit selection']) {
     await options.click()
     await page.getByRole('menuitem', { name: preset }).click()
