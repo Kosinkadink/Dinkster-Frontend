@@ -2,6 +2,13 @@ import { createHash } from 'node:crypto'
 import catalog from '../../core/fixtures/dinkster-nodes-comfy.json' with { type: 'json' }
 import { expect, nativeTest as test, openRailPanel } from './fixtures.js'
 
+type PackBadgeApp = NonNullable<Window['__dinksterTest']>['app'] & {
+  projectNeeds: {
+    checkProjectNeeds(backend: unknown): Promise<void>
+    projectNeedsReview: { get(): { changes: { pack: string }[] } | undefined, set(value: undefined): void }
+  }
+}
+
 for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import-all-unknown', 'browser-import'] as const) {
   for (const scope of entry.endsWith('unknown') ? ['every-project'] as const
     : entry === 'browser-import' ? ['every-project', 'only-project', 'closed-workflow', 'closed-after-apply'] as const
@@ -16,6 +23,7 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
       let targetSignedIn = entry !== 'browser-import' || scope !== 'only-project'
       let targetAccountReads = 0
       let targetRefusals = 0
+      let badgePacks: { pack: string, version: string | null }[] = []
       const all = entry.includes('all')
       const unknown = entry.endsWith('unknown')
       const requested = [{ pack: 'image-tools', version: '1.2.0' }, ...(all ? [{ pack: 'video-tools', version: '2.4.0' }] : [])]
@@ -84,7 +92,7 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
         return route.fulfill({ json: { project: project() } })
       })
       await page.route('**/api/projects/default/needs', (route) => route.fulfill({ json: {
-        packs: [], extra: extras, unknown: [], installed: activated ? requested : [],
+        packs: badgePacks, extra: extras, unknown: [], installed: activated ? requested : [],
       } }))
       await page.route(/\/api\/projects\/(sibling|other)\/needs$/, (route) => route.fulfill({ json: {
         packs: [], extra: ['image-tools'], unknown: unknown ? [{ scope: 'workflow', id: 'unavailable' }] : [], installed: [],
@@ -181,6 +189,41 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
         const report = page.getByTestId('problems-panel').locator('[data-group="packs"]')
         await expect(report).toContainText('image-tools')
         await expect(report).not.toContainText('g0/n0')
+        if (entry === 'browser-import' && scope === 'every-project') {
+          await page.evaluate(async () => {
+            const app = window.__dinksterTest!.app as PackBadgeApp
+            await app.projectNeeds.checkProjectNeeds(app.backendForTab(app.activeTab()!))
+            app.problems.report(app.activeTab()!.id, [
+              { severity: 'warning', origin: 'validation', code: 'project.needs', message: 'The source backend still needs image-tools.', data: { backendId: 'source-backend' } },
+              { severity: 'warning', origin: 'runtime', code: 'badge.unrelated', message: 'An unrelated warning still needs attention.' },
+            ])
+          })
+          await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.app as PackBadgeApp).projectNeeds.projectNeedsReview.get()?.changes.map(({ pack }) => pack))).toEqual(['image-tools'])
+          await page.getByTestId('problems-panel').locator('[data-group="run"] summary').click()
+          await expect(page.getByTestId('problems-panel').getByText('An unrelated warning still needs attention.')).toBeVisible()
+          await page.screenshot({ path: info.outputPath('overlapping-pack-badge.png') })
+          await expect.soft(page.getByTestId('status-problems')).toHaveText('3 problems')
+          badgePacks = [{ pack: 'video-tools', version: '2.4.0' }]
+          await page.evaluate(async () => {
+            const app = window.__dinksterTest!.app as PackBadgeApp
+            await app.projectNeeds.checkProjectNeeds(app.backendForTab(app.activeTab()!))
+          })
+          await expect(report.locator('[data-key="pack:video-tools"]')).toBeVisible()
+          await expect(page.getByTestId('status-problems')).toHaveText('4 problems')
+          await expect(page.getByTestId('problems-panel')).toContainText('An unrelated warning still needs attention.')
+          await page.screenshot({ path: info.outputPath('distinct-pack-badge.png') })
+          await page.evaluate(() => {
+            const app = window.__dinksterTest!.app as PackBadgeApp
+            app.projectNeeds.projectNeedsReview.set(undefined)
+          })
+          await expect(page.getByTestId('status-problems')).toHaveText('4 problems')
+          badgePacks = []
+          await page.evaluate(async () => {
+            const app = window.__dinksterTest!.app as PackBadgeApp
+            app.problems.clear(app.activeTab()!.id)
+            await app.projectNeeds.checkProjectNeeds(app.backendForTab(app.activeTab()!))
+          })
+        }
         if (entry !== 'browser-import') {
           await expect(report.getByRole('button', { name: 'Install all', exact: true })).toHaveCount(all ? 1 : 0)
           await report.locator('summary').click()

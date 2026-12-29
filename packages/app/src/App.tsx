@@ -2434,8 +2434,20 @@ export function App(props: {
   // runs once per change and readers rerun only when the badge itself changes.
   const problemsIndicator = createMemo(
     (): PanelIndicator | undefined => {
+      const review = projectNeedsReview();
+      const managedReview =
+        review !== undefined &&
+        isProjectBackend(review.backend.baseUrl, review.project.id)
+          ? review
+          : undefined;
       const list = problemDiagnostics().filter(
-        (diagnostic) => diagnostic.severity !== "info",
+        (diagnostic) =>
+          diagnostic.severity !== "info" &&
+          !(
+            diagnostic.code === "project.needs" &&
+            managedReview?.changes.length &&
+            diagnostic.data?.["backendId"] === managedReview.backend.id
+          ),
       );
       const tab = activeTab();
       const lines =
@@ -2450,11 +2462,12 @@ export function App(props: {
               (group) =>
                 group.members?.flatMap((member) => member.lines) ?? group.lines,
             );
-      const missingPackCount = new Set(
-        importedNodes()
+      const missingPackCount = new Set([
+        ...importedNodes()
           .filter((node) => node.status === "installable")
           .map((node) => node.pack),
-      ).size;
+        ...(managedReview?.changes.map(({ pack }) => pack) ?? []),
+      ]).size;
       if (lines.length === 0 && missingPackCount === 0) return undefined;
       const severity = lines.some((line) => line.kind === "error")
         ? "error"
