@@ -19,13 +19,14 @@ const tab = { id: 'tab-a', store: { doc: document }, graphStack: createSignal<re
 const diagnosticFocus = createSignal<DiagnosticFocusRequest | undefined>(undefined)
 const app = {
   tabs: createSignal<readonly Tab[]>([tab]), activeTabId: createSignal(tab.id), diagnosticFocus,
+  tabTargets: createSignal(new Map()), backendForTab: () => ({ id: 'local', baseUrl: '' }),
   problemReveal: createSignal(undefined),
   runProblems: createSignal(undefined),
   solveDiagnosticsLoading: createSignal(false),
   workflowChecks: { workflowDependenciesChanged: createSignal(0), missingWorkflowModels: () => undefined },
   compilePreviews: { comparisonCompilesChanged: createSignal(0) },
   modelDownloads: { modelDownloadTasks: createSignal(new Map()) },
-  projectNeeds: { projectNeedsReview: createSignal(undefined) },
+  projectNeeds: { projectNeedsReview: createSignal(undefined), projectPackContinuations: createSignal(new Map()) },
   activeTab: () => tab, registryForTab: () => ({ schemas: new Map([[schema.type, schema]]), resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
 } as unknown as AppState
 
