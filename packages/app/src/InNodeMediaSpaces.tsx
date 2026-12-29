@@ -3,7 +3,7 @@ import { CANVAS_EDITOR_INSET, CanvasCropOverlay, CanvasEditorControls, CanvasEdi
 import { Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { cropBox, roundHalfUp, type EditedMedia, type LocalVideoWindow, type MediaEdit } from './media-before-run.js'
 import { useAppMessage } from './locale.js'
-import { ProductSlider, type CanvasThumbnailCache } from '@dinkster/ui'
+import { ProductSlider, type CanvasThumbnailCache, type CanvasThumbnailWindow } from '@dinkster/ui'
 import { VideoControls } from './VideoControls.js'
 import { createVideoTransport, type VideoInspection, type VideoPlaybackState, type VideoPlayableSource, type VideoTransport, type VideoTransportSource } from './video-preview.js'
 
@@ -188,6 +188,7 @@ export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThum
   const [draft, setDraft] = createSignal<{ start: number; end: number }>()
   const [released, setReleased] = createSignal<{ start: number; end: number }>()
   const [thumbnails, setThumbnails] = createSignal<readonly string[]>([])
+  const [thumbnailWindow, setThumbnailWindow] = createSignal<CanvasThumbnailWindow>()
   const [pictureFailed, setFailed] = createSignal(false)
   const frames = createMemo(() => props.choice('unit') === 'frames')
   const fps = createMemo(() => props.source?.media.fps ?? number(props.field('last_fps')))
@@ -254,7 +255,7 @@ export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThum
         video={source().video && !source().still} sourceBox={video.transport.sampling()?.sourceBox ?? source().media.box}
         fallbackSrc={source().fallbackSrc}
         picture={video.source() ? video.transport.picture : undefined}
-        thumbnailCache={props.thumbnailCache} thumbnailSource={source().thumbnailSource}
+        thumbnailCache={props.thumbnailCache} thumbnailSource={source().thumbnailSource} thumbnailWindow={thumbnailWindow()}
         frames={source().media.frames} sourceFps={source().sourceFps} fps={fps()}
         onThumbnails={(!source().local || video.transport.ready()) && !video.transport.playing() ? setThumbnails : undefined}
         onError={() => setFailed(true)} />}</Show>
@@ -263,7 +264,8 @@ export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThum
       <CanvasTrimStrip start={from()} end={to()} total={total() ?? 0}
         playhead={frames() ? frameIndex() : video.transport.position()}
         displayPlayhead={video.transport.display()}
-        thumbnails={thumbnails()} startFixed={props.fixed(startPart())} endFixed={props.fixed(lengthPart())}
+        thumbnails={thumbnails()} onWindow={window => { setThumbnails([]); setThumbnailWindow(window) }}
+        startFixed={props.fixed(startPart())} endFixed={props.fixed(lengthPart())}
         startKnown={start() !== undefined} endKnown={end() !== undefined}
         startColor={props.wireColor?.(startPart())} endColor={props.wireColor?.(lengthPart())}
         minimumSpan={frames() ? 1 : 1 / (fps() ?? 100)} secondSpan={frames() ? fps() ?? 1 : 1}

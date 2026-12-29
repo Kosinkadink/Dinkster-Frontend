@@ -13,6 +13,7 @@ import Pause from 'lucide-solid/icons/pause'
 export function createRulerPointer(enabled: () => boolean, seekAt: (event: PointerEvent) => void, finish?: () => void) {
   let seeking: number | undefined
   return {
+    reset: () => { seeking = undefined },
     onPointerDown: (event: PointerEvent & { currentTarget: Element }) => {
       if (!enabled() || event.button !== 0) return
       event.preventDefault(); seeking = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); seekAt(event)
@@ -137,6 +138,9 @@ export function CanvasCropOverlay(props: {
 /** Clear space for the handles and the picture's resize bar, in layout px. */
 export const CANVAS_EDITOR_INSET = 12
 
+/** Fractions of the incoming clip, independent of the editor's chosen unit. */
+export type CanvasThumbnailWindow = { start: number; span: number }
+
 /** The viewport never writes to the selection or the transport. */
 export function CanvasTrimStrip(props: {
   start: number; end: number; total: number; disabled?: boolean; label: string
@@ -145,6 +149,7 @@ export function CanvasTrimStrip(props: {
   playhead?: number | undefined
   displayPlayhead?: number | undefined
   thumbnails?: readonly string[] | undefined
+  onWindow?: (window: CanvasThumbnailWindow) => void
   startFixed?: boolean; endFixed?: boolean
   startColor?: string | undefined; endColor?: string | undefined
   startKnown?: boolean; endKnown?: boolean
@@ -161,8 +166,12 @@ export function CanvasTrimStrip(props: {
   const displayed = () => props.displayPlayhead ?? props.playhead!
   const gap = () => props.minimumSpan ?? 0.001
   const { view, at, fraction, zoom, pan } = createRulerViewport(() => props.total, gap)
+  createEffect(() => {
+    if (props.total > 0) props.onWindow?.({ start: at(0) / props.total, span: view().span / props.total })
+  })
   const visible = (value: number) => fraction(value) >= -1e-8 && fraction(value) <= 1 + 1e-8
   const scale = () => Math.max(0, Math.log2(props.total / gap()))
+  const thumbnailWidth = () => width() / (props.onWindow ? stripLength : props.thumbnails!.length)
   const clock = (value: number) => {
     const ms = Math.round(value * 1000 / (props.secondSpan ?? 1))
     const seconds = `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`
@@ -234,7 +243,17 @@ export function CanvasTrimStrip(props: {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
     seek(at((event.clientX - rect.left) / rect.width))
   }
-  const rulerPointer = createRulerPointer(() => !!props.onSeek, seekAt, () => props.onSeekEnd?.())
+  // A second finger turns a tap into a pinch before the transport seeks.
+  let pendingTap: PointerEvent | undefined
+  const rulerPointer = createRulerPointer(() => !!props.onSeek && !pinch, event => {
+    if (event.type === 'pointerdown' && event.pointerType === 'touch') { pendingTap = event; return }
+    pendingTap = undefined
+    seekAt(event)
+  }, () => {
+    if (pendingTap) seek(at(pointer(pendingTap.clientX)))
+    pendingTap = undefined
+    props.onSeekEnd?.()
+  })
   let overviewOffset = 0
   const overview = createRulerPointer(() => view().span < props.total, event => {
     const rect = (event.currentTarget as Element).getBoundingClientRect()
@@ -247,13 +266,16 @@ export function CanvasTrimStrip(props: {
     const [left, right] = Array.from(event.touches)
     if (!left || !right) { pinch = undefined; return }
     event.preventDefault(); event.stopPropagation()
+    pendingTap = undefined
+    rulerPointer.reset()
+    overview.reset()
     if (drag) { drag = undefined; cancelAnimationFrame(animation); props.onEnd(true) }
     const offset = clamp(pointer((left.clientX + right.clientX) / 2), 0, 1)
     const distance = Math.max(1, Math.abs(left.clientX - right.clientX))
     pinch ??= { width: distance, span: view().span, anchor: at(offset) }
     zoom(pinch.span * pinch.width / distance, pinch.anchor, offset)
   }
-  return <div class="dinkster-trim-strip"
+  return <div class="dinkster-trim-strip" data-own-zoom={props.total > 0 || undefined}
     on:touchstart={pinchZoom} on:touchmove={pinchZoom} on:touchend={pinchZoom} on:touchcancel={pinchZoom}
     on:wheel={event => {
       if (!(event.ctrlKey || event.metaKey) || !props.total) return
@@ -298,8 +320,8 @@ export function CanvasTrimStrip(props: {
         })
       }}>
       <rect class="dinkster-trim-track" width={width()} height="30" />
-      <For each={props.thumbnails}>{(src, index) => <image href={src} x={width() * index() / props.thumbnails!.length}
-        width={width() / props.thumbnails!.length} height="30" preserveAspectRatio="xMidYMid meet" />}</For>
+      <For each={props.thumbnails}>{(src, index) => <image href={src} x={thumbnailWidth() * index()}
+        width={thumbnailWidth()} height="30" preserveAspectRatio="xMidYMid meet" />}</For>
       <rect class="dinkster-trim-cut" width={position(props.start)} height="30" />
       <rect class="dinkster-trim-cut" x={position(props.end)} width={Math.max(0, width() - position(props.end))} height="30" />
       <Show when={props.startKnown !== false && props.endKnown !== false}>
@@ -412,6 +434,7 @@ export function CanvasMediaPicture(props: {
   inset?: number
   thumbnailCache?: CanvasThumbnailCache | undefined
   thumbnailSource?: string | undefined
+  thumbnailWindow?: CanvasThumbnailWindow | undefined
   onThumbnails?: ((frames: readonly string[]) => void) | undefined
   onError?: () => void; onFrame?: (index: number) => void
 }) {
@@ -485,11 +508,12 @@ export function CanvasMediaPicture(props: {
     const receive = props.onThumbnails
     if (!receive) return
     if (!props.video || !rate) { receive([]); return }
-    const sample = (index: number, count: number) => Math.min(count - 1, Math.floor((index + 0.5) / stripLength * count))
+    const { start, span } = props.thumbnailWindow ?? { start: 0, span: 1 }
+    const sample = (index: number, count: number) => Math.min(count - 1, Math.floor((start + (index + 0.5) / stripLength * span) * count))
     // Only the sampled indices affect this strip. Never retain the full frame map or a decoder.
     const cache = props.thumbnailCache
     const key = JSON.stringify([props.thumbnailSource ?? props.src, props.fallbackSrc, box, rate,
-      frames && Array.from({ length: stripLength }, (_, index) => frames[sample(index, frames.length)])])
+      frames ? Array.from({ length: stripLength }, (_, index) => frames[sample(index, frames.length)]) : [start, span]])
     const images = [...(cache?.get(key) ?? [])]
     const publish = () => {
       const strip = [...images]
@@ -506,11 +530,11 @@ export function CanvasMediaPicture(props: {
     const rect = { x: 0, y: 0, width: 80, height: 45 }
     const fit = containRect(rect, box)
     video.crossOrigin = 'anonymous'; video.muted = true; video.preload = 'auto'
-    const seek = () => {
-      const count = frames?.length ?? Math.floor(video.duration * rate)
-      const at = sample(images.length, count)
-      video.currentTime = (frames?.[at] ?? at) / rate
+    const sampleTime = (index: number) => {
+      if (!frames) return (start + (index + 0.5) / stripLength * span) * video.duration
+      return frames[sample(index, frames.length)]! / rate
     }
+    const seek = () => { video.currentTime = sampleTime(images.length) }
     // Even a small thumbnail can block on GPU readback. Transfer just one
     // decoded frame at a time and wait for its JPEG before seeking again.
     let worker: Worker | undefined
@@ -525,6 +549,7 @@ export function CanvasMediaPicture(props: {
       if (!worker) return
       if (!data) return release()
       images.push(data)
+      while (images.length < stripLength && sampleTime(images.length) === sampleTime(images.length - 1)) images.push(data)
       if (images.length < stripLength) seek()
       else release()
       publish()

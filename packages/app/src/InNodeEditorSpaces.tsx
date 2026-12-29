@@ -210,9 +210,8 @@ export function createMountedOverlayKeys(visible: Accessor<readonly string[]>, r
 
 /**
  * The controls of one unfolded editor, laid over its space at the canvas's
- * normal size and scaled with the canvas. Wheel turns go to the canvas and
- * never to the controls (a 3D view does not zoom on them), so the canvas
- * zooms and pans over an editor as over the rest of the node.
+ * normal size and scaled with the canvas. Only a control that owns the
+ * modified wheel gesture can take zoom away from the graph.
  */
 export function NodeEditorSpaceOverlay(props: {
   readonly item: EditorSpaceItem
@@ -276,6 +275,7 @@ export function NodeEditorSpaceOverlay(props: {
     if (height !== stored()) props.pictureHeight.commit(height)
   }
   const forwardWheel = (event: WheelEvent): void => {
+    if ((event.ctrlKey || event.metaKey) && event.target instanceof Element && event.target.closest('[data-own-zoom]')) return
     event.preventDefault()
     event.stopPropagation()
     props.canvas.dispatchEvent(new WheelEvent('wheel', {

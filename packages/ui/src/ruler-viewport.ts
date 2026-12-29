@@ -10,7 +10,7 @@ export function createRulerViewport(total: () => number, minimum: () => number) 
     const next = requested()
     const span = next.total === extent ? clamp(next.span, Math.min(minimum(), extent), extent) : extent
     return { start: clamp(next.start, 0, extent - span), span }
-  })
+  }, { start: 0, span: 1 }, { equals: (a, b) => a.start === b.start && a.span === b.span })
   const at = (fraction: number) => view().start + fraction * view().span
   const fraction = (value: number) => (value - view().start) / view().span
   const pan = (start: number) => setRequested({ start, span: view().span, total: total() })
