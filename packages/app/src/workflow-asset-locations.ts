@@ -1,5 +1,5 @@
 import { asNodeId, buildGraphConnectivity, documentNodeResolver, effectiveOccurrenceTopology, effectiveWidgetDefault, elabInputsOf, elaborateInterface, occurrenceDynamicView, occurrenceKey, readWhenUnset, subgraphDefIdOf, valueKeyOf, widgetValueOf, type AssetRef, type ElaborateOptions, type Json, type LinkId, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
-import { occurrenceWalker, type LookupAnswerState, type NodeSchema } from '@dinkster/core'
+import { occurrenceWalker, type LookupAnswerState, type NodeSchema, type ValueOwner } from '@dinkster/core'
 import { mediaBeforeRun } from './media-before-run.js'
 import { lookupArgsJson, type LookupEntry } from '@dinkster/client'
 
@@ -84,6 +84,7 @@ export interface WorkflowNamedAssetOccurrence {
   readonly name: string
   readonly kind: string
   readonly asset?: AssetRef
+  readonly owner?: ValueOwner & { readonly instancePath: readonly string[] }
   readonly valid: boolean
   readonly outputWired: boolean
   readonly instancePath?: readonly string[]
@@ -165,8 +166,14 @@ function workflowNamedAssetOccurrences(
         const valid = !widget.kind?.startsWith('model/') || (name.length > 0 && name.length <= 4096 && !/[\\\x00-\x1f\x7f]/.test(name) && !/^[A-Za-z]:/.test(name) &&
           !name.split('/').some((part) => part === '' || part === '.' || part === '..') &&
           (!name.includes('/') || widget.kind === 'model/text-encoder'))
+        // An exposed field without an override still uses the inner default.
+        const owner = asset && view.valueOwners.get(node.id)?.get(input)
+        const outer = owner && doc.graphs[owner.graphId]?.nodes[owner.nodeId]?.values[owner.valueKey]
         return [{ graph: graph.id, node: node.id, input, name, kind: widget.kind ?? '', valid, instancePath: path,
           outputWired: (base.outputPorts?.().length ?? 0) > 0,
+          ...(owner && isAssetRef(outer) && outer.digest === asset?.digest ? {
+            owner: { ...owner, instancePath: path.slice(0, [...ancestors].indexOf(owner.graphId)) },
+          } : {}),
           ...(asset === undefined ? {} : { asset }),
         }]
       })

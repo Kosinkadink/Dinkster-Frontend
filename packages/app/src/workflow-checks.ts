@@ -13,7 +13,8 @@ import { isFrozenTab } from "./editors.js"
 import { savedAssetLocation, stampAssetLocations, workflowDependencies, type AssetLocationHint, type WorkflowAssetOccurrence, type WorkflowDependencies, type WorkflowDependenciesInput, type WorkflowNamedAssetOccurrence } from "./workflow-asset-locations.js"
 import { activeProjectId } from "./projects.js"
 import { type Tab } from "./app-state-navigation.js"
-import { FRONTEND_VERSION, type Backend } from "./app-state-persistence.js"
+import { FRONTEND_VERSION, type Backend, type WorkerCatalogState } from "./app-state-persistence.js"
+import { workerFor } from "./run-machines.js"
 import type { AppState } from "./app-state.js";
 import { sameExecutionDocument } from "./workflow-view-worker.js";
 import { AppStatePiece, type BackendLifecycle, type TabLifecycle } from "./app-state-piece.js";
@@ -21,6 +22,7 @@ import { AppStatePiece, type BackendLifecycle, type TabLifecycle } from "./app-s
 type WorkflowChecksHost = Pick<
   AppState,
   | "disposed"
+  | "machines"
   | "tabs"
   | "workflowThreads"
   | "backendForTab"
@@ -49,6 +51,8 @@ export class WorkflowChecks
       readonly backend: Backend;
       readonly registry: SchemaRegistry | undefined;
       readonly generation: number;
+      catalog: WorkerCatalogState;
+      machineRevision: number;
       document: WorkflowDocument;
       readonly unresolvedFiles: readonly WorkflowNamedAssetOccurrence[];
       readonly wiredOccurrences: ReadonlySet<string>;
@@ -640,6 +644,10 @@ export class WorkflowChecks
     return { files: files.size, models: models.size, diagnostics };
   }
 
+  private readonly stopWatchingMachines = this.app.machines.changed.subscribe(() => {
+    for (const tab of this.app.tabs.get()) void this.refreshWorkflowAssets(tab);
+  });
+
   refreshWorkflowAssets(tab: Tab): Promise<void> {
     if (this.app.disposed || isFrozenTab(tab)) return Promise.resolve();
     const backend = this.app.backendForTab(tab);
@@ -668,12 +676,16 @@ export class WorkflowChecks
     const document = tab.store.doc;
     const generation = backend.lookupGeneration.get();
     const status = backend.connection.status.get();
+    const catalog = backend.workerCatalog.get();
+    const machineRevision = this.app.machines.changed.get();
     const previous = this.workflowAssetChecks.get(tab.store);
     if (
       previous?.backend === backend &&
       !previous.controller.signal.aborted &&
       previous.registry === registry &&
       previous.generation === generation &&
+      previous.catalog === catalog &&
+      previous.machineRevision === machineRevision &&
       previous.status === status &&
       sameExecutionDocument(previous.document, document)
     ) {
@@ -709,8 +721,41 @@ export class WorkflowChecks
         () => this.workflowAssetChecks.get(tab.store)?.completion,
       );
     }
-    const occurrences = snapshot.result.assets;
+    let occurrences = snapshot.result.assets;
     const models = snapshot.result.models;
+    const plan = this.app.machines.plan(tab, backend);
+    if (
+      plan && status === "connected" && catalog.status === "ready" &&
+      catalog.workers.some(worker => worker.borrowedModelLoaders?.length)
+    ) {
+      // A stored field can represent several subgraph instances. Keep the
+      // warning anchored to a local use if any instance still needs the file.
+      const loaders = new Map(catalog.workers.filter(worker => worker.status === "connected")
+        .map(worker => [worker.name, worker.borrowedModelLoaders]));
+      const field = (use: WorkflowNamedAssetOccurrence | WorkflowAssetOccurrence) =>
+        JSON.stringify([use.graph, use.node, use.input, use.asset?.digest]);
+      const localPaths = new Map<string, readonly string[] | null>();
+      for (const model of models) {
+        if (!model.asset) continue;
+        const type = document.graphs[model.graph]?.nodes[model.node]?.type;
+        if (!type) continue;
+        const owner = model.owner;
+        const key = owner
+          ? JSON.stringify([owner.graphId, owner.nodeId, owner.valueKey, model.asset.digest])
+          : field(model);
+        if (localPaths.get(key)) continue;
+        const path = model.instancePath ?? [];
+        const target = workerFor(plan, {
+          instancePath: path.map(asNodeId), node: asNodeId(model.node),
+        });
+        localPaths.set(key, loaders.get(target)?.includes(type) ? null : owner?.instancePath ?? path);
+      }
+      occurrences = occurrences.flatMap(item => {
+        const path = localPaths.get(field(item));
+        if (path === null) return [];
+        return [path ? { ...item, instancePath: path } : item];
+      });
+    }
     const unresolvedFiles = snapshot.result.unresolvedFiles;
     const wiredOccurrences = snapshot.result.wiredOccurrences;
     this.refreshWorkflowModels(tab, models);
@@ -729,6 +774,8 @@ export class WorkflowChecks
       previous.status === status
     ) {
       previous.document = document;
+      previous.catalog = catalog;
+      previous.machineRevision = machineRevision;
       this.refreshWorkflowFileFacts(tab, occurrences);
       return previous.completion;
     }
@@ -737,6 +784,8 @@ export class WorkflowChecks
       backend,
       registry,
       generation,
+      catalog,
+      machineRevision,
       document,
       unresolvedFiles,
       wiredOccurrences,
@@ -1212,6 +1261,7 @@ export class WorkflowChecks
   }
 
   dispose(): void {
+    this.stopWatchingMachines();
     this.workflowDependenciesWorker.dispose();
     for (const check of this.workflowAssetChecks.values())
       check.controller.abort();
