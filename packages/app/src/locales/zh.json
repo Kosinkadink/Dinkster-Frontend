@@ -4778,5 +4778,6 @@
   "diagnostic.lastRunTapOne": "上次运行中 {field} 的值为 {value}，但 {first} 收到的是 {actual}。",
   "diagnostic.lastRunTapTwo": "上次运行中 {field} 的值为 {value}，但 {first} 和 {second} 收到的是 {actual}。",
   "diagnostic.lastRunTapMany": "上次运行中 {field} 的值为 {value}，但 {count} 个节点收到的是 {actual}。",
-  "diagnostic.automaticDefault": "无法计算 {field}。使用默认值 {value}。"
+  "diagnostic.automaticDefault": "无法计算 {field}。使用默认值 {value}。",
+  "diagnostic.runLookupRequired": "{node}：运行前，{field} 需要当前查询结果。请在此目标上重试查询，然后再次运行。"
 }

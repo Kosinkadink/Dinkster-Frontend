@@ -57,6 +57,7 @@ export interface QueueCompileInput extends ComparisonCompileInput {
   readonly scope: ExecutionScope
   readonly executionBypass?: CompileInput['executionBypass']
   readonly machines: MachinePlan | undefined
+  readonly requireLookupAnswers?: boolean
 }
 
 export function queueCompile(input: QueueCompileInput, read: (query: ViewRead) => unknown) {
@@ -70,7 +71,7 @@ export function queueCompile(input: QueueCompileInput, read: (query: ViewRead) =
     pickCandidate: ({ graph, selector, count }) => (read({
       method: 'pick', key: JSON.stringify(['pick', graph, selector, count]), args: [count],
     }) as number | undefined) ?? 0,
-  })
+  }, undefined, input.requireLookupAnswers)
   return { result, models: result.ok ? runModelReferences(result.artifact.snapshot, base, compileInput.lookupAnswers) : [] }
 }
 

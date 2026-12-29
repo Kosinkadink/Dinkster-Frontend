@@ -1,7 +1,7 @@
 import {
-  asPortId, compile, effectiveOccurrenceTopology, effectiveTopologyDrivesPort, inputsOf, isPortEndpoint,
+  asPortId, buildGraphConnectivity, compile, diag, elaborateInterface, elabInputsOf, effectiveOccurrenceTopology, effectiveTopologyDrivesPort, inputsOf, isPortEndpoint,
   occurrenceDynamicView, occurrenceWalker, parseOccurrenceKey, schemaForEditorRole, type CompileArtifact, type WorkflowDocument,
-  type CompileInput, type SchemaResolver, type SelectorChoice, type VirtualNodeKind,
+  t, valueKeyOf, type CompileInput, type Diagnostic, type SchemaResolver, type SelectorChoice, type VirtualNodeKind,
 } from '@dinkster/core'
 import type { SchemaRegistry } from '@dinkster/client'
 import { videoInputFacts } from './video-frames.js'
@@ -53,12 +53,47 @@ export function workflowCompileInput(registry: SchemaRegistry, input: Omit<Compi
 }
 
 /** Roll once per queue action. A capture or fact refresh reuses the recorded branch. */
-export function prepareWorkflow(input: CompileInput, choices?: readonly SelectorChoice[]) {
-  return compile({
+export function prepareWorkflow(input: CompileInput, choices?: readonly SelectorChoice[], requireLookupAnswers = false) {
+  const result = compile({
     ...input,
     ...(choices === undefined ? {} : {
       candidateOverride: ({ graph, selector }) => choices.find(choice => choice.graph === graph && choice.selector === selector)?.candidate,
     }),
     pickCandidate: input.pickCandidate ?? (({ count }) => Math.floor(Math.random() * count)),
   })
+  if (!requireLookupAnswers || !result.ok) return result
+  const { artifact } = result
+  const walker = occurrenceWalker(artifact.snapshot, input.resolve)
+  const diagnostics: Diagnostic[] = []
+  // Only emitted occurrences need validation. Notes, completions and display
+  // formatting do not make an otherwise self-contained execution depend on a lookup.
+  for (const source of new Set(Object.values(artifact.provenance.toSource))) {
+    const occurrence = parseOccurrenceKey(source)
+    const location = resolveNodeOccurrence(artifact.snapshot, occurrence)
+    if (!location) continue
+    const at = { graphId: location.graphId, instancePath: occurrence.instancePath }
+    const found = walker.nodeOf({ ...at, nodeId: occurrence.node })
+    const graph = walker.graphOf(at)
+    if (!found || !graph) continue
+    const connectivity = buildGraphConnectivity(graph)(occurrence.node)
+    const face = elaborateInterface(found.schema, found.node, connectivity, {
+      promoteGhosts: false,
+      ...(input.lookupAnswers === undefined ? {} : { lookupAnswers: input.lookupAnswers }),
+      ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
+      inputFacts: path => input.inputFacts?.(at, occurrence.node, path),
+    })
+    for (const field of elabInputsOf(face)) {
+      if (field.apiName === undefined || field.spec.sent === false || field.kept !== undefined || field.inactiveOption ||
+          connectivity.isInputConnected(field.address.port)) continue
+      const constraints = ['options', 'min', 'max', 'step', 'offset'] as const
+      const missing = constraints.some(key => field.looked?.[key] !== undefined && field.looked[key]!.state !== 'ready') ||
+        (field.automatic !== undefined && field.spec.automatic !== undefined && 'lookup' in field.spec.automatic &&
+          (field.automatic.state !== 'worked-out' || field.automatic.kept !== undefined))
+      if (!missing) continue
+      diagnostics.push(diag('error', 'validation', 'submit.lookupRequired', t('diagnostic.runLookupRequired', {
+        node: found.node.title ?? found.schema.displayName, field: field.spec.displayName ?? field.spec.id,
+      }), { anchor: { occurrence }, refs: [{ graphId: location.graphId, nodeId: occurrence.node, valueKey: valueKeyOf(field) }] }))
+    }
+  }
+  return diagnostics.length ? { ok: false as const, diagnostics } : result
 }

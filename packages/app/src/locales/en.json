@@ -4778,5 +4778,6 @@
   "diagnostic.lastRunTapOne": "The last run used {value} for {field}, but {first} got {actual}.",
   "diagnostic.lastRunTapTwo": "The last run used {value} for {field}, but {first} and {second} got {actual}.",
   "diagnostic.lastRunTapMany": "The last run used {value} for {field}, but {count} nodes got {actual}.",
-  "diagnostic.automaticDefault": "Could not work out {field}. Using the default, {value}."
+  "diagnostic.automaticDefault": "Could not work out {field}. Using the default, {value}.",
+  "diagnostic.runLookupRequired": "{node}: {field} needs a current lookup answer before Run. Retry the lookup on this destination, then run again."
 }

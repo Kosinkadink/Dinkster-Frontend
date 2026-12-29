@@ -6,6 +6,8 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { asNodeId, type DinksterNodesPayload } from '@dinkster/core'
+import { buildDinksterRegistry, type LookupEntry } from '@dinkster/client'
 import type { AppState } from '../src/app-state.js'
 import { historicalRegistry } from './historical-schemas.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
@@ -50,4 +52,69 @@ describe('queueing a loaded workflow whose output depends on an unresolved node'
     expect(unknown[0]!.message).toBe(`comfy.Morphology is not installed on ${backend.label}`)
     expect(unknown[0]!.anchor?.occurrence).toEqual({ instancePath: [], node: 'n1' })
   })
+})
+
+it('requires retained-target validation answers, allows retry, and leaves suggestions and ordinary Run alone', async () => {
+  app = createWorkflowApp(null)
+  const backend = app.addBackend('/api/packs/install/targets/retained', 'Target', false, 'dinkster', 'temporary')!
+  const payload = {
+    dinkster: { version: 'test', schemaWire: 2 }, packs: {}, nodes: {
+      Picker: { displayName: 'Picker', outputNode: true, body: [
+        { kind: 'input', id: 'choice', type: { kind: 'concrete', types: ['COMBO'] }, default: 'kept',
+          widget: { type: 'COMBO', options: { lookup: 'pack.options', args: [] } } },
+        { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['FLOAT'] }, default: 1,
+          widget: { type: 'FLOAT', max: { lookup: 'pack.limit', args: [] } } },
+        { kind: 'input', id: 'text', type: { kind: 'concrete', types: ['STRING'] }, default: 'self-contained',
+          widget: { type: 'STRING', completions: [{ items: { lookup: 'pack.suggestions', args: [] } }] } },
+      ] },
+      Plain: { displayName: 'Plain', outputNode: true, body: [
+        { kind: 'input', id: 'text', type: { kind: 'concrete', types: ['STRING'] }, default: 'plain',
+          widget: { type: 'STRING', completions: [{ items: { lookup: 'pack.suggestions', args: [] } }] } },
+      ] },
+    },
+  } satisfies DinksterNodesPayload
+  backend.registry.set(buildDinksterRegistry(backend.id, payload))
+  app.backends.get()[0]!.registry.set(buildDinksterRegistry(app.backends.get()[0]!.id, payload))
+  expect(await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'lookup-run', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Root', nodes: {
+      n0: { id: 'n0', type: 'Picker', values: { choice: 'kept', amount: 1 } },
+      n1: { id: 'n1', type: 'Plain', values: {} },
+    }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } }, view: { graphs: {} },
+  }, 'Lookup Run')).toEqual([])
+  const tab = app.activeTab()!
+  app.setTabTarget(tab.id, backend.id)
+  vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
+  backend.supervisor.set({ protocol: 1, role: 'home', state: 'ready', instance: 'retained', homeId: 'home',
+    selectionEpoch: 1, open: { root: '/retained', engine: 'main', installationId: 'environment' } })
+  const project = { id: 'film', uid: 'film-uid', name: 'Film', root: '/retained',
+    generation: backend.connection.principalGeneration.get(), preparationInstance: 'retained',
+    destination: { homeId: 'home', selection: '1', principalId: 'person', ownerId: 'person', environmentId: 'environment', snapshot: '1' } }
+  app.machines.bind(tab, backend, project)
+  let answer: LookupEntry | undefined = { state: 'unavailable', reason: 'failed' }
+  vi.spyOn(backend.lookups, 'entry').mockImplementation(call => call.function === 'pack.suggestions' ? undefined
+    : answer?.state === 'ready' ? { state: 'ready', answer: call.function === 'pack.options' ? ['kept'] : 2 } : answer)
+  const submit = vi.spyOn(backend.connection, 'submit').mockResolvedValue({ ok: false, diagnostics: [] })
+  for (const values of [{ choice: 'kept', amount: 1 }, {}]) {
+    expect(tab.store.dispatch({ command: 'node.setValues', params: { graphId: 'g0', nodeId: 'n0', values,
+      unset: Object.keys(values).length ? [] : ['choice', 'amount'],
+    } }).ok).toBe(true)
+    for (answer of [undefined, { state: 'unavailable', reason: 'failed' }, { state: 'loading' },
+      { state: 'stale', answer: ['kept'], reason: 'failed' }, { state: 'paused' }] satisfies (LookupEntry | undefined)[]) {
+      await app.queue(tab)
+      expect(submit).not.toHaveBeenCalled()
+      expect(app.problems.get()).toContainEqual(expect.objectContaining({ code: 'submit.lookupRequired', severity: 'error',
+        message: expect.stringContaining('Retry the lookup') }))
+    }
+  }
+  answer = { state: 'ready', answer: null }
+  await app.queue(tab)
+  expect(submit).toHaveBeenCalledTimes(1)
+  expect(submit.mock.calls[0]![0].prompt.n0!.inputs).toMatchObject({ choice: 'kept', amount: 1 })
+  answer = { state: 'unavailable', reason: 'failed' }
+  await app.queue(tab, { kind: 'partial', targets: [{ instancePath: [], node: asNodeId('n1') }] })
+  expect(submit).toHaveBeenCalledTimes(2)
+  const { preparationInstance: _preparationInstance, ...ordinary } = project
+  app.machines.bind(tab, backend, ordinary)
+  await app.queue(tab)
+  expect(submit).toHaveBeenCalledTimes(3)
 })

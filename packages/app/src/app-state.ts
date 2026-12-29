@@ -13323,6 +13323,7 @@ export class AppState {
     placement?: Readonly<Record<string, string>>,
     machines?: MachinePlan,
     executionBypass?: CompileInput['executionBypass'],
+    requireLookupAnswers = false,
   ): CompileResult | undefined {
     // Same registry read compileInputForTab makes (signals are synchronous):
     // captured here so the retained-registry association below is exact.
@@ -13335,7 +13336,7 @@ export class AppState {
       executionBypass,
       ...(machines && { workerForOccurrence: (occurrence) => workerFor(machines, occurrence) }),
       ...(placement === undefined ? {} : { placement }),
-    }, choices);
+    }, choices, requireLookupAnswers);
     // Retain the exact compile-time registry against the artifact OBJECT so
     // a frozen view of the run this compile may become resolves with it even
     // after the backend's schemas move (or a same-hash layered replacement
@@ -14493,9 +14494,10 @@ export class AppState {
       ? { worker: selected?.worker ?? "local", overrides: new Map() }
       : selected;
     const executionBypass = this.executionSettings.get(tab, coordinator);
+    const requireLookupAnswers = remoteProject?.preparationInstance !== undefined;
     const prepared: { result: CompileResult | undefined; models?: readonly ModelDownloadRequirement[] } | undefined = typeof Worker === "undefined"
-      ? { result: this.compileTab(tab, scope, undefined, undefined, machines, executionBypass) }
-      : await this.compilePreviews.queuedCompile(tab, scope, machines, executionBypass);
+      ? { result: this.compileTab(tab, scope, undefined, undefined, machines, executionBypass, requireLookupAnswers) }
+      : await this.compilePreviews.queuedCompile(tab, scope, machines, executionBypass, requireLookupAnswers);
     let result = prepared?.result;
     if (!result || !registry || this.machines.signedTarget(tab.id) !== signed) return;
     if (!result.ok) {
@@ -14596,7 +14598,7 @@ export class AppState {
       }
       if (capturedDocument !== compiledDocument) {
         compiledDocument = capturedDocument;
-        result = this.compileTab(tab, scope, choices, undefined, machines, executionBypass);
+        result = this.compileTab(tab, scope, choices, undefined, machines, executionBypass, requireLookupAnswers);
         if (result === undefined || lease.signal.aborted) return;
         if (!result.ok) {
           this.refuseQueue(
