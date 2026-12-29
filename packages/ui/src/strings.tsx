@@ -108,6 +108,10 @@ export interface ProductStrings {
   readonly audioPosition: string
   readonly trimStart: string
   readonly trimEnd: string
+  readonly trimZoom: string
+  readonly trimFit: string
+  readonly trimFull: string
+  readonly trimPan: string
   readonly listEarlierOptions: string
   readonly listMoreOptions: string
   readonly listFilterOptions: string

@@ -30,6 +30,26 @@ async function choosePage(page: Page, id: string) {
 const openPage = (page: Page, id: string, _theme: 'dark' = 'dark') =>
   page.goto(`/?page=${id}#canvas`)
 
+test('both grips remain reachable for one frame in a 25-minute video', async ({ page }) => {
+  await openPage(page, 'in-node-editors')
+  const card = page.getByTestId('in-node-editor-trim-long-frame').locator('..')
+  const start = card.getByRole('slider', { name: 'Trim picture: start' })
+  const end = card.getByRole('slider', { name: 'Trim picture: end' })
+  for (const preset of ['Full video', 'Fit selection']) {
+    await card.getByRole('button', { name: preset }).click()
+    await expect(card.locator('.dinkster-trim-zoom')).toHaveText(preset === 'Full video' ? '25:00' : '0:00.050')
+    await expect(start).toHaveAttribute('aria-valuetext', '22500 frames')
+    await expect(end).toHaveAttribute('aria-valuetext', '22501 frames')
+    await start.click()
+    await end.click()
+  }
+  await start.press('ArrowLeft')
+  await expect(start).toHaveAttribute('aria-valuetext', '22499 frames')
+  await card.getByRole('button', { name: 'Full video' }).click()
+  await end.press('Shift+ArrowRight')
+  await expect(end).toHaveAttribute('aria-valuetext', '22511 frames')
+})
+
 test('canvas list retries stay compact and warnings align with the first text line', async ({ page }) => {
   await openPage(page, 'row-lists')
   for (const id of ['stale', 'failed']) {
