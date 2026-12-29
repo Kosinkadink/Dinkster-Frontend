@@ -425,17 +425,16 @@ export function CanvasMediaPicture(props: {
       const at = sample(images.length, count)
       video.currentTime = (frames?.[at] ?? at) / rate
     }
-    // Reading a decoded frame can block a paint. Let the visible player and
-    // canvas go first, but keep filling the strip during a continuous pan.
+    // Several idle callbacks can run before a single paint. Wait for a new
+    // frame between readbacks, then give the visible canvas priority.
     let cancel: (() => void) | undefined
     const schedule = (work: () => void) => {
-      if (typeof requestIdleCallback === 'function') {
-        const id = requestIdleCallback(work, { timeout: 100 })
-        cancel = () => cancelIdleCallback(id)
-      } else {
-        const id = requestAnimationFrame(work)
-        cancel = () => cancelAnimationFrame(id)
-      }
+      const frame = requestAnimationFrame(() => {
+        if (typeof requestIdleCallback !== 'function') return work()
+        const idle = requestIdleCallback(work, { timeout: 100 })
+        cancel = () => cancelIdleCallback(idle)
+      })
+      cancel = () => cancelAnimationFrame(frame)
     }
     const release = () => {
       cancel?.()
