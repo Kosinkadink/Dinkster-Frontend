@@ -330,6 +330,7 @@ export function NodeMediaOverlay(props: {
             <VideoPreview
               showAsset={props.showAsset}
               nodeMenu
+              previewBounds={props.rect}
               media={props.media}
               playback={props.videoPlayback}
               preferences={props.videoPreferences}

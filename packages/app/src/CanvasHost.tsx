@@ -16087,6 +16087,19 @@ export function CanvasHost(props: {
                 setPictureSource(picture);
             });
           });
+          // Preview arrivals refresh the editor without changing its input rules.
+          // Keep only this mounted editor's last immutable node and declaration.
+          let pictureInputs: {
+            node: NodeData;
+            schema: NodeSchema;
+            inputs: ReturnType<typeof elabInputsOf>;
+          } | undefined;
+          const inputsFor = (schema: NodeSchema, node: NodeData) => {
+            if (pictureInputs?.node !== node || pictureInputs.schema !== schema) {
+              pictureInputs = { node, schema, inputs: elabInputsOf(elaborateInterface(schema, node)) };
+            }
+            return pictureInputs.inputs;
+          };
           const mediaPicture = () => {
             docTick();
             const at = valueTarget();
@@ -16111,7 +16124,7 @@ export function CanvasHost(props: {
             // node's choices make active.
             const shown = (key: string): Json | undefined => {
               if (!schema || !node) return undefined;
-              const input = elabInputsOf(elaborateInterface(schema, node)).find(
+              const input = inputsFor(schema, node).find(
                 (item) => valueKeyOf(item) === key,
               );
               // A field with no widget, such as Points, holds its declared default.
@@ -16135,7 +16148,7 @@ export function CanvasHost(props: {
               const inputId = live?.field.parts?.writes[part];
               const input =
                 schema && node
-                  ? elabInputsOf(elaborateInterface(schema, node)).find(
+                  ? inputsFor(schema, node).find(
                       (input) => input.spec.id === inputId,
                     )
                   : undefined;
@@ -16178,9 +16191,9 @@ export function CanvasHost(props: {
               wireColor: (part: string) => {
                 if (!at.current.wiredParts.has(part) || !schema || !node)
                   return undefined;
-                const input = elabInputsOf(
-                  elaborateInterface(schema, node),
-                ).find((input) => input.spec.id === row(part));
+                const input = inputsFor(schema, node).find(
+                  (input) => input.spec.id === row(part),
+                );
                 return input
                   ? presentedType(defaultTokens, input.spec.type).color
                   : undefined;
