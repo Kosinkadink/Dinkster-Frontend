@@ -261,7 +261,7 @@ export function TrimSpace(props: MediaSpaceProps & {
   const note = () => {
     const count = keptCount()
     if (total() === undefined || start() === undefined || end() === undefined || !fps() || frames() && count === undefined) return message('inNodeMedia.notKnown')
-    if (count === 1) return message('inNodeTrim.oneFrame', { start: frames() ? Math.round(from()) : format(from()) })
+    if (count === 1) return message('inNodeTrim.oneFrame')
     const toEnd = to() >= total()!
     const key = count === undefined ? toEnd ? 'inNodeTrim.keptRangeToEnd' : 'inNodeTrim.keptRange'
       : toEnd ? 'inNodeTrim.keptToEnd' : 'inNodeTrim.kept'

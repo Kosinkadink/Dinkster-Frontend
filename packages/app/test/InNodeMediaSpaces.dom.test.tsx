@@ -390,7 +390,7 @@ it('counts decoded kept frames at both trim edges instead of multiplying seconds
   setUnit('frames')
   expect(element.textContent).toContain('keeps 2 to the end, 10 frames')
   setValues({ start_frame: 2, frame_count: 1 })
-  expect(element.textContent).toContain('keeps 1 frame at 2')
+  expect(element.querySelector('.dinkster-media-summary span:last-child')?.textContent).toBe('Keeps 1 frame')
   setVideo({ ...video(), inspection: { ...inspection, canSelectFrame: false, frameCountKind: 'estimated' } })
   expect(element.textContent).toContain('Not known before a run')
   expect(element.textContent).not.toContain('frames')
