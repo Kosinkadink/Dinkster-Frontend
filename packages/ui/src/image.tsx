@@ -164,7 +164,6 @@ export function ProductImage(props: {
         ref={(canvas) => {
           // Firefox resolves styles when creating a context on a mounted canvas.
           const context = canvas.getContext('2d')
-          if (context === null) return
           createEffect(() => {
             props.frame
             const pixels = image(), box = props.sourceBox
@@ -173,8 +172,9 @@ export function ProductImage(props: {
             const height = Math.max(1, Math.round(props.height ?? dimensions.height))
             if (!(pixels instanceof HTMLVideoElement) || canvas.width !== width || canvas.height !== height) {
               canvas.width = width; canvas.height = height
-            } else context.clearRect(0, 0, width, height)
+            } else context?.clearRect(0, 0, width, height)
             canvas.style.maxWidth = props.place === 'app' ? `${560 * width / height}px` : ''
+            if (context === null) return
             try {
               paintContainedImage(context, pixels, { x: 0, y: 0, width, height }, box)
             } catch {
