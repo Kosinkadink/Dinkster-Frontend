@@ -30,15 +30,43 @@ async function choosePage(page: Page, id: string) {
 const openPage = (page: Page, id: string, _theme: 'dark' = 'dark') =>
   page.goto(`/?page=${id}#canvas`)
 
+test('the ruler zooms at the pointer and pans without seeking or editing', async ({ page }) => {
+  await openPage(page, 'in-node-editors')
+  const card = page.getByTestId('in-node-editor-trim-long').locator('..')
+  const ruler = card.locator('.dinkster-trim-ruler')
+  const overview = card.locator('.dinkster-trim-overview')
+  const wheel = (deltaX: number, deltaY: number, shiftKey = false) => ruler.evaluate((element, input) => {
+    const rect = element.getBoundingClientRect()
+    return element.dispatchEvent(new WheelEvent('wheel', {
+      bubbles: true, cancelable: true, clientX: rect.left + rect.width / 4, ...input,
+    }))
+  }, { deltaX, deltaY, shiftKey })
+  const offset = async () => Number(await overview.getAttribute('aria-valuenow'))
+  expect(await wheel(0, 100)).toBe(false)
+  expect(await wheel(0, -100)).toBe(false)
+  const limit = Number(await overview.getAttribute('aria-valuemax'))
+  expect(limit).toBeGreaterThan(0)
+  expect(await offset()).toBeCloseTo(limit / 4, -1)
+  await wheel(0, 20, true)
+  expect(await offset()).toBeGreaterThan(limit / 4)
+  await wheel(-20, 0)
+  expect(await offset()).toBeCloseTo(limit / 4, -1)
+  expect(Number(await overview.getAttribute('aria-valuemax'))).toBe(limit)
+  await expect(ruler).toHaveAttribute('aria-valuenow', '750')
+  await expect(card).toContainText('keeps 12:30 to 12:40, 300 frames')
+})
+
 test('both grips remain reachable for one frame in a 25-minute video', async ({ page }) => {
   await openPage(page, 'in-node-editors')
   const card = page.getByTestId('in-node-editor-trim-long-frame').locator('..')
   const start = card.getByRole('slider', { name: 'Trim picture: start' })
   const end = card.getByRole('slider', { name: 'Trim picture: end' })
+  const options = card.getByRole('button', { name: 'Timeline zoom' })
   await expect(card).toContainText('keeps 1 frame at 22500')
   for (const preset of ['Full video', 'Fit selection']) {
-    await card.getByRole('button', { name: preset }).click()
-    await expect(card.locator('.dinkster-trim-zoom')).toHaveText(preset === 'Full video' ? '25:00' : '0:00.050')
+    await options.click()
+    await page.getByRole('menuitem', { name: preset }).click()
+    await expect(options).toHaveText(preset === 'Full video' ? '25:00' : '0:00.050')
     await expect(start).toHaveAttribute('aria-valuetext', '22500 frames')
     await expect(end).toHaveAttribute('aria-valuetext', '22501 frames')
     await start.click()
@@ -46,7 +74,8 @@ test('both grips remain reachable for one frame in a 25-minute video', async ({ 
   }
   await start.press('ArrowLeft')
   await expect(start).toHaveAttribute('aria-valuetext', '22499 frames')
-  await card.getByRole('button', { name: 'Full video' }).click()
+  await options.click()
+  await page.getByRole('menuitem', { name: 'Full video' }).click()
   await end.press('Shift+ArrowRight')
   await expect(end).toHaveAttribute('aria-valuetext', '22511 frames')
   await end.press('Shift+ArrowLeft')

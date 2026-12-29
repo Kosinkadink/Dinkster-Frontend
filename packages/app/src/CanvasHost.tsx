@@ -938,6 +938,8 @@ export function CanvasHost(props: {
   const [selectedNodeIds, setSelectedNodeIds] = createSolidSignal<
     ReadonlySet<string>
   >(new Set());
+  const wheelNavigationMode = () =>
+    (settingsTick(), props.app.settings.get<WheelNavigationMode>("canvas.scrollBehavior"));
   const setCanvasMediaActive = (id: string, active: boolean): void => {
     setActiveCanvasMedia((current) => {
       if (current.has(id) === active) return current;
@@ -4857,8 +4859,7 @@ export function CanvasHost(props: {
             },
           );
         },
-        wheelNavigationMode: () =>
-          props.app.settings.get<WheelNavigationMode>("canvas.scrollBehavior"),
+        wheelNavigationMode,
         smoothWheelZoom: () =>
           props.app.settings.get<boolean>("canvas.smoothWheelZoom"),
         replacementInputTypes: (_scene, sockets) =>
@@ -16735,6 +16736,7 @@ export function CanvasHost(props: {
                                   <TrimSpace
                                     source={pictureSource()}
                                     videoEdits={item()?.field.spec.options?.["videoEdits"] === true}
+                                    navigation={hostFocused() && selectedNodeIds().has(item()!.nodeId) && wheelNavigationMode()}
                                     thumbnailCache={trimThumbnails}
                                     playback={editorPlayback()}
                                     field={at().field}

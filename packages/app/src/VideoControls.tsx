@@ -1,4 +1,4 @@
-import { Show, createSignal, onCleanup, onMount } from 'solid-js'
+import { Show, createEffect, createSignal, on, onCleanup, onMount } from 'solid-js'
 import { formatMediaClock, formatMediaTimestamp, ProductIconButton, scheduleMeasurement } from '@dinkster/ui'
 import Pause from 'lucide-solid/icons/pause'
 import Maximize from 'lucide-solid/icons/maximize'
@@ -11,6 +11,24 @@ import { MediaVolume, holdToRepeat } from './MediaVolume.js'
 import { useAppMessage } from './locale.js'
 import type { FrameTarget } from './frame-steps.js'
 import type { VideoInspection } from './video-preview.js'
+
+export function createVideoOverlay(playing: () => boolean) {
+  const [touch, setTouch] = createSignal(globalThis.matchMedia?.('(hover: none)').matches === true)
+  const [idle, setIdle] = createSignal(false)
+  let hideTimer: ReturnType<typeof setTimeout> | undefined
+  const reveal = () => {
+    setIdle(false)
+    clearTimeout(hideTimer)
+    if (playing()) hideTimer = setTimeout(() => setIdle(true), 1800)
+  }
+  createEffect(on(playing, reveal))
+  onCleanup(() => clearTimeout(hideTimer))
+  return {
+    reveal,
+    enter(event: PointerEvent) { setTouch(event.pointerType === 'touch'); reveal() },
+    state: (fullscreen = false) => idle() ? 'idle' : touch() || fullscreen ? 'shown' : 'hover',
+  }
+}
 
 export function VideoControls(props: {
   readonly playing: boolean

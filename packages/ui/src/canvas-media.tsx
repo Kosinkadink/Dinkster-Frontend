@@ -1,6 +1,7 @@
 import { For, Show, batch, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
-import { containRect } from '@dinkster/canvas'
-import { ProductButton, ProductIcon, ProductIconButton } from './controls.js'
+import { containRect, wheelPanDelta, type WheelNavigationMode } from '@dinkster/canvas'
+import { ProductIconButton } from './controls.js'
+import { ProductMenu } from './menu.js'
 import { ProductSlider } from './slider.js'
 import { formatMediaClock, formatMediaTimestamp } from './media-clock.js'
 import { clamp, createRulerViewport } from './ruler-viewport.js'
@@ -145,6 +146,7 @@ export type CanvasThumbnailWindow = { start: number; span: number }
 /** The viewport never writes to the selection or the transport. */
 export function CanvasTrimStrip(props: {
   start: number; end: number; total: number; disabled?: boolean; label: string
+  navigation?: WheelNavigationMode | false | undefined
   minimumSpan?: number
   secondSpan?: number
   playhead?: number | undefined
@@ -262,26 +264,35 @@ export function CanvasTrimStrip(props: {
     pan(value - overviewOffset)
   })
   let pinch: { width: number; span: number; anchor: number } | undefined
+  const ownsNavigation = () => props.total > 0 && props.navigation !== false
   const pinchZoom = (event: TouchEvent) => {
     const [left, right] = Array.from(event.touches)
-    if (!left || !right) { pinch = undefined; return }
+    if (!ownsNavigation() || !left || !right) { pinch = undefined; return }
     event.preventDefault(); event.stopPropagation()
     pendingTap = undefined
     rulerPointer.reset()
     overview.reset()
     if (drag) { drag = undefined; cancelAnimationFrame(animation); props.onEnd(true) }
     const offset = clamp(pointer((left.clientX + right.clientX) / 2), 0, 1)
-    const distance = Math.max(1, Math.abs(left.clientX - right.clientX))
+    const distance = Math.max(1, Math.hypot(left.clientX - right.clientX, left.clientY - right.clientY))
     pinch ??= { width: distance, span: view().span, anchor: at(offset) }
     zoom(pinch.span * pinch.width / distance, pinch.anchor, offset)
   }
-  return <div class="dinkster-trim-strip" data-own-zoom={props.total > 0 || undefined}
+  return <div class="dinkster-trim-strip" data-own-zoom={ownsNavigation() || undefined}
     on:touchstart={pinchZoom} on:touchmove={pinchZoom} on:touchend={pinchZoom} on:touchcancel={pinchZoom}
     on:wheel={event => {
-      if (!(event.ctrlKey || event.metaKey) || !props.total) return
+      if (!ownsNavigation()) return
       event.preventDefault(); event.stopPropagation()
-      const offset = clamp(pointer(event.clientX), 0, 1)
-      zoom(view().span * Math.exp(event.deltaY * 0.01), at(offset), offset)
+      const rect = svg.getBoundingClientRect()
+      const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY)
+      const modified = event.ctrlKey || event.metaKey
+      const delta = wheelPanDelta(horizontal ? event.deltaX : event.deltaY, event.deltaMode, rect.width)
+      if (!modified && (horizontal || event.shiftKey || props.navigation === 'pan')) {
+        pan(at(delta / rect.width))
+      } else {
+        const offset = clamp((event.clientX - rect.left) / rect.width, 0, 1)
+        zoom(view().span * Math.exp(delta * (modified ? 0.01 : 0.004)), at(offset), offset)
+      }
     }}>
     <div class="dinkster-trim-ruler" role="slider" tabindex={props.onSeek ? 0 : -1} aria-label={props.label}
       aria-valuemin={props.start} aria-valuemax={props.end} aria-valuenow={props.playhead ?? props.start}
@@ -335,14 +346,15 @@ export function CanvasTrimStrip(props: {
           x1={position(displayed())} x2={position(displayed())} y1="0" y2="30" /></Show>
       </Show>
       <For each={['start', 'end'] as const}>{(handle) => {
-        const x = () => position(props[handle]) - (handle === 'start' ? 14 : 0)
+        const x = () => position(props[handle]) - (handle === 'start' ? 8 : 0)
         return <Show when={visible(props[handle]) && (handle === 'start' ? props.startKnown !== false : props.endKnown !== false)}>
         <rect class="dinkster-trim-handle" data-handle={handle} data-fixed={locked(handle)} tabindex={locked(handle) ? -1 : 0}
           role="slider" aria-label={formatProductString(handle === 'start' ? strings.trimStart : strings.trimEnd, { label: props.label })} aria-disabled={locked(handle)} aria-valuenow={props[handle]}
-          fill={handle === 'start' ? props.startColor : props.endColor}
           aria-valuemin={0} aria-valuemax={props.total} aria-valuetext={props.format(props[handle])}
-          x={x()} width="14" height="30" rx="3" />
-        <path class="dinkster-trim-grip" d={`M${x()+6} 10v10m3 -10v10`} />
+          x={x() - (handle === 'start' ? 6 : 0)} width="14" height="30" fill="transparent" />
+        <rect class="dinkster-trim-tab" x={x()} width="8" height="30" rx="2"
+          fill={handle === 'start' ? props.startColor : props.endColor} />
+        <path class="dinkster-trim-grip" d={`M${x()+4} 9v12`} />
       </Show>}}</For>
     </svg>
     <Show when={props.total > 0 && props.startKnown !== false && props.endKnown !== false}>
@@ -357,19 +369,17 @@ export function CanvasTrimStrip(props: {
         <rect class="dinkster-trim-mark" x={`${props.start / props.total * 100}%`} width={`${(props.end - props.start) / props.total * 100}%`} height="100%" />
         <rect class="dinkster-trim-window" x={`${at(0) / props.total * 100}%`} width={`${view().span / props.total * 100}%`} height="100%" />
       </svg>
-      <div class="dinkster-trim-tools">
-        <div class="dinkster-trim-zoom"><ProductIcon icon={Search} />
-          <ProductSlider variant="media" ariaLabel={strings.trimZoom} min={0} max={scale()} step={0.01}
-            value={Math.log2(props.total / view().span)} disabled={!scale()} onInput={level => {
-              const offset = visible(displayed()) ? fraction(displayed()) : 0.5
-              zoom(props.total / 2 ** level, at(offset), offset)
-            }} />
-          <span>{clock(view().span)}</span>
-        </div>
-        <div class="dinkster-trim-presets">
-          <ProductButton density="panel" onClick={() => zoom((props.end - props.start) * 1.5, (props.start + props.end) / 2)}>{strings.trimFit}</ProductButton>
-          <ProductButton density="panel" onClick={() => zoom(props.total, 0)}>{strings.trimFull}</ProductButton>
-        </div>
+      <div class="dinkster-trim-zoom">
+        <ProductSlider variant="media" ariaLabel={strings.trimZoom} min={0} max={scale()} step={0.01}
+          value={Math.log2(props.total / view().span)} disabled={!scale()} onInput={level => {
+            const offset = visible(displayed()) ? fraction(displayed()) : 0.5
+            zoom(props.total / 2 ** level, at(offset), offset)
+          }} />
+        <ProductMenu icon={Search} density="panel" align="end" label={strings.trimZoom} title={strings.trimZoom}
+          labelContent={clock(view().span)} items={[
+            { label: strings.trimFit, onSelect: () => zoom((props.end - props.start) * 1.5, (props.start + props.end) / 2) },
+            { label: strings.trimFull, onSelect: () => zoom(props.total, 0) },
+          ]} />
       </div>
     </Show>
   </div>

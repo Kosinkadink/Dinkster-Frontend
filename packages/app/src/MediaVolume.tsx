@@ -20,7 +20,8 @@ export function MediaVolume(props: { readonly value: number; readonly unmutedVal
   let popup: HTMLDivElement | undefined
   createEffect(() => {
     if (!open()) return
-    if (root?.closest('.dinkster-canvas-editor-controls') && popup) {
+    const onPicture = root?.closest('.dinkster-canvas-editor-picture')
+    if (root && (onPicture || root.closest('.dinkster-canvas-editor-controls')) && popup) {
       const owner = root
       const surface = popup
       surface.setAttribute('popover', 'manual')
@@ -30,8 +31,11 @@ export function MediaVolume(props: { readonly value: number; readonly unmutedVal
         const scale = anchor.width / owner.offsetWidth
         const gap = parseFloat(getComputedStyle(surface).getPropertyValue('--dinkster-space-4')) * scale
         surface.style.scale = String(scale)
-        surface.style.left = `${Math.max(gap, Math.min(anchor.right, window.innerWidth - gap) - surface.offsetWidth * scale)}px`
-        surface.style.top = `${anchor.bottom + gap}px`
+        const width = surface.offsetWidth * scale
+        const above = anchor.top - gap - surface.offsetHeight * scale
+        const left = onPicture ? anchor.left : anchor.right - width
+        surface.style.left = `${Math.max(gap, Math.min(left, window.innerWidth - gap - width))}px`
+        surface.style.top = `${onPicture && above >= gap ? above : anchor.bottom + gap}px`
       }
       let frame = 0
       const follow = (): void => { place(); frame = requestAnimationFrame(follow) }

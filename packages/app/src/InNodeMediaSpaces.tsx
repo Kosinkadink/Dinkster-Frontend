@@ -1,10 +1,11 @@
 import type { Json } from '@dinkster/core'
+import type { WheelNavigationMode } from '@dinkster/canvas'
 import { CANVAS_EDITOR_INSET, CanvasCropOverlay, CanvasEditorControls, CanvasEditorPicture, CanvasMediaPicture, CanvasMediaSummary, CanvasTrimStrip, fitCanvasEditorBox, type CanvasCropBox } from '@dinkster/ui'
 import { Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { cropBox, roundHalfUp, type EditedMedia, type LocalVideoWindow, type MediaEdit } from './media-before-run.js'
 import { useAppMessage } from './locale.js'
 import { formatTrimTime, ProductSlider, type CanvasThumbnailCache, type CanvasThumbnailWindow } from '@dinkster/ui'
-import { VideoControls } from './VideoControls.js'
+import { createVideoOverlay, VideoControls } from './VideoControls.js'
 import { createVideoTransport, type VideoInspection, type VideoPlaybackState, type VideoPlayableSource, type VideoTransport, type VideoTransportSource } from './video-preview.js'
 
 export interface MediaPictureSource {
@@ -190,7 +191,11 @@ export function CropSpace(props: MediaSpaceProps) {
   </>
 }
 
-export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThumbnailCache; videoEdits?: boolean }) {
+export function TrimSpace(props: MediaSpaceProps & {
+  thumbnailCache?: CanvasThumbnailCache
+  videoEdits?: boolean
+  navigation?: WheelNavigationMode | false
+}) {
   const message = useAppMessage()
   const trimming = createMemo(() => !props.videoEdits || props.choice('trim') === 'on')
   const cropping = createMemo(() => props.videoEdits && props.choice('crop') === 'on')
@@ -231,6 +236,9 @@ export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThum
     return moved ? { start: moved.start / scale, end: moved.end / scale } : undefined
   })
   const frameIndex = video.transport.frame
+  const overlay = createVideoOverlay(video.transport.playing)
+  // Crop handles need the entire picture, including its bottom edge.
+  const onPicture = () => trimming() && !cropping()
   const failed = () => pictureFailed() || video.transport.error() !== undefined
   const draftValues = createMemo(() => {
     const moved = draft() ?? released()
@@ -263,18 +271,22 @@ export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThum
   return <>
     <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
       {...(!props.source || failed() ? { message: message(failed() ? 'inNodeMedia.unavailable' : 'inNodeMedia.noPicture') } : {})}>
-      <Show when={props.source}>{(source) => <CanvasMediaPicture src={video.transport.sampling()?.src ?? source().src}
-        video={source().video && !source().still} sourceBox={video.transport.sampling()?.sourceBox ?? source().media.box}
-        fallbackSrc={source().fallbackSrc}
-        picture={video.source() ? video.transport.picture : undefined}
-        thumbnailCache={props.thumbnailCache} thumbnailSource={source().thumbnailSource} thumbnailWindow={thumbnailWindow()}
-        frames={source().media.frames} sourceFps={source().sourceFps} fps={fps()}
-        onThumbnails={trimming() && (!source().local || video.transport.ready()) && !video.transport.playing() ? setThumbnails : undefined}
-        inset={cropping() ? CANVAS_EDITOR_INSET : 0}
-        onError={() => setFailed(true)}>{crop()?.overlay()}</CanvasMediaPicture>}</Show>
+      <div class="video-preview-picture" data-controls={overlay.state()}
+        onPointerEnter={overlay.enter} onPointerMove={overlay.reveal} onPointerDown={overlay.reveal}>
+        <Show when={props.source}>{(source) => <CanvasMediaPicture src={video.transport.sampling()?.src ?? source().src}
+          video={source().video && !source().still} sourceBox={video.transport.sampling()?.sourceBox ?? source().media.box}
+          fallbackSrc={source().fallbackSrc}
+          picture={video.source() ? video.transport.picture : undefined}
+          thumbnailCache={props.thumbnailCache} thumbnailSource={source().thumbnailSource} thumbnailWindow={thumbnailWindow()}
+          frames={source().media.frames} sourceFps={source().sourceFps} fps={fps()}
+          onThumbnails={trimming() && (!source().local || video.transport.ready()) && !video.transport.playing() ? setThumbnails : undefined}
+          inset={cropping() ? CANVAS_EDITOR_INSET : 0}
+          onError={() => setFailed(true)}>{crop()?.overlay()}</CanvasMediaPicture>}</Show>
+        <Show when={props.source?.video && onPicture()}><EditorVideoControls transport={video.transport} source={props.source!} /></Show>
+      </div>
     </CanvasEditorPicture>
     <CanvasEditorControls measured={props.measured}><Show when={props.source}>
-      <Show when={trimming()}><CanvasTrimStrip start={from()} end={to()} total={total() ?? 0}
+      <Show when={trimming()}><CanvasTrimStrip start={from()} end={to()} total={total() ?? 0} navigation={props.navigation}
         playhead={frames() ? frameIndex() : video.transport.position()}
         displayPlayhead={video.transport.display()}
         thumbnails={thumbnails()} onWindow={window => { setThumbnails([]); setThumbnailWindow(window) }}
@@ -303,7 +315,7 @@ export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThum
           const settle = () => { if (released() === moved) setReleased(undefined) }
           void Promise.resolve(accepted).then(settle, settle)
         }} /></Show>
-      <Show when={props.source?.video}><EditorVideoControls transport={video.transport} source={props.source!} scrub={!trimming()} /></Show>
+      <Show when={props.source?.video && !onPicture()}><EditorVideoControls transport={video.transport} source={props.source!} scrub={!trimming()} /></Show>
       <Show when={trimming()}><CanvasMediaSummary incoming={total() === undefined || frames() && props.source?.inspection?.frameCountKind !== 'exact'
         ? '' : message('inNodeTrim.incoming', { value: format(total()!) })} kept={note()} /></Show>
       {crop()?.summary()}
