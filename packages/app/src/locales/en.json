@@ -541,7 +541,7 @@
   "canvas.price.frameMix": "Use reference images or first and last frames, not both.",
   "canvas.price.audioLimit": "Use at most 10 reference audio clips.",
   "canvas.price.linked": "Price from input",
-  "canvas.generate.label": "Generate",
+  "canvas.generate.label": "generate",
   "canvas.generate.onChange": "When inputs change",
   "canvas.generate.everyRun": "Every run",
   "canvas.hover.badge.deprecated": "Deprecated",

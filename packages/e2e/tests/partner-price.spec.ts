@@ -142,7 +142,7 @@ test('partner labels follow resolution and duration without running a job or reu
     const renderer = window.__dinksterTest!.renderer!
     const vp = renderer.getViewport()
     const node = renderer.getScene().nodes.find(node => node.id === 'n2')!
-    const row = node.layout.rows.find(row => row.kind === 'widget' && row.label === 'Generate')!
+    const row = node.layout.rows.find(row => row.kind === 'widget' && row.label === 'generate')!
     return { x: (node.x + node.layout.width / 2) * vp.scale + vp.x, y: (node.y + row.y + row.height / 2) * vp.scale + vp.y }
   })
   const beforePolicy = reads.length
