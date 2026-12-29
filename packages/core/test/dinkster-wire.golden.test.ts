@@ -23,10 +23,16 @@ describe('Dinkster schema wire', () => {
       kind: 'input', id, acceptsList: id.startsWith('reference_'),
       type: { kind: 'asset', element: concrete(id === 'reference_audios' ? 'AUDIO' : 'IMAGE') },
     }))
-    const body = [{ kind: 'section', id: 'references', rows }]
+    const body = [{ kind: 'section', id: 'references', rows },
+      { kind: 'input', id: 'seed', type: concrete('INT'), default: -1, widget: { type: 'NUMBER', min: -1, max: 100 } },
+      { kind: 'input', id: 'prompt', type: concrete('STRING'), default: 'private', widget: { type: 'STRING', multiline: true } }]
     const admission = { first_frame: 'IMAGE', last_frame: 'MASK', reference_images: 'IMAGE', reference_audios: 'AUDIO' }
-    const read = (nativeAssetInputs: unknown, owner = pack, type = node) =>
-      inputsOf(parseDinksterSchema(type, { pack: owner, body, nativeAssetInputs }).schema!)
+    const partner = { version: 1, generation: true, selectors: [], presence: [], unit: 'video',
+      nativeAssetInputs: { first_frame: 'IMAGE', last_frame: 'IMAGE', reference_images: 'IMAGE', guide: 'IMAGE' } }
+    const read = (nativeAssetInputs: unknown, owner = pack, declaration: unknown = partner) =>
+      inputsOf(parseDinksterNodes({ dinkster: { version: 'test', schemaWire: 2 }, nodes: {
+        [node]: { pack: owner, body, nativeAssetInputs, partner: declaration },
+      } }).schemas.get(node)!)
     const image = { kind: 'concrete', name: 'IMAGE' } as const
     const [first, last, images, audio, guide] = read(admission)
     expect(typesCompatible(image, guide!.type)).toBe(false)
@@ -35,7 +41,12 @@ describe('Dinkster schema wire', () => {
     expect(typesCompatible({ kind: 'asset', element: image }, first!.type)).toBe(true)
     expect(typesCompatible({ kind: 'list', element: image }, admittedInputType(images!.type, images!.acceptsList, 'list'))).toBe(true)
     expect(typesCompatible({ kind: 'concrete', name: 'AUDIO' }, audio!.type)).toBe(false)
-    for (const input of [last, read(undefined)[0], read(admission, 'foreign')[0], read(admission, pack, 'other')[0]]) {
+    const entry = { pack, body, nativeAssetInputs: admission, partner }
+    const standalone = parseDinksterSchema(node, entry).schema!
+    for (const input of [last, read(undefined)[0], read(admission, 'foreign')[0], inputsOf(standalone)[0],
+      read(admission, pack, null)[0], read(admission, pack, { ...partner, selectors: ['prompt'] })[0],
+      read(admission, pack, { ...partner, selectors: ['seed'] })[0],
+      read(admission, pack, { ...partner, nativeAssetInputs: {} })[0]]) {
       expect(typesCompatible(image, input!.type)).toBe(false)
     }
   })

@@ -17,6 +17,8 @@ test('Run pairs only the admitted job and the original approval window', async (
     runConsent: { nodeTypes: [nodeType], identityOrigin },
     nodes: { [nodeType]: {
       schemaVersion: 2, nodeType, version: 1, displayName: 'Sample', category: 'test',
+      pack: 'dinkster-nodes-remote',
+      partner: { version: 1, generation: true, selectors: ['resolution'], presence: [], nativeAssetInputs: {}, unit: null },
       body: [{ kind: 'input', id: 'prompt', required: true, type: { kind: 'concrete', types: ['STRING'] },
         default: 'first', widget: { type: 'STRING', multiline: false } },
       { kind: 'input', id: 'resolution', type: { kind: 'concrete', types: ['COMBO'] }, required: false,
@@ -24,7 +26,7 @@ test('Run pairs only the admitted job and the original approval window', async (
     } },
   } }))
   await page.route('**/api/nodes/estimate?*', route => route.fulfill({ json: {
-    nodeType, schemaVersion: 1, settings: { resolution: '480p' }, amountUc, unavailableReason: null,
+    nodeType, schemaVersion: 1, settings: { resolution: '480p' }, providedInputs: {}, amountUc, unavailableReason: null,
   } }))
   await page.route('**/api/assets', route => route.fulfill({ json: { digest: `blake3:${'d'.repeat(64)}` } }))
   await page.route('**/api/run-consent/browser', route => {

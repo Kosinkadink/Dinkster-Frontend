@@ -1,6 +1,6 @@
 import type { NodeBadge, SceneNode } from '@dinkster/canvas'
 import type { DinksterConnection } from '@dinkster/client'
-import { buildGraphConnectivity, inputsOf, nanoBanana3, nanoMaskResolution, normalizedComboOptions, outputsOf, seedance26, t, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { buildGraphConnectivity, inputsOf, isPartnerSetting, t, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { dataChanged, dataRead, dataRevision } from './data-invalidation.js'
 
 // Only the badge rounds: one thousandth of a dollar is 100,000 uc.
@@ -54,49 +54,40 @@ export function createNodePrices(repaint: () => void) {
       const invalid = (reason: string) => badge(t('canvas.price.unavailable'), reason, reason)
       return {
         price(node: SceneNode, schema: NodeSchema, count: (port: string) => number | undefined) {
-          const type = schema.type
-          if (!type.startsWith('dinkster.remote.')) return
-          const inputs = inputsOf(schema)
-          const input = inputs.find(row => row.id === 'resolution')
-          if (!input) return
-          const outputs = outputsOf(schema)
-          const single = outputs.length === 1 ? outputs[0] : undefined
-          const asset = single && !single.isList && !single.optional && single.type.kind === 'asset' ? single.type.element : undefined
-          const kind = asset?.kind === 'concrete' ? asset.name : undefined
-          const seconds = kind === 'VIDEO' ? inputs.find(row => row.id === 'duration') : undefined
+          const { type, partner } = schema
+          if (!partner?.generation) return
+          const inputs = new Map(inputsOf(schema).map(input => [input.id, input]))
+          const label = (id: string) => inputs.get(id)?.displayName ?? id.replaceAll('_', ' ')
           const graph = doc.graphs[node.source?.graphId ?? graphId]
           const connected = graph && buildGraphConnectivity(graph)(node.node.id)
-          const linked = (id: string) => connected?.isInputConnected(id) || connected?.isInputBound?.(id)
-          const masked = type === nanoBanana3 && linked('mask')
-          if (type === nanoBanana3) {
-            const images = count('images')
-            if (masked && (!linked('images') || (images !== undefined && images !== 1))) return invalid(t('canvas.price.maskImage'))
-            if (images !== undefined && images > 14) return invalid(t('canvas.price.imageLimit', { limit: 14 }))
-          }
-          if (type === seedance26) {
-            if (linked('reference_images') && (linked('first_frame') || linked('last_frame'))) return invalid(t('canvas.price.frameMix'))
-            if ((count('reference_images') ?? 0) > 30) return invalid(t('canvas.price.imageLimit', { limit: 30 }))
-            if ((count('reference_audios') ?? 0) > 10) return invalid(t('canvas.price.audioLimit'))
-          }
-          if ((!masked && linked(input.id)) || (seconds && linked(seconds.id))) return badge(t('canvas.price.linked'))
           const version = (schema.ext?.['dinkster'] as { version?: number } | undefined)?.version
-          const value = (row: typeof input) => Object.hasOwn(node.node.values, row.id) ? node.node.values[row.id] : row.widget?.default
-          const resolution = masked ? nanoMaskResolution : value(input)
-          let duration: number | undefined
-          if (seconds) {
-            const selected = value(seconds)
-            const { min, max } = seconds.widget?.options ?? {}
-            if (typeof selected !== 'number' || !Number.isSafeInteger(selected) || selected <= 0 ||
-              (typeof min === 'number' && selected < min) || (typeof max === 'number' && selected > max)) return badge(t('canvas.price.unavailable'))
-            duration = selected
+          if (!connected || schema.unavailableReason || !version || !Number.isSafeInteger(version) || version < 1) return badge(t('canvas.price.unavailable'))
+          const linked = (id: string) => connected.isInputConnected(id) || connected.isInputBound?.(id)
+          for (const [id, other] of Object.entries(partner.requiresSingle ?? {})) {
+            if (linked(id) && (!linked(other) || (count(other) ?? 1) !== 1))
+              return invalid(t('canvas.price.single', { input: label(id), other: label(other) }))
           }
-          if (!connected || schema.unavailableReason || !version || !input.widget || typeof resolution !== 'string' ||
-            !normalizedComboOptions(input.widget).some(option => option.value === resolution)) return badge(t('canvas.price.unavailable'))
-          const params = [connection.principalGeneration.get(), type, version, resolution, duration]
+          for (const [id, others] of Object.entries(partner.excludes ?? {})) {
+            const other = linked(id) && others.find(linked)
+            if (other) return invalid(t('canvas.price.excludes', { input: label(id), other: label(other) }))
+          }
+          for (const [id, limit] of Object.entries(partner.limits ?? {})) {
+            if ((count(id) ?? 0) > limit) return invalid(t('canvas.price.limit', { input: label(id), limit }))
+          }
+          const providedInputs = Object.fromEntries(partner.presence.filter(linked).map(id => [id, true]))
+          const settings: Record<string, string | number | boolean> = Object.create(null)
+          for (const id of partner.selectors) {
+            if (linked(id)) return badge(t('canvas.price.linked'))
+            const input = inputs.get(id)
+            const value = Object.hasOwn(node.node.values, id) ? node.node.values[id] : input?.widget?.default
+            if (!input || !isPartnerSetting(input, value)) return badge(t('canvas.price.unavailable'))
+            settings[id] = value
+          }
+          const params = [connection.principalGeneration.get(), type, version, JSON.stringify(settings), JSON.stringify(providedInputs)]
           const key = JSON.stringify(params)
           let price = next.get(key) ?? current.get(key)
           if (!price) {
-            const read = dataRead(connection, 'node-estimate', params, () => connection.api.catalog.estimate(type, version, resolution, duration),
+            const read = dataRead(connection, 'node-estimate', params, () => connection.api.catalog.estimate(type, version, settings, providedInputs),
               { shared: () => false, live: false })
             const pending: DisplayPrice = {}
             price = pending
@@ -109,7 +100,7 @@ export function createNodePrices(repaint: () => void) {
           next.set(key, price)
           if (price.amount === undefined) return badge(t('canvas.price.pending'), key)
           if (price.amount === null) return badge(t('canvas.price.unavailable'), key)
-          const output = kind === 'IMAGE' ? 'image' : kind === 'VIDEO' ? 'video' : 'generation'
+          const output = partner.unit ?? 'generation'
           const digits = price.amount.padStart(9, '0')
           const fraction = digits.slice(-8).replace(/0+$/, '').padEnd(2, '0')
           const exact = t(`canvas.price.${output}`, { amount: `$${digits.slice(0, -8)}.${fraction}` })

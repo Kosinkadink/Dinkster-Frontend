@@ -38,7 +38,6 @@
  */
 
 import { diag, type Diagnostic, type DiagnosticAnchor, type DiagnosticRef } from '../diagnostics.js'
-import { partnerGenerationTypes } from '../extensions/partner-generation.js'
 import {
   suppressedDeliveryKey,
   type BoundaryRouteLeg,
@@ -3790,7 +3789,7 @@ function compileImpl(
     prompt[fn.runtimeId] = {
       class_type: fn.node.type,
       inputs,
-      ...(fn.node.generatePolicy === 'everyRun' && partnerGenerationTypes.has(fn.node.type) ? { generatePolicy: fn.node.generatePolicy } : {}),
+      ...(fn.node.generatePolicy === 'everyRun' && resolveNode(fn.graphId, fn.node)?.partner?.generation ? { generatePolicy: fn.node.generatePolicy } : {}),
       outputIds: fn.elab.outputs.filter((output) => output.wireable !== false)
         .map((output) => nativeOutputId(fn.runtimeId, output)),
       ...(fn.elab.outputMembers ? { outputMembers: fn.elab.outputMembers } : {}),

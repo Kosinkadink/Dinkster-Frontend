@@ -19,7 +19,6 @@
  */
 
 import { canonicalJson } from '../compile/hash.js'
-import { partnerGenerationTypes } from '../extensions/partner-generation.js'
 import { type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
 import { PREVIEW_MODES, regionContractShapeProblems, type ControllerMode, type GraphDef, type LinkData, type NodeMode, type PreviewMode, type RegionContract, type WorkflowDocument } from '../format/document.js'
 import { importCompletionCommand } from '../format/import-litegraph.js'
@@ -1495,19 +1494,19 @@ const nodeSetPreviews: CommandDefinition = {
   },
 }
 
-const nodeSetGeneratePolicy: CommandDefinition = {
+const nodeSetGeneratePolicyOf = (resolve?: SchemaResolver): CommandDefinition => ({
   id: 'node.setGeneratePolicy',
-  run(doc, params, tx) {
+  run(doc, params, tx, context) {
     if (!isObj(params) || typeof params.graphId !== 'string' || typeof params.nodeId !== 'string' ||
         (params.policy !== null && params.policy !== 'everyRun')) return [err('params.invalid', 'Invalid generation policy')]
     const node = doc.graphs[params.graphId]?.nodes[params.nodeId]
-    if (!node || !partnerGenerationTypes.has(node.type)) return [err('params.invalid', 'Node does not support generation policy')]
+    if (!node || !commandSchemaOf(doc, node.type, context, resolve)?.partner?.generation) return [err('params.invalid', 'Node does not support generation policy')]
     const path = ['graphs', params.graphId, 'nodes', params.nodeId, 'generatePolicy']
     if (params.policy !== null) tx.set(path, params.policy)
     else if (node.generatePolicy !== undefined) tx.remove(path)
     return []
   },
-}
+})
 
 // ---------------------------------------------------------------------------
 // workflow.setPreviews {previews: PreviewMode | null}
@@ -3328,7 +3327,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   nodeSetValuesOf(),
   nodeSetMode,
   nodeSetPreviews,
-  nodeSetGeneratePolicy,
+  nodeSetGeneratePolicyOf(),
   nodeSetTitle,
   workflowSetPreviews,
   workflowSetImageStorageFloat16,
@@ -3489,12 +3488,14 @@ export function coreCommandRegistry(
   for (const cmd of [
     ...CORE_COMMANDS.filter((candidate) =>
       candidate.id !== 'node.setController' &&
+      candidate.id !== 'node.setGeneratePolicy' &&
       candidate.id !== 'node.setValue' &&
       candidate.id !== 'node.setValues' &&
       candidate.id !== 'occurrence.setListCount' &&
       candidate.id !== 'image.applyAsset' &&
       candidate.id !== 'image.compositorApply'),
     nodeSetControllerOf(resolve),
+    nodeSetGeneratePolicyOf(resolve),
     nodeSetValueOf(resolve),
     nodeSetValuesOf(resolve),
     occurrenceSetListCountOf(resolve),

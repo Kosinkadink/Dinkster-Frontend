@@ -34,12 +34,9 @@ import {
   isUpstreamSpec,
   lineKeyOf,
   materializeFramesOf,
-  nanoBanana3,
-  nanoMaskResolution,
   numberWidgetUnit,
   normalizedComboOptions,
   numericStepConstraints,
-  partnerGenerationTypes,
   resettableWidgetsOf,
   widgetLooksOf,
   resolveWidgetRepresentation,
@@ -1623,6 +1620,8 @@ export function layoutNode(
 
   const isConnected = (direction: 'in' | 'out', portId: string): boolean =>
     options.connectedPorts?.has(connectedPortKey(direction, portId)) ?? false
+  const overrides = schema.partner?.overrides && new Map(Object.entries(schema.partner.overrides)
+    .flatMap(([port, settings]) => isConnected('in', port) ? Object.entries(settings) : []))
 
   /** Ghost/address/materialize annotations shared by every emitted shape. */
   const annotate = (item: ElaboratedInput | ElaboratedOutput): DynamicAnnotations => {
@@ -1963,8 +1962,8 @@ export function layoutNode(
           : {}),
         ...(spec.optional ? { optional: true } : {}),
         ...(isUpstreamSpec(spec.automatic) ? { upstreamSetting: true as const } : {}),
-        ...(node.type === nanoBanana3 && spec.id === 'resolution' && isConnected('in', 'mask')
-          ? { derivedValue: nanoMaskResolution }
+        ...(overrides?.has(spec.id)
+          ? { derivedValue: overrides.get(spec.id)! }
           : item.derivedValue !== undefined ? { derivedValue: item.derivedValue } : {}),
         ...(item.automatic !== undefined ? { automatic: item.automatic } : {}),
         ...(item.automaticIfEmptied !== undefined ? { automaticIfEmptied: item.automaticIfEmptied } : {}),
@@ -1996,7 +1995,7 @@ export function layoutNode(
       }
     }
   }
-  if (partnerGenerationTypes.has(node.type)) {
+  if (schema.partner?.generation) {
     const key = '$generatePolicy'
     pending.push({ kind: 'widget', boxes: [], widget: {
       inputId: key, valueKey: key, address: { port: key }, label: translate('canvas.generate.label'),
