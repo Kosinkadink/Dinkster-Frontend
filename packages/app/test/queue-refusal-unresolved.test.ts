@@ -74,6 +74,9 @@ it('requires retained-target validation answers, allows retry, and leaves sugges
         { kind: 'input', id: 'text', type: { kind: 'concrete', types: ['STRING'] }, default: 'plain',
           widget: { type: 'STRING', completions: [{ items: { lookup: 'pack.suggestions', args: ['source'] } }] } },
       ] },
+      Source: { displayName: 'Source', body: [
+        { kind: 'output', id: 'value', type: { kind: 'concrete', types: ['FLOAT'] } },
+      ] },
     },
   } satisfies DinksterNodesPayload
   backend.registry.set(buildDinksterRegistry(backend.id, payload))
@@ -82,7 +85,8 @@ it('requires retained-target validation answers, allows retry, and leaves sugges
     graphs: { g0: { id: 'g0', name: 'Root', nodes: {
       n0: { id: 'n0', type: 'Picker', values: { choice: 'kept', amount: 1 } },
       n1: { id: 'n1', type: 'Plain', values: {} },
-    }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } }, view: { graphs: {} },
+      n2: { id: 'n2', type: 'Source', values: {} },
+    }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 3 } }, view: { graphs: {} },
   }, 'Lookup Run')).toEqual([])
   const tab = app.activeTab()!
   app.setTabTarget(tab.id, backend.id)
@@ -134,6 +138,37 @@ it('requires retained-target validation answers, allows retry, and leaves sugges
     await app.queue(tab)
     expect(submit).toHaveBeenCalledTimes(1)
     submit.mockClear()
+  }
+  const runtimeSource = { ...source, automatic: { lookup: 'pack.limit', args: ['arg'] } }
+  for (const required of [true, false]) {
+    for (const automatic of [true, false]) {
+      const value = automatic
+        ? { ...amount, automatic: { formula: 'source * 2' }, widget: { type: 'NUMBER', min: 0 } }
+        : { ...amount, widget: { type: 'NUMBER', [required ? 'max' : 'unit']: { formula: 'source * 2' } } }
+      if (!required && automatic) continue
+      backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { ...payload.nodes,
+        Picker: { ...payload.nodes.Picker, body: [{ ...amount, id: 'arg' }, runtimeSource, value] },
+      } }))
+      expect(tab.store.dispatch({ command: 'link.connect', params: { graphId: 'g0',
+        from: { node: 'n2', port: 'value' }, to: { node: 'n0', port: 'arg' },
+      } }).ok).toBe(true)
+      for (const values of [{ amount: 9 }, {}]) {
+        expect(tab.store.dispatch({ command: 'node.setValues', params: { graphId: 'g0', nodeId: 'n0', values,
+          unset: Object.keys(values).length ? [] : ['amount'],
+        } }).ok).toBe(true)
+        for (answer of [{ state: 'unavailable', reason: 'failed' }, { state: 'ready', answer: 2 }] satisfies LookupEntry[]) {
+          await app.queue(tab)
+          // A runtime argument cannot be repaired by retrying an editor lookup.
+          if (required && !(automatic && Object.keys(values).length)) {
+            expect(submit).not.toHaveBeenCalled()
+            expect(app.problems.get()).toContainEqual(expect.objectContaining({ code: 'submit.lookupRequired' }))
+          } else expect(submit).toHaveBeenCalledTimes(1)
+          submit.mockClear()
+        }
+      }
+      const linkId = Object.keys(tab.store.doc.graphs.g0!.links)[0]!
+      expect(tab.store.dispatch({ command: 'link.disconnect', params: { graphId: 'g0', linkId } }).ok).toBe(true)
+    }
   }
   backend.registry.set(buildDinksterRegistry(backend.id, payload))
   answer = { state: 'ready', answer: null }

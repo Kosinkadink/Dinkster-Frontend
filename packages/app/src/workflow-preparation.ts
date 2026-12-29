@@ -89,7 +89,7 @@ export function prepareWorkflow(input: CompileInput, choices?: readonly Selector
       const missing = constraints.some(key => {
         const state = field.looked?.[key]
         return state !== undefined && (state.state !== 'ready' || state.refreshing === true)
-      }) || field.requiredLookupDependencies?.some(({ call }) =>
+      }) || field.requiredLookupUnresolved || field.requiredLookupDependencies?.some(({ call }) =>
         input.lookupAnswers?.(call.lookup, call.args, call.nodeType ?? found.schema.type)?.state !== 'ready') ||
         (field.automatic?.call !== undefined &&
           input.lookupAnswers?.(field.automatic.call.lookup, field.automatic.call.args,
