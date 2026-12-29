@@ -2268,13 +2268,10 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-trim-overview { display: block; width: 100%; height: var(--dinkster-space-12); margin-block: var(--dinkster-space-8) var(--dinkster-space-4); border-radius: var(--dinkster-radius-small); cursor: grab; }
 .dinkster-trim-window { stroke: var(--dinkster-text-secondary); stroke-width: 2; fill: var(--dinkster-text-secondary); fill-opacity: 0.14; }
 .dinkster-trim-mark { fill: var(--dinkster-accent-border); stroke: var(--dinkster-accent-border); stroke-width: 2; }
-.dinkster-trim-tools, .dinkster-trim-zoom { display: flex; align-items: center; gap: var(--dinkster-space-4); }
-.dinkster-trim-tools { flex-wrap: wrap; }
-.dinkster-trim-presets { display: flex; flex: 1 0 auto; gap: var(--dinkster-space-4); }
-.dinkster-trim-zoom { flex: 1 0 calc(5 * var(--dinkster-space-32)); }
+.dinkster-trim-zoom { display: flex; align-items: center; gap: var(--dinkster-space-8); }
 .dinkster-trim-zoom .product-slider { flex: 1; min-width: var(--dinkster-space-32); }
-.dinkster-trim-zoom > :last-child { text-align: right; min-width: 9ch; }
-.dinkster-trim-tools .dinkster-button { flex: 1 0 auto; font-size: inherit; }
+.dinkster-trim-zoom .dinkster-menu-trigger { font-size: inherit; }
+.dinkster-trim-zoom .dinkster-menu-label { min-width: 9ch; }
 .dinkster-trim-track { fill: var(--dinkster-surface-inset); }
 .dinkster-trim-cut { fill: var(--dinkster-surface-canvas); fill-opacity: 0.72; pointer-events: none; }
 .dinkster-trim-kept { fill: var(--dinkster-accent-border); fill-opacity: 0.1; cursor: grab; }
@@ -2283,7 +2280,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-trim-playhead { stroke: var(--dinkster-text-primary); stroke-width: var(--dinkster-border-width); pointer-events: none; }
 .dinkster-trim-playhead[data-handle='seek'] { stroke: transparent; stroke-width: var(--dinkster-space-8); pointer-events: stroke; cursor: ew-resize; }
 .dinkster-trim-handle { cursor: ew-resize; }
-.dinkster-trim-handle:not([fill]) { fill: var(--dinkster-accent-border); }
+.dinkster-trim-tab { pointer-events: none; }
+.dinkster-trim-tab:not([fill]) { fill: var(--dinkster-accent-border); }
 .dinkster-trim-handle[data-fixed='true'] { cursor: not-allowed; }
 .dinkster-trim-ruler { position: relative; height: calc(var(--dinkster-space-12) - var(--dinkster-border-width)); border-radius: var(--dinkster-radius-small) var(--dinkster-radius-small) 0 0; background: var(--dinkster-surface-inset); cursor: ew-resize; touch-action: none; }
 .dinkster-trim-ruler-in { position: absolute; inset-block: 0; background: var(--dinkster-surface-raised); pointer-events: none; }

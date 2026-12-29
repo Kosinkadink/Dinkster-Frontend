@@ -1,4 +1,5 @@
 import type { Json } from '@dinkster/core'
+import type { WheelNavigationMode } from '@dinkster/canvas'
 import { CANVAS_EDITOR_INSET, CanvasCropOverlay, CanvasEditorControls, CanvasEditorPicture, CanvasMediaPicture, CanvasMediaSummary, CanvasTrimStrip, fitCanvasEditorBox, type CanvasCropBox } from '@dinkster/ui'
 import { Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { cropBox, roundHalfUp, type EditedMedia, type LocalVideoWindow, type MediaEdit } from './media-before-run.js'
@@ -190,7 +191,11 @@ export function CropSpace(props: MediaSpaceProps) {
   </>
 }
 
-export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThumbnailCache; videoEdits?: boolean }) {
+export function TrimSpace(props: MediaSpaceProps & {
+  thumbnailCache?: CanvasThumbnailCache
+  videoEdits?: boolean
+  navigation?: WheelNavigationMode | false
+}) {
   const message = useAppMessage()
   const trimming = createMemo(() => !props.videoEdits || props.choice('trim') === 'on')
   const cropping = createMemo(() => props.videoEdits && props.choice('crop') === 'on')
@@ -274,7 +279,7 @@ export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThum
         onError={() => setFailed(true)}>{crop()?.overlay()}</CanvasMediaPicture>}</Show>
     </CanvasEditorPicture>
     <CanvasEditorControls measured={props.measured}><Show when={props.source}>
-      <Show when={trimming()}><CanvasTrimStrip start={from()} end={to()} total={total() ?? 0}
+      <Show when={trimming()}><CanvasTrimStrip start={from()} end={to()} total={total() ?? 0} navigation={props.navigation}
         playhead={frames() ? frameIndex() : video.transport.position()}
         displayPlayhead={video.transport.display()}
         thumbnails={thumbnails()} onWindow={window => { setThumbnails([]); setThumbnailWindow(window) }}

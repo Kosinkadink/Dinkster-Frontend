@@ -26,7 +26,7 @@ const DOM_DELTA_LINE = 1
 const DOM_DELTA_PAGE = 2
 const WHEEL_LINE_PX = 16
 
-function wheelPanDelta(delta: number, deltaMode: number, pageSize: number): number {
+export function wheelPanDelta(delta: number, deltaMode: number, pageSize: number): number {
   if (deltaMode === DOM_DELTA_LINE) return delta * WHEEL_LINE_PX
   if (deltaMode === DOM_DELTA_PAGE) return delta * pageSize
   return delta
