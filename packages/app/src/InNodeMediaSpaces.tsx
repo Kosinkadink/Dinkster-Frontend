@@ -3,7 +3,7 @@ import { CANVAS_EDITOR_INSET, CanvasCropOverlay, CanvasEditorControls, CanvasEdi
 import { Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { cropBox, roundHalfUp, type EditedMedia, type LocalVideoWindow, type MediaEdit } from './media-before-run.js'
 import { useAppMessage } from './locale.js'
-import { ProductSlider, type CanvasThumbnailCache, type CanvasThumbnailWindow } from '@dinkster/ui'
+import { formatTrimTime, ProductSlider, type CanvasThumbnailCache, type CanvasThumbnailWindow } from '@dinkster/ui'
 import { VideoControls } from './VideoControls.js'
 import { createVideoTransport, type VideoInspection, type VideoPlaybackState, type VideoPlayableSource, type VideoTransport, type VideoTransportSource } from './video-preview.js'
 
@@ -234,7 +234,7 @@ export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThum
     scrubbed = value
     video.transport.scrubTime(frames() ? value / fps()! : value)
   }
-  const format = (value: number) => frames() ? message('inNodeTrim.frames', { value: Math.round(value) }) : message('inNodeTrim.seconds', { value: value.toFixed(2) })
+  const format = (value: number) => frames() ? message('inNodeTrim.frames', { value: Math.round(value) }) : formatTrimTime(value)
   const unit = createMemo(() => props.choice('unit'))
   createEffect(() => { props.source; unit(); setDraft(undefined); setReleased(undefined); setFailed(false) })
   const keptCount = () => video.source()?.inspection?.canSelectFrame ? video.transport.rangeFrameCount()
@@ -242,6 +242,7 @@ export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThum
   const note = () => {
     const count = keptCount()
     if (total() === undefined || start() === undefined || end() === undefined || !fps() || frames() && count === undefined) return message('inNodeMedia.notKnown')
+    if (count === 1) return message('inNodeTrim.oneFrame', { start: frames() ? Math.round(from()) : format(from()) })
     const toEnd = to() >= total()!
     const key = count === undefined ? toEnd ? 'inNodeTrim.keptRangeToEnd' : 'inNodeTrim.keptRange'
       : toEnd ? 'inNodeTrim.keptToEnd' : 'inNodeTrim.kept'

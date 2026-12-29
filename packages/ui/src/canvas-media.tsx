@@ -2,6 +2,7 @@ import { For, Show, batch, createEffect, createSignal, onCleanup, onMount, type 
 import { containRect } from '@dinkster/canvas'
 import { ProductButton, ProductIcon, ProductIconButton } from './controls.js'
 import { ProductSlider } from './slider.js'
+import { formatMediaClock, formatMediaTimestamp } from './media-clock.js'
 import { clamp, createRulerViewport } from './ruler-viewport.js'
 import Search from 'lucide-solid/icons/search'
 import { ProductImage } from './image.js'
@@ -173,9 +174,8 @@ export function CanvasTrimStrip(props: {
   const scale = () => Math.max(0, Math.log2(props.total / gap()))
   const thumbnailWidth = () => width() / (props.onWindow ? stripLength : props.thumbnails!.length)
   const clock = (value: number) => {
-    const ms = Math.round(value * 1000 / (props.secondSpan ?? 1))
-    const seconds = `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`
-    return view().span < (props.secondSpan ?? 1) * 10 ? `${seconds}.${String(ms % 1000).padStart(3, '0')}` : seconds
+    const seconds = value / (props.secondSpan ?? 1)
+    return view().span < (props.secondSpan ?? 1) * 10 ? formatMediaTimestamp(seconds) : formatMediaClock(seconds, 0)
   }
   const pointer = (x: number) => {
     const rect = svg.getBoundingClientRect()
