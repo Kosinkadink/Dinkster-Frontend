@@ -277,7 +277,7 @@ export function imageDimensions(image: CanvasImageSource): { width: number; heig
 }
 
 /** Fit the whole picture, or the whole upstream kept region, inside its frame. */
-export function paintContainedImage(ctx: CanvasRenderingContext2D, image: CanvasImageSource, rect: PreviewRect, sourceBox?: PreviewRect): void {
+export function paintContainedImage(ctx: CanvasDrawImage, image: CanvasImageSource, rect: PreviewRect, sourceBox?: PreviewRect): void {
   const fit = containRect(rect, sourceBox ?? imageDimensions(image))
   if (sourceBox === undefined) ctx.drawImage(image, fit.x, fit.y, fit.width, fit.height)
   else ctx.drawImage(image, sourceBox.x, sourceBox.y, sourceBox.width, sourceBox.height, fit.x, fit.y, fit.width, fit.height)

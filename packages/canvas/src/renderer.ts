@@ -2329,7 +2329,6 @@ export class CanvasRenderer {
     pixelOwner?: SceneNode,
     radius?: number,
   ): void {
-    const t = this.tokens
     if (typeof ctx.getTransform === 'function' && ctx.canvas !== undefined) {
       // A picture wholly outside the areas being painted would be clipped away; skip the work.
       const m = ctx.getTransform()
@@ -2340,28 +2339,54 @@ export class CanvasRenderer {
       if (!areas.some(area => right > area.left && left < area.right && bottom > area.top && top < area.bottom)) return
     }
     const m = ctx.getTransform()
-    // Reuse opaque device pixels, including their antialiased edges, rather than
-    // sampling an unchanged decoded picture again when nearby content changes.
-    const cacheKey = pixelOwner !== undefined && typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap && ctx.globalAlpha === 1 &&
-      this.previews[pixelOwner.id]?.animation === undefined &&
-      typeof OffscreenCanvas !== 'undefined' && ctx.canvas instanceof OffscreenCanvas && m.a > 0 && m.d > 0 && m.b === 0 && m.c === 0
-      ? JSON.stringify([pixelOwner.id, this.nodeBodyFill(pixelOwner), radius,
-        m.a, m.d, m.e, m.f, fit.x, fit.y, fit.width, fit.height, ctx.canvas.width, ctx.canvas.height])
-      : undefined
-    const cached = cacheKey === undefined ? undefined : this.previewPixels.get(cacheKey)
+    if (!pixelOwner || typeof ImageBitmap === 'undefined' || !(image instanceof ImageBitmap) || ctx.globalAlpha !== 1 ||
+      this.previews[pixelOwner.id]?.animation !== undefined || typeof OffscreenCanvas === 'undefined' ||
+      !(ctx.canvas instanceof OffscreenCanvas) || m.a <= 0 || m.d <= 0 || m.b !== 0 || m.c !== 0)
+      return this.drawPreviewPixels(ctx, image, fit, radius)
+    // Keep the picture on a transparent layer. Reading the finished tile back
+    // to check opacity would stall the renderer until the GPU caught up.
+    const cacheKey = JSON.stringify([pixelOwner.id, radius, m.a, m.d, m.e, m.f,
+      fit.x, fit.y, fit.width, fit.height, ctx.canvas.width, ctx.canvas.height])
+    let cached = this.previewPixels.get(cacheKey)
     if (cached !== undefined) {
-      this.previewPixels.delete(cacheKey!)
+      this.previewPixels.delete(cacheKey)
       this.previewPixelCount -= cached.pixels.width * cached.pixels.height
-      if (cached.image === image) {
-        this.previewPixels.set(cacheKey!, cached)
-        this.previewPixelCount += cached.pixels.width * cached.pixels.height
-        ctx.save()
-        ctx.setTransform(1, 0, 0, 1, 0, 0)
-        ctx.drawImage(cached.pixels, cached.left, cached.top)
-        ctx.restore()
-        return
-      }
     }
+    if (cached?.image !== image) {
+      const left = Math.max(0, Math.floor(m.a * fit.x + m.e) - 1)
+      const top = Math.max(0, Math.floor(m.d * fit.y + m.f) - 1)
+      const width = Math.min(ctx.canvas.width, Math.ceil(m.a * (fit.x + fit.width) + m.e) + 1) - left
+      const height = Math.min(ctx.canvas.height, Math.ceil(m.d * (fit.y + fit.height) + m.f) + 1) - top
+      const count = width * height
+      const budget = this.canvas.width * this.canvas.height
+      if (width <= 0 || height <= 0 || count > budget) return this.drawPreviewPixels(ctx, image, fit, radius)
+      const pixels = new OffscreenCanvas(width, height)
+      const paint = pixels.getContext('2d')
+      if (!paint) return this.drawPreviewPixels(ctx, image, fit, radius)
+      paint.setTransform(m.a, 0, 0, m.d, m.e - left, m.f - top)
+      this.drawPreviewPixels(paint, image, fit, radius)
+      while (this.previewPixelCount + count > budget) {
+        const oldest = this.previewPixels.entries().next().value!
+        this.previewPixels.delete(oldest[0])
+        this.previewPixelCount -= oldest[1].pixels.width * oldest[1].pixels.height
+      }
+      cached = { nodeId: pixelOwner.id, image, pixels, left, top }
+    }
+    this.previewPixels.set(cacheKey, cached)
+    this.previewPixelCount += cached.pixels.width * cached.pixels.height
+    ctx.save()
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.drawImage(cached.pixels, cached.left, cached.top)
+    ctx.restore()
+  }
+
+  private drawPreviewPixels(
+    ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+    image: CanvasImageSource,
+    fit: { readonly x: number; readonly y: number; readonly width: number; readonly height: number },
+    radius?: number,
+  ): void {
+    const t = this.tokens
     if (radius === undefined && this.previewChecker === undefined) {
       const size = canvasPaintTokens.preview.checkerSize
       const half = size / 2
@@ -2399,31 +2424,6 @@ export class CanvasRenderer {
       // A closed/detached ImageBitmap must never kill the frame loop.
     } finally {
       if (radius !== undefined) ctx.restore()
-    }
-    if (cacheKey !== undefined) {
-      const left = Math.max(0, Math.floor(m.a * fit.x + m.e) - 1)
-      const top = Math.max(0, Math.floor(m.d * fit.y + m.f) - 1)
-      const width = Math.min(ctx.canvas.width, Math.ceil(m.a * (fit.x + fit.width) + m.e) + 1) - left
-      const height = Math.min(ctx.canvas.height, Math.ceil(m.d * (fit.y + fit.height) + m.f) + 1) - top
-      const count = width * height
-      const budget = this.canvas.width * this.canvas.height
-      if (width <= 0 || height <= 0 || count > budget) return
-      try {
-        const snapshot = ctx.getImageData(left, top, width, height)
-        // Opaque node interiors can be copied exactly, without blending twice.
-        for (let index = 3; index < snapshot.data.length; index += 4) if (snapshot.data[index] !== 255) return
-        while (this.previewPixelCount + count > budget) {
-          const oldest = this.previewPixels.entries().next().value!
-          this.previewPixels.delete(oldest[0])
-          this.previewPixelCount -= oldest[1].pixels.width * oldest[1].pixels.height
-        }
-        const pixels = new OffscreenCanvas(width, height)
-        pixels.getContext('2d')!.putImageData(snapshot, 0, 0)
-        this.previewPixels.set(cacheKey, { nodeId: pixelOwner!.id, image, pixels, left, top })
-        this.previewPixelCount += count
-      } catch {
-        // Cross-origin pictures still paint when their pixels cannot be read.
-      }
     }
   }
 
