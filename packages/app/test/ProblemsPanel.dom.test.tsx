@@ -83,6 +83,7 @@ function mountPanel(
   const app = {
     tabs: createSignal<readonly Tab[]>([tab]),
     activeTabId: createSignal(tab.id),
+    tabTargets: createSignal(new Map()),
     diagnosticFocus,
     problemReveal: createSignal<Diagnostic | undefined>(undefined),
     runProblems: createSignal(undefined),
@@ -90,8 +91,9 @@ function mountPanel(
     workflowChecks: { workflowDependenciesChanged: createSignal(0), missingWorkflowModels: () => undefined },
     compilePreviews: { comparisonCompilesChanged: createSignal(0) },
     modelDownloads: { modelDownloadTasks: createSignal(new Map()) },
-    projectNeeds: { projectNeedsReview: createSignal(undefined) },
+    projectNeeds: { projectNeedsReview: createSignal(undefined), projectPackContinuations: createSignal(new Map()) },
     activeTab: () => tab,
+    backendForTab: () => ({ id: 'local', baseUrl: '' }),
     registryForTab: () => ({ schemas: new Map([[schema.type, schema]]), resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
     removedNodeNote: () => undefined,
   } as unknown as AppState

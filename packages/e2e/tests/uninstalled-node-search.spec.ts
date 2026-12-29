@@ -3,10 +3,21 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import type { Page } from '@playwright/test'
 import catalog from '../../core/fixtures/dinkster-nodes-comfy.json' with { type: 'json' }
-import { expect, nativeTest as test } from './fixtures.js'
+import { expect, mockProjectPacks, nativeTest as test } from './fixtures.js'
+
+test.beforeEach(async ({ page }) => {
+  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$)))/, (route) => route.fulfill({ status: 404 }))
+  await page.route('/api/principals', (route) => route.fulfill({ json: [
+    { principalId: 'test-person', kind: 'person', categories: {}, self: true },
+  ] }))
+  await page.route('/api/library?*', (route) => route.fulfill({ json: { records: [], cursor: null } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await mockProjectPacks(page)
+})
 
 function preparedReview(result: unknown) {
-  return { preparation: 'preparation-1', state: 'ready', progress: { sequence: 2, stage: 'retaining-review', completed: 1, total: 1 }, result }
+  return { preparation: 'preparation-1', state: 'ready', progress: { stage: 'retaining-review', completed: 1, total: 1 },
+    result: { ...(result as Record<string, unknown>), scope: 'every-project' } }
 }
 
 for (const entryPoint of ['global', 'canvas'] as const) {
@@ -18,7 +29,8 @@ test(`${entryPoint} uninstalled search renders the same real preview as installe
   let applies = 0
   await page.route(/\/api\/nodes(?:\?.*)?$/, (route) => route.fulfill({ json: { ...catalog, nodes: installed ? { 'image.catalog': wire } : {} } }))
   await page.route('**/api/packs/install/prepare', (route) => {
-    expect(route.request().postDataJSON()).toEqual({ packs: [{ pack: 'image-tools', version: '1.10.0' }] })
+    expect(route.request().postDataJSON()).toEqual({ packs: [{ pack: 'image-tools', version: '1.10.0' }],
+      project: 'default', revision: 1, scope: 'every-project' })
     plans++
     return plans === 1 ? route.fulfill({ status: 404, json: { error: 'not-found' } }) : route.fulfill({ json: preparedReview({
       confirmation: 'server-confirmation', plan: { format: 'dinkster.plan/1' },
@@ -26,10 +38,12 @@ test(`${entryPoint} uninstalled search renders the same real preview as installe
     }) })
   })
   await page.route('**/api/packs/install/apply', (route) => {
-    expect(route.request().postDataJSON()).toEqual({ confirmation: 'server-confirmation' })
+    expect(route.request().postDataJSON()).toEqual({ preparation: 'preparation-1', confirmation: 'server-confirmation', scope: 'every-project' })
     applies++
     installed = true
-    return route.fulfill({ json: { generation: 2, activation: { generation: 2, epoch: 3, added: ['image-tools'], removed: [], reloaded: [], unchanged: [], failed: {}, rolledBack: false } } })
+    return route.fulfill({ json: { preparation: 'preparation-1', state: 'applied', progress: null, result: {
+      current: 2, status: 'applied', plan: [], engines: [],
+    } } })
   })
   await page.route('https://registry.dinkster.org/static/**', (route) => route.fulfill({
     headers: { 'Access-Control-Allow-Origin': '*' },
@@ -135,101 +149,6 @@ async function openInstallPrompt(page: Page, nativeProject = false) {
   return { state, open, prompt: page.locator('[data-modal="node-install"]') }
 }
 
-test('managed host commands copy exactly without HTTP apply and refresh permits installed placement', async ({ page }) => {
-  const { state, prompt } = await openInstallPrompt(page)
-  const commands = [
-    "dinkster-env --root '/srv/projects/image work' packs-plan image-tools@1.10.0 --output '/tmp/image review.json'",
-    "dinkster-env --root '/srv/projects/image work' packs-apply --input '/tmp/image review.json' --approval '<NEW_PLAN_DIGEST>'",
-  ]
-  let applies = 0
-  await page.route('**/api/packs/install/prepare', (route) => {
-    expect(route.request().postDataJSON()).toEqual({ packs: [{ pack: 'image-tools', version: '1.10.0' }] })
-    return route.fulfill({ json: preparedReview({ commands, plan: { format: 'dinkster.project-pack-plan/1' },
-      review: 'Add image-tools 1.10.0; keep existing packs unchanged.', expiresInSeconds: 900 }) })
-  })
-  await page.route('**/api/packs/install/apply', (route) => { applies++; return route.abort() })
-  await page.evaluate(() => {
-    let attempts = 0
-    Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async (text: string) => {
-      if (attempts++ === 0) throw new Error('Clipboard denied')
-      ;(window as unknown as { copiedCommands: string }).copiedCommands = text
-    } })
-  })
-  await prompt.getByRole('button', { name: 'Review installation', exact: true }).click()
-  await expect(prompt.getByTestId('node-install-commands').locator('code')).toHaveText(commands)
-  await expect(prompt).toContainText('Use the approval digest printed by the new plan')
-  await expect(prompt.getByRole('button', { name: 'Confirm installation', exact: true })).toHaveCount(0)
-  const proof = process.env['DINKSTER_SEARCH_PROOF_DIR']
-  if (proof) { mkdirSync(proof, { recursive: true }); await page.screenshot({ path: join(proof, 'terminal-review.png') }) }
-  const copy = prompt.getByRole('button', { name: 'Copy', exact: true }).first()
-  await copy.click()
-  await expect(copy).toHaveAttribute('data-copy-result', 'failed')
-  await expect(copy).toHaveAttribute('data-tooltip-label', 'Could not copy')
-  await expect(copy).toHaveText('Copy')
-  expect(await page.evaluate(() => (window as unknown as { copiedCommands?: string }).copiedCommands)).toBeUndefined()
-  await expect(prompt.getByTestId('node-install-commands').locator('code')).toHaveText(commands)
-  if (proof) await page.screenshot({ path: join(proof, 'terminal-copy-failed.png') })
-  await copy.click()
-  await expect(copy).toHaveAttribute('data-copy-result', 'copied')
-  await expect(copy).toHaveText('Copy')
-  expect(await page.evaluate(() => (window as unknown as { copiedCommands: string }).copiedCommands)).toBe(commands[0])
-  await expect(copy).not.toHaveAttribute('data-tooltip-label', 'Could not copy')
-  await page.setViewportSize({ width: 620, height: 820 })
-  await expect(prompt.getByTestId('node-install-commands')).toBeInViewport({ ratio: 1 })
-  await expect(copy).toBeInViewport({ ratio: 1 })
-  await expect(prompt.getByRole('button', { name: 'Refresh installed catalog', exact: true })).toBeInViewport({ ratio: 1 })
-  expect(await prompt.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
-  if (proof) await page.screenshot({ path: join(proof, 'terminal-review-narrow.png') })
-  state.installed = true
-  await prompt.getByRole('button', { name: 'Refresh installed catalog', exact: true }).click()
-  await expect(prompt).toContainText('Installed. Close this prompt')
-  await expect(prompt.getByTestId('node-install-commands')).toHaveCount(0)
-  await expect(page.getByTestId('graph-canvas')).not.toHaveAttribute('data-placement-ghost', 'visible')
-  await prompt.getByRole('button', { name: 'Close', exact: true }).click()
-  await page.getByTestId('topbar-search').click()
-  await page.getByTestId('universal-search-input').fill('@ catalog-resample')
-  const row = page.locator('[data-group="core.nodes"] [role="option"]')
-  await expect(row).toHaveCount(1)
-  await expect(row).not.toContainText('Not installed')
-  await row.click()
-  await page.getByTestId('graph-canvas').hover({ position: { x: 16, y: 100 } })
-  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-placement-ghost', 'visible')
-  expect(applies).toBe(0)
-})
-
-for (const timing of ['before-copy', 'during-copy'] as const) {
-  test(`terminal review is retired when backend changes ${timing}`, async ({ page }) => {
-    const { prompt } = await openInstallPrompt(page)
-    await page.route('**/api/packs/install/prepare', (route) => route.fulfill({ json: preparedReview({
-      commands: ['dinkster-env --root /original packs-plan image-tools@1.10.0'],
-      plan: {}, review: 'Original backend review', expiresInSeconds: 900,
-    }) }))
-    await prompt.getByRole('button', { name: 'Review installation', exact: true }).click()
-    await expect(prompt.getByTestId('node-install-commands')).toBeVisible()
-    await page.evaluate((when) => {
-      const app = window.__dinksterTest!.app
-      const other = app.addBackend('http://other-backend.test', 'Other backend', false)!
-      const change = () => app.setTabTarget(app.activeTab()!.id, other.id)
-      const state = window as unknown as { clipboardWrites: number }
-      state.clipboardWrites = 0
-      Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async () => {
-        state.clipboardWrites++
-        await Promise.resolve()
-        change()
-      } })
-      if (when === 'before-copy') change()
-    }, timing)
-    await prompt.getByRole('button', { name: 'Copy', exact: true }).click()
-    await expect(prompt).toContainText('The selected machine changed')
-    await expect(prompt).not.toContainText('Clipboard unavailable')
-    await expect(prompt.getByTestId('node-install-commands')).toHaveCount(0)
-    await expect(prompt.locator('[data-copy-result="copied"]')).toHaveCount(0)
-    expect(await page.evaluate(() => (window as unknown as { clipboardWrites: number }).clipboardWrites)).toBe(timing === 'before-copy' ? 0 : 1)
-    const proof = process.env['DINKSTER_SEARCH_PROOF_DIR']
-    if (proof) await page.screenshot({ path: join(proof, `terminal-${timing}.png`) })
-  })
-}
-
 test('installation review explains changed project needs without preparing or placing a node', async ({ page }, testInfo) => {
   let changed = false
   let preparations = 0
@@ -264,6 +183,11 @@ for (const outcome of ['lost-response', 'malformed-success', 'cancel-waiting'] a
     let release = () => {}
     const gate = new Promise<void>((resolve) => { release = resolve })
     await page.route('**/api/packs/install/prepare', (route) => route.fulfill({ json: preparedReview(reviewPlan) }))
+    await page.route('**/api/packs/install/preparation/status', (route) => route.fulfill({ json: {
+      preparation: 'preparation-1', state: 'applied', progress: null, result: {
+        current: 2, status: 'applied', plan: [], engines: [],
+      },
+    } }))
     await page.route('**/api/packs/install/apply', async (route) => {
       applies++
       if (outcome === 'cancel-waiting') { await gate; return }
@@ -273,6 +197,12 @@ for (const outcome of ['lost-response', 'malformed-success', 'cancel-waiting'] a
     })
     await prompt.getByRole('button', { name: 'Review installation', exact: true }).click()
     await prompt.getByRole('button', { name: 'Confirm installation', exact: true }).click()
+    if (outcome === 'lost-response') {
+      await expect(prompt).toContainText('Installed. Close this prompt')
+      expect(applies).toBe(1)
+      await expect(page.getByTestId('graph-canvas')).not.toHaveAttribute('data-placement-ghost', 'visible')
+      return
+    }
     if (outcome === 'cancel-waiting') {
       await expect.poll(() => applies).toBe(1)
       await expect(prompt).toContainText('Installation may continue')
@@ -341,13 +271,13 @@ for (const outcome of ['ready', 'stalled', 'expired', 'failed', 'host-cancelled'
       if (outcome === 'status-lost') return new Promise<void>(() => {})
       if (outcome === 'access-denied') return route.fulfill({ status: 403, json: { error: 'access-denied' } })
       if (outcome === 'unavailable') return route.fulfill({ status: 404, json: { error: 'not-found' } })
-      if (outcome === 'malformed') return route.fulfill({ json: { ...snapshot(), progress: null } })
+      if (outcome === 'malformed') return route.fulfill({ json: { ...snapshot(), progress: { stage: 'checking-software', completed: -1, total: null } } })
       if (outcome === 'host-cancelled') return route.fulfill({ json: { ...snapshot(), state: 'cancelled' } })
       if (outcome === 'expired' || outcome === 'failed') return route.fulfill({ json: {
         ...snapshot(), state: 'failed', error: outcome === 'expired' ? 'preparation-expired' : 'unknown-host-diagnostic',
       } })
       return route.fulfill({ json: outcome === 'stalled' ? { ...snapshot(), state: 'failed', error: 'preparation-stalled' }
-        : { ...snapshot(), state: 'ready', result: reviewPlan } })
+        : { ...snapshot(), state: 'ready', result: { ...reviewPlan, scope: 'every-project' } } })
     })
     await page.route('**/api/packs/install/preparation/cancel', (route) => { cancels++; return route.fulfill({ json: { ...snapshot(), state: 'cancelled' } }) })
     await page.route('**/api/packs/install/apply', (route) => { applies++; return route.fulfill({ status: 500 }) })

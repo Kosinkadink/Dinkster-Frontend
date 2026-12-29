@@ -247,7 +247,7 @@ export class AppState {
       this.executionLogFocus.set(undefined);
   }
   readonly placementStatus = createSignal<string | undefined>(undefined);
-  readonly machines = new RunMachines();
+  readonly machines = new RunMachines(this);
   readonly executionSettings = new ExecutionSettings();
   readonly toastNotifications = createSignal<readonly AppToastItem[]>([]);
   private toastSequence = 0;
@@ -4411,6 +4411,8 @@ export class AppState {
     }
   }
 
+  private readonly temporaryBackends = new WeakSet<Backend>();
+
   /**
    * Connect an additional backend. Returns diagnostics on rejection
    * (duplicate url/id). `start` (default true) also connects + fetches
@@ -4421,7 +4423,7 @@ export class AppState {
     label?: string,
     start = true,
     protocol: BackendProtocol = "dinkster",
-    persist = true,
+    persist: boolean | "temporary" = true,
   ): Backend | undefined {
     const trimmed = canonicalBackendUrl(baseUrl);
     const id = asConnectionId(trimmed || "local");
@@ -4437,12 +4439,13 @@ export class AppState {
       trimmed,
       protocol,
     );
+    if (persist === "temporary") this.temporaryBackends.add(entry);
     this.retiredBackends.delete(id); // re-adding revives the live entry
     this.backends.update((list) => [...list, entry]);
     this.problems.clearAction("backend.duplicate", id);
     this.log("info", "Machines", `machine added: ${entry.label}`);
     this.backendsTick.update((v) => v + 1);
-    if (persist) this.persistBackendAdd(entry);
+    if (persist === true) this.persistBackendAdd(entry);
     if (start) void this.startBackend(entry);
     return entry;
   }
@@ -4570,6 +4573,7 @@ export class AppState {
     return this.backends
       .get()
       .slice(1)
+      .filter((backend) => !this.temporaryBackends.has(backend))
       .map((backend) => ({
         baseUrl: backend.baseUrl,
         label: backend.label,
@@ -13309,6 +13313,7 @@ export class AppState {
     this.workflowChecks,
     this.machines,
     this.executionSettings,
+    this.projectNeeds,
   ];
   /** Compile against the tab's TARGET backend: its registry, its identity. */
   compileTab(
@@ -13318,6 +13323,7 @@ export class AppState {
     placement?: Readonly<Record<string, string>>,
     machines?: MachinePlan,
     executionBypass?: CompileInput['executionBypass'],
+    requireLookupAnswers = false,
   ): CompileResult | undefined {
     // Same registry read compileInputForTab makes (signals are synchronous):
     // captured here so the retained-registry association below is exact.
@@ -13330,7 +13336,7 @@ export class AppState {
       executionBypass,
       ...(machines && { workerForOccurrence: (occurrence) => workerFor(machines, occurrence) }),
       ...(placement === undefined ? {} : { placement }),
-    }, choices);
+    }, choices, requireLookupAnswers);
     // Retain the exact compile-time registry against the artifact OBJECT so
     // a frozen view of the run this compile may become resolves with it even
     // after the backend's schemas move (or a same-hash layered replacement
@@ -14488,9 +14494,10 @@ export class AppState {
       ? { worker: selected?.worker ?? "local", overrides: new Map() }
       : selected;
     const executionBypass = this.executionSettings.get(tab, coordinator);
+    const requireLookupAnswers = remoteProject?.preparationInstance !== undefined;
     const prepared: { result: CompileResult | undefined; models?: readonly ModelDownloadRequirement[] } | undefined = typeof Worker === "undefined"
-      ? { result: this.compileTab(tab, scope, undefined, undefined, machines, executionBypass) }
-      : await this.compilePreviews.queuedCompile(tab, scope, machines, executionBypass);
+      ? { result: this.compileTab(tab, scope, undefined, undefined, machines, executionBypass, requireLookupAnswers) }
+      : await this.compilePreviews.queuedCompile(tab, scope, machines, executionBypass, requireLookupAnswers);
     let result = prepared?.result;
     if (!result || !registry || this.machines.signedTarget(tab.id) !== signed) return;
     if (!result.ok) {
@@ -14591,7 +14598,7 @@ export class AppState {
       }
       if (capturedDocument !== compiledDocument) {
         compiledDocument = capturedDocument;
-        result = this.compileTab(tab, scope, choices, undefined, machines, executionBypass);
+        result = this.compileTab(tab, scope, choices, undefined, machines, executionBypass, requireLookupAnswers);
         if (result === undefined || lease.signal.aborted) return;
         if (!result.ok) {
           this.refuseQueue(

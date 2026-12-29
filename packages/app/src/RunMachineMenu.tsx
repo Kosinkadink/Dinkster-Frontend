@@ -111,7 +111,16 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
   const name = (worker: string) => worker === 'auto' ? message('machines.auto') : worker === 'local'
     ? backend().id === 'local' ? message('machines.local') : backend().label
     : worker
+  const preparationReady = () => {
+    backends(); changes()
+    const current = backend()
+    const project = app.machines.project(props.tab, current)
+    return props.canQueue && !app.machines.unavailable.has(props.tab.id) &&
+      current.workerCatalog.get().status === 'error' && current.connection.status.get() === 'connected' &&
+      project?.preparationInstance !== undefined
+  }
   const ready = (worker: string) => worker === 'auto' || workers().some((w) => w.name === worker && w.status === 'connected') ||
+    (worker === 'local' && preparationReady()) ||
     (authorized().length > 0 && worker === 'local' && backend().workerCatalog.get().status === 'unsupported' && backend().connection.status.get() === 'connected')
   const destinations = createMemo(() => {
     const current = plan()
@@ -136,7 +145,9 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
     if (missing) return message('machines.unavailable', { worker: missing })
     const worker = destinations().length > 1 ? message('machines.mixed', { count: destinations().length }) : name(destinations()[0] ?? 'local')
     const project = app.machines.project(props.tab, backend())
-    const target = project ? message('machines.destination', { worker, project: project.name }) : worker
+    const repeated = project?.preparationInstance !== undefined && destinations().length === 1 &&
+      destinations()[0] === 'local' && worker === project.name
+    const target = project && !repeated ? message('machines.destination', { worker, project: project.name }) : worker
     return (backend().id !== 'local' && !project) || !destinations().every(ready) ? message('machines.unavailable', { worker: target }) : target
   }
   const items = createMemo(() => {

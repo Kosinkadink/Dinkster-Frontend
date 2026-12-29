@@ -972,13 +972,13 @@ export class CompilePreviews
     return scopes && { ...scopes, last: scopes.analysis.last };
   }
 
-  async queuedCompile(tab: Tab, scope: ExecutionScope, machines: MachinePlan | undefined, executionBypass: CompileInput['executionBypass']) {
+  async queuedCompile(tab: Tab, scope: ExecutionScope, machines: MachinePlan | undefined, executionBypass: CompileInput['executionBypass'], requireLookupAnswers = false) {
     const input = this.selectionScopesInput(tab, []);
     const registry = this.app.registryForTab(tab);
     if (!input || !registry) return undefined;
-    const prepared = await this.queueRead<ReturnType<typeof queueCompile>>(tab, "queueCompile", { ...input, scope, machines, executionBypass });
+    const prepared = await this.queueRead<ReturnType<typeof queueCompile>>(tab, "queueCompile", { ...input, scope, machines, executionBypass, requireLookupAnswers });
     if (!this.queueCurrent(tab, input, registry)) return undefined;
-    if (!prepared) return { result: this.app.compileTab(tab, scope, undefined, undefined, machines, executionBypass) };
+    if (!prepared) return { result: this.app.compileTab(tab, scope, undefined, undefined, machines, executionBypass, requireLookupAnswers) };
     if (prepared.result.ok) this.app.retainedRegistries.set(deepFreeze(prepared.result.artifact), registry);
     return prepared;
   }

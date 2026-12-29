@@ -157,7 +157,8 @@ export default defineConfig(({ command, mode }) => {
         // Collab session delivery (GET /api/sessions/{id}/events) upgrades to
         // a WebSocket; without ws here the upgrade dies at the dev server.
         "/api/sessions": { ...nativeHttp, ws: true },
-        "/api": nativeHttp,
+        // Retained installations keep their event listener below their API prefix.
+        "/api": { ...nativeHttp, ws: true },
         "/memory": nativeHttp,
         "/cache": nativeHttp,
         "/supervisor": nativeHttp,

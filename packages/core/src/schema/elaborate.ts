@@ -324,6 +324,10 @@ export interface ElaboratedInput {
   readonly looked?: Readonly<Partial<Record<LookedWidgetField, LookedState>>>
   /** Hidden lookup sources read while working out this field's presentation. */
   readonly lookupDependencies?: readonly LookupSite[]
+  /** Hidden lookup sources used by value constraints or the active automatic value, excluding presentation. */
+  readonly requiredLookupDependencies?: readonly LookupSite[]
+  /** A required automatic lookup cannot form a call from editor-known arguments. */
+  readonly requiredLookupUnresolved?: true
   /** A declared numeric constraint has no usable answer yet; stored corrections must wait. */
   readonly numericConstraintsPending?: true
   /**
@@ -2363,8 +2367,9 @@ function settle(
   let settled: ReadonlyMap<string, string | null> = new Map()
   let inUse: ReadonlyMap<string, Json | Unknown> = new Map()
   let lookups: ReadonlyMap<string, ReadonlySet<LookupSite>> = new Map()
+  let unresolvedLookups: ReadonlySet<string> = new Set()
   for (let pass = 1; ; pass++) {
-    const result = elaboratePass(schema, node, connectivity, options, settled, inUse, lookups, prepared)
+    const result = elaboratePass(schema, node, connectivity, options, settled, inUse, lookups, unresolvedLookups, prepared)
     const unsettled = [...result.early].filter((path) => (result.chosen.get(path) ?? null) !== (settled.get(path) ?? null))
     if (unsettled.length === 0 && (sameInUse(result.inUse, inUse) || pass === MAX_CHOICE_PASSES)) return result
     if (pass === MAX_CHOICE_PASSES) {
@@ -2380,6 +2385,7 @@ function settle(
     settled = result.chosen
     inUse = result.inUse
     lookups = result.lookups
+    unresolvedLookups = result.unresolvedLookups
   }
 }
 
@@ -2391,6 +2397,7 @@ function elaboratePass(
   settled: ReadonlyMap<string, string | null>,
   previousInUse: ReadonlyMap<string, Json | Unknown>,
   previousLookups: ReadonlyMap<string, ReadonlySet<LookupSite>>,
+  previousUnresolvedLookups: ReadonlySet<string>,
   prepared?: PreparedDeclaration,
 ): {
   readonly elaborated: ElaboratedInterface
@@ -2398,6 +2405,7 @@ function elaboratePass(
   readonly early: ReadonlySet<string>
   readonly inUse: ReadonlyMap<string, Json | Unknown>
   readonly lookups: ReadonlyMap<string, ReadonlySet<LookupSite>>
+  readonly unresolvedLookups: ReadonlySet<string>
   /** Rows this pass reported a problem on, and whether it hid any row. */
   readonly problems: ReadonlySet<string>
   readonly hid: boolean
@@ -2538,6 +2546,8 @@ function elaboratePass(
   const fixedSites = new Map<string, { readonly row: InputSpec; readonly scope: Scope }>()
   const outcomes = new Map<string, AutomaticState>()
   const formulaLookups = new Map<string, ReadonlySet<LookupSite>>()
+  const unresolvedLookups = new Set<string>()
+  let readingUnresolvedLookup = false
   const lookupDependencies = new Set<LookupSite>()
   const rowLookupDependencies: Record<string, readonly LookupSite[]> = Object.create(null)
   let readingLookups: Set<LookupSite> | undefined
@@ -2567,10 +2577,13 @@ function elaboratePass(
    */
   const automaticInUse = (path: string): Json | Unknown | undefined => {
     const inherited = options.inputContext?.items.find((item) => item.kind === 'input' && item.address.port === path)
-    if (inherited?.kind === 'input' && inherited.automatic !== undefined)
+    if (inherited?.kind === 'input' && inherited.automatic !== undefined) {
+      readingUnresolvedLookup ||= inherited.requiredLookupUnresolved === true
       return waiting(inherited.automatic) ? UNKNOWN : inherited.automatic.value
+    }
     if (!resolving) {
       useLookups(previousLookups.get(path) ?? [])
+      readingUnresolvedLookup ||= previousUnresolvedLookups.has(path)
       return previousInUse.get(path)
     }
     if (!sites.has(path)) return undefined
@@ -2586,6 +2599,7 @@ function elaboratePass(
     const known = outcomes.get(path)
     if (known !== undefined) {
       for (const site of formulaLookups.get(path) ?? []) readingLookups?.add(site)
+      readingUnresolvedLookup ||= unresolvedLookups.has(path)
       return known
     }
     if (working.has(path)) return undefined
@@ -2595,10 +2609,15 @@ function elaboratePass(
     const outerFactPending = readFactPending
     const outerFactUnavailable = readFactUnavailable
     const outerLookups = readingLookups
+    const outerUnresolvedLookup = readingUnresolvedLookup
     const dependencies = new Set<LookupSite>()
     readingLookups = dependencies
+    readingUnresolvedLookup = false
     try {
-      const outcome = workOutAutomatic(sites.get(path)!)
+      const site = sites.get(path)!
+      const outcome = workOutAutomatic(site)
+      // An unformable call still matters to formulas that consume its fallback.
+      if (isLookupSpec(site.row.automatic!) && outcome.call === undefined) readingUnresolvedLookup = true
       outcomes.set(path, outcome)
       return outcome
     } finally {
@@ -2610,6 +2629,8 @@ function elaboratePass(
       formulaLookups.set(path, dependencies)
       readingLookups = outerLookups
       for (const site of dependencies) readingLookups?.add(site)
+      if (readingUnresolvedLookup) unresolvedLookups.add(path)
+      readingUnresolvedLookup ||= outerUnresolvedLookup
     }
   }
 
@@ -3522,9 +3543,13 @@ function elaboratePass(
     readonly widget: WidgetSpec
     readonly states: Partial<Record<LookedWidgetField, LookedState>>
     readonly numericConstraintsPending: boolean
+    readonly requiredLookupDependencies: readonly LookupSite[]
+    readonly requiredLookupUnresolved: boolean
   } => {
     const states: Partial<Record<LookedWidgetField, LookedState>> = {}
     let numericConstraintsPending = false
+    const requiredLookupDependencies = new Set<LookupSite>()
+    let requiredLookupUnresolved = false
     const fields: Record<string, unknown> = { ...widget.options }
     const declarations = Object.entries(widget.looked ?? {}) as [LookedWidgetField, FormulaSpec | LookupSpec][]
     const completionSources: TextCompletionSourceSpec[] | undefined = widget.completionSources?.map((source, index) => {
@@ -3534,6 +3559,10 @@ function elaboratePass(
     })
     const worked = new Set<LookedNumberField>()
     for (const [field, declared] of declarations) {
+      const outerLookups = readingLookups
+      const outerUnresolvedLookup = readingUnresolvedLookup
+      readingLookups = new Set()
+      readingUnresolvedLookup = false
       let found: Json | undefined
       if (isLookupSpec(declared)) {
         const site = lookedOf(declared, scope)
@@ -3543,6 +3572,15 @@ function elaboratePass(
         const outcome = evaluate(declared.formula, scope)
         if (outcome.kind === 'value') found = jsonOf(outcome.value)
       }
+      for (const site of readingLookups) {
+        outerLookups?.add(site)
+        if (field === 'options' || field === 'min' || field === 'max' || field === 'step' || field === 'offset')
+          requiredLookupDependencies.add(site)
+      }
+      if (field === 'options' || field === 'min' || field === 'max' || field === 'step' || field === 'offset')
+        requiredLookupUnresolved ||= readingUnresolvedLookup
+      readingLookups = outerLookups
+      readingUnresolvedLookup ||= outerUnresolvedLookup
       const value = found === undefined ? undefined : lookedAnswerValue(widget, field, found)
       if (found !== undefined && value === undefined && states[field] !== undefined) states[field] = wrongShape(states[field])
       if (value === undefined) {
@@ -3586,6 +3624,8 @@ function elaboratePass(
       },
       states,
       numericConstraintsPending,
+      requiredLookupDependencies: [...requiredLookupDependencies],
+      requiredLookupUnresolved,
     }
   }
 
@@ -3759,6 +3799,8 @@ function elaboratePass(
       ...(boxedLabel ? { ownLabel: own } : {}),
       ...(looked !== undefined && Object.keys(looked.states).length > 0 ? { looked: looked.states } : {}),
       ...(dependencies.size ? { lookupDependencies: [...dependencies] } : {}),
+      ...(looked?.requiredLookupDependencies.length ? { requiredLookupDependencies: looked.requiredLookupDependencies } : {}),
+      ...(looked?.requiredLookupUnresolved ? { requiredLookupUnresolved: true as const } : {}),
       ...(looked?.numericConstraintsPending ? { numericConstraintsPending: true as const } : {}),
       ...(hiddenByScope ? { hiddenByScope: true as const } : {}),
       ...(scope.hiddenByDeclaration ? { hiddenByDeclaration: true as const } : {}),
@@ -5232,6 +5274,8 @@ function elaboratePass(
     if (context === undefined) automaticContexts.set(scope, context = contextOf(scope))
     items[index] = { ...item, automatic: outcome, automaticContext: context,
       ...(dependencies.length ? { lookupDependencies: [...(item.lookupDependencies ?? []), ...dependencies] } : {}),
+      ...(dependencies.length ? { requiredLookupDependencies: [...(item.requiredLookupDependencies ?? []), ...dependencies] } : {}),
+      ...(unresolvedLookups.has(item.address.port) ? { requiredLookupUnresolved: true as const } : {}),
     }
     useLookups(dependencies)
     if (outcome.state === 'default') {
@@ -5290,7 +5334,7 @@ function elaboratePass(
     ...(suffix ? { titleSuffix: suffix } : {}),
     diagnostics,
   }
-  return { elaborated, chosen, early, inUse, lookups: formulaLookups, problems, hid }
+  return { elaborated, chosen, early, inUse, lookups: formulaLookups, unresolvedLookups, problems, hid }
 }
 
 // ---------------------------------------------------------------------------

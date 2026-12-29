@@ -1,4 +1,5 @@
 import {
+  decodeLibraryProject,
   decodePackSettings,
   PackInstallError,
   PackPreparationError,
@@ -6,6 +7,7 @@ import {
   responsePayload,
   type PackInstallPlan,
   type PackInstallResult,
+  type PackInstallSelection,
   type PackPreparationProgress,
   type PackSettings,
 } from '../dinkster-wire.js'
@@ -16,6 +18,15 @@ import {
 } from '../http-endpoint.js'
 import { requestWithDeadline } from '../request-deadline.js'
 import { RequestFailure } from '../request-failure.js'
+
+export interface PackReconnectTarget {
+  readonly basePath: string
+  readonly project: string
+  readonly installationId: string
+  readonly engine: 'main'
+  readonly instance: string
+  readonly authentication: 'target-required'
+}
 
 /** Settings and reviewed installation belong to the selected engine. */
 export class PacksRoutes implements RouteMethods<'packs'> {
@@ -47,7 +58,7 @@ export class PacksRoutes implements RouteMethods<'packs'> {
   }
 
   private async installRequest(
-    route: 'prepare' | 'preparationStatus' | 'preparationCancel' | 'apply',
+    route: 'prepare' | 'preparationStatus' | 'preparationCancel' | 'apply' | 'reconnect',
     body: unknown,
     signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
@@ -70,14 +81,16 @@ export class PacksRoutes implements RouteMethods<'packs'> {
 
   prepare(
     packs: readonly { readonly pack: string; readonly version: string }[],
+    selection: PackInstallSelection,
     signal?: AbortSignal,
-    scope?: 'every-project' | 'only-project',
   ): Promise<Record<string, unknown>> {
     return this.installRequest(
       'prepare',
       {
         packs: packs.map(({ pack, version }) => ({ pack, version })),
-        ...(scope === undefined ? {} : { scope }),
+        project: selection.project,
+        revision: selection.revision,
+        scope: selection.scope,
       },
       signal,
     )
@@ -97,12 +110,159 @@ export class PacksRoutes implements RouteMethods<'packs'> {
     return this.installRequest('preparationCancel', { preparation }, signal)
   }
 
-  /** Request a review with terminal commands or a gateway confirmation; never apply. */
-  async planInstall(
-    packs: readonly { readonly pack: string; readonly version: string }[],
+  reconnect(preparation: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    return this.installRequest('reconnect', { preparation }, signal)
+  }
+
+  /** Retry reconnect explicitly; an unanswered acknowledgement only retries status reads. */
+  async reconnectTarget(preparation: string, project: string, signal?: AbortSignal): Promise<PackReconnectTarget> {
+    let snapshot: Record<string, unknown> | undefined
+    try {
+      snapshot = await requestWithDeadline(
+        (deadline) => this.reconnect(preparation, deadline),
+        'Installation reconnect acknowledgement is unavailable.',
+        signal,
+      )
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (error instanceof PackInstallError && ![502, 503, 504].includes(error.status)) throw error
+    }
+    const expires = performance.now() + 120_000
+    while (true) {
+      signal?.throwIfAborted()
+      if (snapshot !== undefined) {
+        const target = snapshot['reconnect']
+        if (snapshot['preparation'] !== preparation || snapshot['state'] !== 'applied' || !record(target) || target['project'] !== project)
+          throw new Error('Malformed installation reconnect response')
+        if (target['state'] === 'failed') throw new Error('Installation completed, but reconnect failed.')
+        if (target['state'] === 'available') {
+          if (target['basePath'] !== `/api/packs/install/targets/${encodeURIComponent(preparation)}` ||
+            typeof target['installationId'] !== 'string' || !target['installationId'] ||
+            target['engine'] !== 'main' || typeof target['instance'] !== 'string' || !target['instance'] ||
+            target['authentication'] !== 'target-required') throw new Error('Malformed installation reconnect target')
+          return target as unknown as PackReconnectTarget
+        }
+        if (target['state'] !== 'starting') throw new Error('Malformed installation reconnect state')
+      }
+      if (performance.now() >= expires) throw new Error('Installation completed, but reconnect did not settle.')
+      await new Promise<void>((resolve) => setTimeout(resolve, 1000))
+      try {
+        snapshot = await requestWithDeadline((deadline) => this.preparationStatus(preparation, deadline), 'Installation reconnect status is unavailable.', signal)
+      } catch (error) {
+        signal?.throwIfAborted()
+        if (error instanceof PackInstallError && ![502, 503, 504].includes(error.status)) throw error
+        snapshot = undefined
+      }
+    }
+  }
+
+  private async waitForJob(
+    preparation: string,
+    snapshot: Record<string, unknown> | undefined,
+    phase: 'ready' | 'applied',
     signal?: AbortSignal,
     onProgress?: (progress: PackPreparationProgress) => void,
-    scope?: 'every-project' | 'only-project',
+  ): Promise<Record<string, unknown>> {
+    const expires = performance.now() + 30 * 60_000
+    while (true) {
+      signal?.throwIfAborted()
+      if (snapshot !== undefined) {
+        if (snapshot['preparation'] !== preparation)
+          throw new Error('Malformed pack preparation identity')
+        const progress = snapshot['progress']
+        if (progress != null) {
+          if (
+            !record(progress) ||
+            typeof progress['stage'] !== 'string' ||
+            !Number.isSafeInteger(progress['completed']) ||
+            (progress['completed'] as number) < 0 ||
+            (progress['total'] !== null &&
+              (!Number.isSafeInteger(progress['total']) ||
+                (progress['total'] as number) < 0))
+          )
+            throw new Error('Malformed pack preparation progress')
+          onProgress?.(progress as unknown as PackPreparationProgress)
+        }
+        if (snapshot['state'] === phase) {
+          if (!record(snapshot['result']))
+            throw new Error('Malformed pack installation result')
+          return snapshot['result']
+        }
+        if (
+          snapshot['state'] === 'failed' ||
+          snapshot['state'] === 'cancelled'
+        ) {
+          const error = snapshot['error']
+          const cancelled = snapshot['state'] === 'cancelled'
+          throw new PackPreparationError(
+            phase === 'applied'
+              ? 'Pack installation did not complete. Check the host diagnostics before requesting a new review.'
+              : cancelled
+                ? 'Pack preparation was cancelled. No installation was confirmed.'
+                : error === 'preparation-stalled'
+                  ? 'Pack preparation reported no progress for 120 seconds. No installation was confirmed.'
+                  : error === 'preparation-expired'
+                    ? 'Pack preparation exceeded 30 minutes. No installation was confirmed.'
+                    : 'Pack preparation failed. No installation was confirmed. Request a new review after checking the host diagnostics.',
+            cancelled
+              ? 'preparation-cancelled'
+              : typeof error === 'string'
+                ? error
+                : 'preparation-failed',
+          )
+        }
+        if (
+          !['preparing', 'applying', 'cancelling'].includes(
+            String(snapshot['state']),
+          )
+        )
+          throw new Error('Malformed pack preparation state')
+      }
+      if (performance.now() >= expires)
+        throw new Error(
+          'Pack installation status did not settle within 30 minutes. Do not install again before checking its status.',
+        )
+      await new Promise<void>((resolve, reject) => {
+        const abort = () => {
+          clearTimeout(timer)
+          reject(signal!.reason)
+        }
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', abort)
+          resolve()
+        }, 1000)
+        signal?.addEventListener('abort', abort, { once: true })
+        if (signal?.aborted) abort()
+      })
+      try {
+        snapshot = await requestWithDeadline(
+          (deadline) => this.preparationStatus(preparation, deadline),
+          'Pack installation status is unavailable.',
+          signal,
+        )
+      } catch (error) {
+        signal?.throwIfAborted()
+        // Home keeps the job while engines are replaced. Retry reads, never Apply.
+        if (phase !== 'applied') throw error
+        if (
+          error instanceof PackInstallError &&
+          ![502, 503, 504].includes(error.status)
+        )
+          throw new Error(
+            'Pack installation status is unavailable. Do not install again before checking its status.',
+            { cause: error },
+          )
+        snapshot = undefined
+      }
+    }
+  }
+
+  /** Retain an exact, project-bound review. Home alone chooses separate destinations. */
+  async planInstall(
+    packs: readonly { readonly pack: string; readonly version: string }[],
+    selection: PackInstallSelection,
+    signal?: AbortSignal,
+    onProgress?: (progress: PackPreparationProgress) => void,
   ): Promise<PackInstallPlan> {
     let preparation: string | undefined
     let abandoned = false
@@ -110,200 +270,144 @@ export class PacksRoutes implements RouteMethods<'packs'> {
     const cancel = () => {
       if (!preparation || cancelSent) return
       cancelSent = true
-      void requestWithDeadline(
-        (deadline) => this.preparationCancel(preparation!, deadline),
-        'Pack preparation cancellation could not be acknowledged. Read-only cleanup may still be running.',
+      void requestWithDeadline((deadline) =>
+        this.preparationCancel(preparation!, deadline),
       ).catch(() => undefined)
     }
-    let body: Record<string, unknown>
     try {
-      let snapshot = await requestWithDeadline(
+      const snapshot = await requestWithDeadline(
         async (deadline) => {
-          const started = await this.prepare(packs, deadline, scope)
-          if (typeof started['preparation'] === 'string')
+          const started = await this.prepare(packs, selection, deadline)
+          if (
+            typeof started['preparation'] === 'string' &&
+            started['preparation']
+          )
             preparation = started['preparation']
           if (abandoned || signal?.aborted) cancel()
           return started
         },
-        'Pack preparation could not be acknowledged within 30 seconds. No installation was confirmed.',
+        'Pack preparation could not be acknowledged. No installation was confirmed.',
         signal,
       )
-      while (true) {
-        signal?.throwIfAborted()
-        if (!preparation || snapshot['preparation'] !== preparation)
-          throw new Error('Malformed pack preparation identity')
-        const raw = snapshot['progress']
-        if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
-          throw new Error('Malformed pack preparation progress')
-        const progress = raw as Record<string, unknown>
-        if (
-          typeof progress['stage'] !== 'string' ||
-          !['sequence', 'completed', 'total'].every(
-            (key) =>
-              Number.isSafeInteger(progress[key]) &&
-              (progress[key] as number) >= 0,
-          )
-        )
-          throw new Error('Malformed pack preparation progress')
-        onProgress?.(progress as unknown as PackPreparationProgress)
-        signal?.throwIfAborted()
-        if (snapshot['state'] === 'ready') {
-          const result = snapshot['result']
-          if (
-            typeof result !== 'object' ||
-            result === null ||
-            Array.isArray(result)
-          )
-            throw new Error('Malformed pack preparation result')
-          body = result as Record<string, unknown>
-          break
-        }
-        if (snapshot['state'] === 'failed') {
-          const error = snapshot['error']
-          throw new PackPreparationError(
-            error === 'preparation-stalled'
-              ? 'Pack preparation reported no progress for 120 seconds. No installation was confirmed.'
-              : error === 'preparation-expired'
-                ? 'Pack preparation exceeded 30 minutes. No installation was confirmed.'
-                : 'Pack preparation failed. No installation was confirmed. Request a new review after checking the host diagnostics.',
-            typeof error === 'string' ? error : 'preparation-failed',
-          )
-        }
-        if (snapshot['state'] === 'cancelled')
-          throw new PackPreparationError(
-            'Pack preparation was cancelled. No installation was confirmed.',
-            'preparation-cancelled',
-          )
-        if (snapshot['state'] !== 'preparing')
-          throw new Error('Malformed pack preparation state')
-        await new Promise<void>((resolve, reject) => {
-          const abort = () => {
-            clearTimeout(timer)
-            reject(signal!.reason)
-          }
-          const timer = setTimeout(() => {
-            signal?.removeEventListener('abort', abort)
-            resolve()
-          }, 1000)
-          signal?.addEventListener('abort', abort, { once: true })
-          if (signal?.aborted) abort()
-        })
-        snapshot = await requestWithDeadline(
-          (deadline) => this.preparationStatus(preparation!, deadline),
-          'Pack preparation status is unavailable after 30 seconds. No installation was confirmed; read-only cleanup may still be running.',
-          signal,
-        )
+      if (!preparation) throw new Error('Malformed pack preparation identity')
+      const body = await this.waitForJob(
+        preparation,
+        snapshot,
+        'ready',
+        signal,
+        onProgress,
+      )
+      const plan = body['plan']
+      if (
+        !record(plan) ||
+        body['commands'] !== undefined ||
+        typeof body['confirmation'] !== 'string' ||
+        !body['confirmation'] ||
+        body['scope'] !== selection.scope ||
+        typeof body['review'] !== 'string' ||
+        !Number.isSafeInteger(body['expiresInSeconds']) ||
+        (body['expiresInSeconds'] as number) <= 0
+      )
+        throw new Error('Malformed pack installation plan response')
+      const changes = plan['packChanges']
+      if (
+        changes != null &&
+        (!Array.isArray(changes) ||
+          changes.some(
+            (row: unknown) =>
+              !record(row) ||
+              typeof row['pack'] !== 'string' ||
+              !row['pack'] ||
+              typeof row['kind'] !== 'string' ||
+              !['added', 'removed', 'changed'].includes(row['kind']) ||
+              typeof row['sourceChanged'] !== 'boolean' ||
+              typeof row['dependenciesChanged'] !== 'boolean',
+          ) ||
+          new Set(changes.map((row: { pack: string }) => row.pack)).size !==
+            changes.length)
+      )
+        throw new Error('Malformed pack installation impact')
+      return {
+        preparation,
+        confirmation: body['confirmation'],
+        scope: selection.scope,
+        plan: plan as PackInstallPlan['plan'],
+        review: body['review'],
+        expiresInSeconds: body['expiresInSeconds'] as number,
       }
     } catch (error) {
       abandoned = true
       cancel()
       throw error
     }
-    const plan = body['plan']
-    const confirmation = body['confirmation']
-    const commands = body['commands']
-    const terminal =
-      Array.isArray(commands) &&
-      commands.length > 0 &&
-      commands.every(
-        (command): command is string =>
-          typeof command === 'string' && command.trim().length > 0,
-      )
-    const gateway = typeof confirmation === 'string' && confirmation.length > 0
-    if (
-      !(
-        (terminal && confirmation === undefined) ||
-        (gateway && commands === undefined)
-      ) ||
-      typeof body['review'] !== 'string' ||
-      !Number.isSafeInteger(body['expiresInSeconds']) ||
-      (body['expiresInSeconds'] as number) <= 0 ||
-      typeof plan !== 'object' ||
-      plan === null ||
-      Array.isArray(plan)
-    ) {
-      cancel()
-      throw new Error('Malformed pack installation plan response')
-    }
-    const changes = (plan as Record<string, unknown>)['packChanges']
-    if (
-      changes !== undefined &&
-      changes !== null &&
-      (!Array.isArray(changes) ||
-        changes.some((raw: unknown) => {
-          if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
-            return true
-          const row = raw as Record<string, unknown>
-          return (
-            typeof row['pack'] !== 'string' ||
-            row['pack'].length === 0 ||
-            typeof row['kind'] !== 'string' ||
-            !['added', 'removed', 'changed'].includes(row['kind']) ||
-            typeof row['sourceChanged'] !== 'boolean' ||
-            typeof row['dependenciesChanged'] !== 'boolean'
-          )
-        }) ||
-        new Set(changes.map((row: { pack: string }) => row.pack)).size !==
-          changes.length)
-    ) {
-      cancel()
-      throw new Error('Malformed pack installation impact')
-    }
-    return {
-      ...(terminal
-        ? { commands: commands as string[] }
-        : { confirmation: confirmation as string }),
-      plan: plan as PackInstallPlan['plan'],
-      review: body['review'],
-      expiresInSeconds: body['expiresInSeconds'] as number,
-    }
   }
 
-  /** Apply only a human-confirmed token, without retrying a possibly completed mutation. */
+  /** Confirm once, then observe that same Home-owned job even after a lost acknowledgement. */
   async apply(
-    confirmation: string,
+    review: Pick<PackInstallPlan, 'preparation' | 'confirmation' | 'scope'>,
     signal?: AbortSignal,
+    onProgress?: (progress: PackPreparationProgress) => void,
   ): Promise<PackInstallResult> {
-    const body = await this.installRequest('apply', { confirmation }, signal)
-    const raw = body['activation']
-    const invalid = () =>
-      new Error('Malformed pack installation activation response')
-    if (
-      !Number.isSafeInteger(body['generation']) ||
-      (body['generation'] as number) < 1 ||
-      typeof raw !== 'object' ||
-      raw === null ||
-      Array.isArray(raw)
-    )
-      throw invalid()
-    const activation = raw as Record<string, unknown>
-    const failed = activation['failed']
-    if (
-      !Number.isSafeInteger(activation['epoch']) ||
-      (activation['epoch'] as number) < 0 ||
-      activation['generation'] !== body['generation'] ||
-      activation['rolledBack'] !== false ||
-      typeof failed !== 'object' ||
-      failed === null ||
-      Array.isArray(failed) ||
-      Object.keys(failed).length !== 0 ||
-      !['added', 'removed', 'reloaded', 'unchanged'].every(
-        (key) =>
-          Array.isArray(activation[key]) &&
-          (activation[key] as unknown[]).every(
-            (pack) => typeof pack === 'string',
+    let snapshot: Record<string, unknown> | undefined
+    try {
+      snapshot = await requestWithDeadline(
+        (deadline) =>
+          this.installRequest(
+            'apply',
+            {
+              preparation: review.preparation,
+              confirmation: review.confirmation,
+              scope: review.scope,
+            },
+            deadline,
           ),
+        'Pack installation acknowledgement is unavailable. Checking its retained status.',
+        signal,
       )
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (
+        error instanceof PackInstallError &&
+        ![502, 503, 504].includes(error.status)
+      )
+        throw error
+    }
+    const body = await this.waitForJob(
+      review.preparation,
+      snapshot,
+      'applied',
+      signal,
+      onProgress,
     )
-      throw invalid()
+    if (
+      !Number.isSafeInteger(body['current']) ||
+      (body['current'] as number) < 1 ||
+      body['status'] !== 'applied'
+    )
+      throw new Error('Malformed pack installation completion response')
+    const current = body['current'] as number
+    if (review.scope === 'every-project') return { current }
+    const project = decodeLibraryProject(body['project'])
+    const environment = body['environment']
+    if (
+      project === undefined ||
+      typeof body['preferredEnvironmentId'] !== 'string' ||
+      !body['preferredEnvironmentId'] ||
+      !record(environment) ||
+      environment['id'] !== body['preferredEnvironmentId'] ||
+      environment['snapshot'] !== String(current) ||
+      typeof body['destination'] !== 'string' ||
+      !body['destination']
+    )
+      throw new Error('Malformed pack installation completion response')
     return {
-      generation: body['generation'] as number,
-      activation: {
-        epoch: activation['epoch'] as number,
-        added: activation['added'] as string[],
-        removed: activation['removed'] as string[],
-        reloaded: activation['reloaded'] as string[],
-        unchanged: activation['unchanged'] as string[],
+      current,
+      project,
+      destination: body['destination'],
+      preferredEnvironmentId: body['preferredEnvironmentId'],
+      environment: {
+        id: body['preferredEnvironmentId'],
+        snapshot: String(current),
       },
     }
   }

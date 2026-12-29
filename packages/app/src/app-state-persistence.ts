@@ -1297,7 +1297,7 @@ export interface ProjectPackInstallationReview {
   readonly installation: PackInstallPlan;
   readonly expiresAt: number;
   readonly affectedProjects: readonly LibraryProject[] | null;
-  readonly scope?: "every-project" | "only-project";
+  readonly scope: "every-project" | "only-project";
 }
 
 export interface ProjectNeedsReview {

@@ -156,6 +156,7 @@ const PACK_ID = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/
 const CONTRIBUTION_TAIL = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$/
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
 const SHA256 = /^sha256:[0-9a-f]{64}$/
+const PACKAGE_DIGEST = /^(?:sha256|blake3):[0-9a-f]{64}$/
 const EFFECTIVE_CAPABILITIES = ['accelerator', 'artifacts', 'background-jobs', 'downloads', 'filesystem', 'model-family-registration', 'routes'] as const
 
 const bad = (code: string, message: string): Diagnostic => diag('error', 'extension', code, message)
@@ -251,7 +252,7 @@ export function decodeEffectiveExtensionSnapshot(value: unknown): { readonly sna
   const extensions: EffectiveExtension[] = []
   const ids = new Set<string>()
   for (const raw of value['extensions']) {
-    if (!record(raw) || typeof raw['id'] !== 'string' || !PACK_ID.test(raw['id']) || ids.has(raw['id']) || typeof raw['version'] !== 'string' || !parseSemver(raw['version']) || typeof raw['packageDigest'] !== 'string' || !SHA256.test(raw['packageDigest']) || !stringArray(raw['contributionIds']) || new Set(raw['contributionIds']).size !== raw['contributionIds'].length || !selectorRows(raw['selectorResolutions']) || !providerRows(raw['serviceProviders']) || !uniqueVocabulary(raw['capabilities'], EFFECTIVE_CAPABILITIES) || !configurationRows(raw['behaviorConfiguration'])) {
+    if (!record(raw) || typeof raw['id'] !== 'string' || !PACK_ID.test(raw['id']) || ids.has(raw['id']) || typeof raw['version'] !== 'string' || !parseSemver(raw['version']) || typeof raw['packageDigest'] !== 'string' || !PACKAGE_DIGEST.test(raw['packageDigest']) || !stringArray(raw['contributionIds']) || new Set(raw['contributionIds']).size !== raw['contributionIds'].length || !selectorRows(raw['selectorResolutions']) || !providerRows(raw['serviceProviders']) || !uniqueVocabulary(raw['capabilities'], EFFECTIVE_CAPABILITIES) || !configurationRows(raw['behaviorConfiguration'])) {
       problems.push(bad('extension.snapshot-malformed', `extension snapshot contains an invalid '${record(raw) && typeof raw['id'] === 'string' ? raw['id'] : 'unknown'}' row`))
       continue
     }

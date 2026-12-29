@@ -59,6 +59,8 @@ export interface SupervisorStatus {
    */
   readonly role?: 'home'
   readonly homeId?: string
+  readonly instance?: string
+  readonly selectionEpoch?: number
   readonly installations?: number
   readonly installationFrontend?: string
   readonly openFolder?: boolean
@@ -117,6 +119,8 @@ export const parseSupervisorStatus = (raw: unknown): SupervisorStatus | undefine
     progress?: unknown
     role?: unknown
     homeId?: unknown
+    instance?: unknown
+    selectionEpoch?: unknown
     installations?: unknown
     installationFrontend?: unknown
     openFolder?: unknown
@@ -153,6 +157,8 @@ export const parseSupervisorStatus = (raw: unknown): SupervisorStatus | undefine
     ...(progress !== undefined ? { progress } : {}),
     ...(s.role === 'home' ? { role: 'home' as const } : {}),
     ...(typeof s.homeId === 'string' ? { homeId: s.homeId } : {}),
+    ...(typeof s.instance === 'string' ? { instance: s.instance } : {}),
+    ...(typeof s.selectionEpoch === 'number' && Number.isSafeInteger(s.selectionEpoch) && s.selectionEpoch >= 0 ? { selectionEpoch: s.selectionEpoch } : {}),
     ...(typeof s.installations === 'number' ? { installations: s.installations } : {}),
     ...(typeof s.installationFrontend === 'string' ? { installationFrontend: s.installationFrontend } : {}),
     ...(typeof s.openFolder === 'boolean' ? { openFolder: s.openFolder } : {}),

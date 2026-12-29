@@ -221,7 +221,7 @@ import {
 } from "./projects.js";
 import {
   desktopBridge,
-  isNativeProjectBackend,
+  isProjectBackend,
   type DesktopPanelPlacement,
   type DesktopWindowContext,
   type DesktopWindowLayout,
@@ -998,7 +998,7 @@ export function App(props: {
     if (
       review?.requested !== undefined &&
       review.changes.length > 0 &&
-      isNativeProjectBackend(review.backend.baseUrl, review.project.id)
+      isProjectBackend(review.backend.baseUrl, review.project.id)
     ) {
       setPanelOpen(app.panels, app.dock, "problems", "right", true);
     }
@@ -3448,7 +3448,13 @@ export function App(props: {
       void clearProjectBrowserState(project).then(() => location.assign("/"));
     }
   });
-  const account = createAccountSession(() => app.connection, "");
+  const accountBackend = createMemo(() => {
+    backends(); backendsTick();
+    const tab = tabs().find((entry) => entry.id === activeTabId());
+    return tab ? app.backendForTab(tab) : app.backends.get()[0]!;
+  });
+  const account = createAccountSession(() => accountBackend().connection, () => accountBackend().baseUrl,
+    () => accountBackend().id === "local");
   const projectPrincipal = createMemo(() => {
     const connection = backends()[0]?.connection;
     return connection ? useSignal(connection.principalGeneration) : () => 0;
@@ -4878,7 +4884,7 @@ export function App(props: {
                 <Show
                   when={
                     review.changes.length === 0 ||
-                    !isNativeProjectBackend(
+                    !isProjectBackend(
                       review.backend.baseUrl,
                       review.project.id,
                     )
