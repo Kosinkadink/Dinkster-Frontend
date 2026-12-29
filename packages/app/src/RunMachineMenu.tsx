@@ -115,12 +115,9 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
     backends(); changes()
     const current = backend()
     const project = app.machines.project(props.tab, current)
-    const status = current.supervisor.get()
     return props.canQueue && !app.machines.unavailable.has(props.tab.id) &&
       current.workerCatalog.get().status === 'error' && current.connection.status.get() === 'connected' &&
-      project?.preparationInstance !== undefined && status?.instance === project.preparationInstance &&
-      String(status.selectionEpoch) === project.destination.selection &&
-      status.open?.installationId === project.destination.environmentId
+      project?.preparationInstance !== undefined
   }
   const ready = (worker: string) => worker === 'auto' || workers().some((w) => w.name === worker && w.status === 'connected') ||
     (worker === 'local' && preparationReady()) ||

@@ -657,6 +657,7 @@ describe('workflow-open requirements', () => {
       installationId: 'b'.repeat(32), engine: 'main', instance: 'candidate-engine', authentication: 'target-required' })
     const target = app.addBackend('/api/packs/install/targets/retained', 'Separate', false, 'dinkster', false)!
     let signedIn = false
+    vi.spyOn(target.connection.status, 'get').mockImplementation(() => signedIn ? 'connected' : 'disconnected')
     const destination = { homeId: 'retained-target', selection: '3', principalId: 'person', ownerId: 'person',
       environmentId: 'b'.repeat(32), snapshot: '4' }
     target.supervisor.set({ protocol: 1, role: 'home', state: 'ready', instance: 'candidate-engine', homeId: destination.homeId,
@@ -717,8 +718,19 @@ describe('workflow-open requirements', () => {
     expect(app.projectNeeds.projectPackContinuations.get().get(tab.id)).toBeUndefined()
     expect(tab.store.doc).toBe(document)
     expect(app.backendForTab(other)).toBe(source)
-    vi.spyOn(target.connection.principalGeneration, 'get').mockReturnValue(target.connection.principalGeneration.get() + 1)
-    expect(app.machines.project(tab, target)).toBeUndefined()
+    const binding = app.machines.project(tab, target)
+    await app.renameTab(tab.id, 'Renamed draft')
+    const renamed = app.tabs.get().find(candidate => candidate.id === tab.id)!
+    expect(renamed.title).toBe('Renamed draft')
+    expect(renamed.store).toBe(tab.store)
+    expect(app.machines.project(renamed, target)).toBe(binding)
+    const principal = vi.spyOn(target.connection.principalGeneration, 'get')
+      .mockReturnValue(target.connection.principalGeneration.get() + 1)
+    expect(app.machines.project(renamed, target)).toBeUndefined()
+    principal.mockRestore()
+    expect(app.machines.project(renamed, target)).toBe(binding)
+    app.closeTab(renamed.id)
+    expect(app.machines.project(renamed, target)).toBeUndefined()
   })
 
   it.each(['shared', 'shared-reconnect', 'reconnect-timeout', 'lost-response', 'refused', 'changed-uid', 'closed-document', 'dismissed',

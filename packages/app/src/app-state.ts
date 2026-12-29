@@ -247,7 +247,7 @@ export class AppState {
       this.executionLogFocus.set(undefined);
   }
   readonly placementStatus = createSignal<string | undefined>(undefined);
-  readonly machines = new RunMachines();
+  readonly machines = new RunMachines(this);
   readonly executionSettings = new ExecutionSettings();
   readonly toastNotifications = createSignal<readonly AppToastItem[]>([]);
   private toastSequence = 0;

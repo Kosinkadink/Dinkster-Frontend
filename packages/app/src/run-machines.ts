@@ -4,7 +4,7 @@ import {
 } from '@dinkster/core'
 import { uuidv4 } from '@dinkster/client'
 import type { TabLifecycle } from './app-state-piece.js'
-import type { Backend, Tab } from './app-state.js'
+import type { AppState, Backend, Tab } from './app-state.js'
 import type { RemoteRuns, RunDestinationRow, RunKey } from './desktop-bridge.js'
 
 export type RemoteProject = NonNullable<NonNullable<Parameters<Backend['connection']['submit']>[1]>['remoteProject']> & {
@@ -72,6 +72,8 @@ function subgraph(doc: WorkflowDocument, occurrence: Occurrence) {
 
 /** Keep approvals in this window, scoped to one workflow session and coordinator. */
 export class RunMachines implements TabLifecycle {
+  constructor(private readonly app: Pick<AppState, 'tabs' | 'backendForTab'>) {}
+
   readonly changed = createSignal(0)
   private readonly plans = new Map<string, Map<Backend, MachinePlan>>()
   readonly unavailable = new Map<string, string>()
@@ -176,12 +178,22 @@ export class RunMachines implements TabLifecycle {
     if (entry?.backend !== backend) return
     const { project } = entry
     const status = backend.supervisor.get()
+    if (project.preparationInstance !== undefined &&
+        (backend.connection.status.get() !== 'connected' || status?.instance !== project.preparationInstance ||
+         String(status.selectionEpoch) !== project.destination.selection ||
+         status.open?.installationId !== project.destination.environmentId)) return
     if (status?.state === 'ready' && status.homeId === project.destination.homeId &&
         status.open?.root === project.root &&
         project.generation === backend.connection.principalGeneration.get()) return project
   }
 
-  sessionReleased(id: string): void {
+  sessionReleased(id: string, released?: Tab): void {
+    const current = this.app.tabs.get().find(tab => tab.id === id)
+    const entry = this.projects.get(id)
+    // A title-only wrapper replacement still names the validated document session.
+    if (released && current?.store === released.store && entry?.project.preparationInstance !== undefined &&
+        this.signedTarget(id) === undefined && !this.unavailable.has(id) &&
+        this.app.backendForTab(current) === entry.backend && this.project(current, entry.backend) === entry.project) return
     this.direct(id)
     const removed = this.projects.delete(id)
     if (this.plans.delete(id) || removed) this.changed.set(this.changed.get() + 1)
