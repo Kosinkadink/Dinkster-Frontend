@@ -165,7 +165,7 @@
   "machines.destination": "{worker} / {project}",
   "machines.outputs": "Save results on {home} / {installation}",
   "machines.project": "{name} ({id})",
-  "machines.unavailable": "{worker} (unavailable)",
+  "machines.unavailable": "Run unavailable: {worker}",
   "machines.chooseProject": "Choose a destination project beside Run or select a worker on this Home.",
   "machines.unsupported": "Open an installation that supports guarded project runs.",
   "machines.auto": "Automatic placement",

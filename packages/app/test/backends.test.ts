@@ -955,6 +955,9 @@ describe('addBackend / removeBackend', () => {
       return submit.mock.calls[0]![0].placement
     }
     expect(await run()).toBeUndefined()
+    backend.workerCatalog.set({ status: 'ready', workers: ['local', 'box1'].map(name => ({
+      name, status: 'connected', routedNodeTypes: [], deviceQualifiers: [],
+    })) })
     app.machines.choose(tab, backend, 'box1')
     const instance = machineOccurrence({ instancePath: [], nodeId: 'n0' })
     app.machines.choose(tab, backend, 'local', instance)
