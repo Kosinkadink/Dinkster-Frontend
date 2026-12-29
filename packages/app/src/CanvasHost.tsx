@@ -3192,11 +3192,11 @@ export function CanvasHost(props: {
       const tab = activeTab();
       if (!tab) return;
       const channel = collabTabs().get(tab.id)?.presence;
+      if (channel === undefined) return;
       // Visible world rect from the live camera: omitted while the canvas
       // has no layout yet (zero CSS size would broadcast a degenerate rect).
       const vp = renderer.getViewport();
-      const cw = canvasEl.clientWidth;
-      const ch = canvasEl.clientHeight;
+      const { width: cw, height: ch } = canvasClientRect();
       const view =
         cw > 0 && ch > 0 && vp.scale > 0
           ? {
@@ -3206,7 +3206,6 @@ export function CanvasHost(props: {
               h: ch / vp.scale,
             }
           : undefined;
-      if (channel === undefined) return;
       const link = linkPresence();
       channel.setLocal({
         graph: currentGraphId(tab),
@@ -6159,8 +6158,10 @@ export function CanvasHost(props: {
         flushEditorViewportBeforePaint = undefined;
       }
       const current = { ...renderer.getViewport() };
-      setEditorViewport(current);
-      setSettledEditorViewport(current);
+      batch(() => {
+        setEditorViewport(current);
+        setSettledEditorViewport(current);
+      });
     };
     const unsubscribeEditorViewport = renderer.onViewportChange(() => {
       const next = { ...renderer.getViewport() };
@@ -13205,12 +13206,12 @@ export function CanvasHost(props: {
     // pointerWorld is declared with the presence egress block above (the
     // controller's selection callback and these handlers share it).
     const rememberPointer = (e: PointerEvent): void => {
-      const rect = canvasEl.getBoundingClientRect();
+      const rect = canvasClientRect();
       if (
         e.clientX < rect.left ||
-        e.clientX > rect.right ||
+        e.clientX > rect.left + rect.width ||
         e.clientY < rect.top ||
-        e.clientY > rect.bottom
+        e.clientY > rect.top + rect.height
       ) {
         pointerWorld = undefined;
       } else {
@@ -14519,6 +14520,7 @@ export function CanvasHost(props: {
                 <EditorSpaceOverlay
                   rect={screen()}
                   canvas={canvasEl}
+                  canvasBounds={canvasClientRect()}
                   world={item.status}
                   scale={editorViewport().scale}
                   class="canvas-pending-drop"
@@ -14804,7 +14806,7 @@ export function CanvasHost(props: {
                     ownerId={id}
                     kind={currentItem().loading ? {} : { media: "image" }}
                     rect={projected()!}
-                    canvas={canvasEl}
+                    canvasBounds={canvasClientRect()}
                     opacity={currentItem().opacity}
                     covers={covers()}
                   >
@@ -14837,6 +14839,7 @@ export function CanvasHost(props: {
                       scale={editorViewport().scale * currentItem().paintScale}
                       opacity={currentItem().opacity}
                       canvas={canvasEl}
+                      canvasBounds={canvasClientRect()}
                       covers={covers()}
                       videoPlayback={props.app.videoPlayback.for(
                         JSON.stringify([playbackScope(), currentItem().sourceKey]),
@@ -14916,7 +14919,7 @@ export function CanvasHost(props: {
                     rect={projected()!}
                     scale={editorViewport().scale * currentItem().paintScale}
                     opacity={currentItem().opacity}
-                    canvas={canvasEl}
+                    canvasBounds={canvasClientRect()}
                     covers={covers()}
                     onActiveChange={(active) =>
                       setCanvasMediaActive(`media:${id}`, active)
@@ -14959,7 +14962,7 @@ export function CanvasHost(props: {
                 rect={projected()!}
                 scale={editorViewport().scale * item()!.paintScale}
                 opacity={item()!.opacity}
-                canvas={canvasEl}
+                canvasBounds={canvasClientRect()}
                 covers={nodeCovers(id)}
               />
             </Show>
@@ -15060,6 +15063,7 @@ export function CanvasHost(props: {
                 <EditorSpaceOverlay
                   rect={rect()}
                   canvas={canvasEl}
+                  canvasBounds={canvasClientRect()}
                   covers={importCovers()}
                   world={{
                     x: 0,
@@ -16402,6 +16406,7 @@ export function CanvasHost(props: {
                 rect={projected()}
                 scale={editorViewport().scale * (item()!.paintScale ?? 1)}
                 canvas={canvasEl}
+                canvasBounds={canvasClientRect()}
                 covers={covers()}
                 {...(item()!.field.viewId !== "core.saveTarget"
                   ? {}
@@ -16883,6 +16888,7 @@ export function CanvasHost(props: {
                         );
                       })()}
                       canvas={canvasEl}
+                      canvasBounds={canvasClientRect()}
                       onPrevious={() => page(current().output.index - 1)}
                       onNext={() => page(current().output.index + 1)}
                       onActiveChange={(active) =>

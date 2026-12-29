@@ -278,22 +278,23 @@ export function CanvasMediaSurface(props: {
   children?: JSX.Element
 }) {
   let frame!: HTMLDivElement
-  const resize = () => {
+  const [size, setSize] = createSignal<{ width: number; height: number }>()
+  onMount(() => {
     const parent = frame.parentElement
     if (!parent) return
+    const observer = new ResizeObserver(() => setSize({ width: parent.clientWidth, height: parent.clientHeight }))
+    observer.observe(parent)
+    onCleanup(() => observer.disconnect())
+  })
+  createEffect(() => {
+    const bounds = size()
+    if (!bounds) return
     const ratio = props.sourceBox.width / props.sourceBox.height, inset = props.inset ?? 0
-    const width = Math.max(0, Math.min(parent.clientWidth - 2 * inset, (parent.clientHeight - 2 * inset) * ratio))
+    const width = Math.max(0, Math.min(bounds.width - 2 * inset, (bounds.height - 2 * inset) * ratio))
     frame.style.width = `${width}px`
     frame.style.height = `${width / ratio}px`
     frame.style.top = `${inset}px`
-  }
-  onMount(() => {
-    const observer = new ResizeObserver(resize)
-    if (frame.parentElement) observer.observe(frame.parentElement)
-    resize()
-    onCleanup(() => observer.disconnect())
   })
-  createEffect(() => { props.sourceBox; props.inset; resize() })
   return <div ref={frame} class="dinkster-media-picture">
     <ProductImage place="editor" src={undefined} image={props.image} sourceBox={props.sourceBox}
       frame={props.frame} checker={props.checker} alt="" fallback={null} />{props.children}
