@@ -9,7 +9,7 @@ test('a dropped video shows its poster before facts and a second drop repairs a 
   let release!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })
   const reads: (string | undefined)[] = []
-  await page.route('**/assets/*/metadata?*', async route => {
+  await page.route('**/api/assets/*/metadata', async route => {
     reads.push(route.request().headers()['prefer'])
     if (reads.length > 1) return route.continue()
     await pending
