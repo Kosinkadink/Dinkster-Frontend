@@ -27,6 +27,7 @@ test('Home setup uses only operator metadata and retires stale approval without 
   const writes: unknown[] = []
   const other: string[] = []
   let shared = false
+  let compute = true
   let stale = true
   let wrongOwner = false
   let offline = false
@@ -61,8 +62,10 @@ test('Home setup uses only operator metadata and retires stale approval without 
       case 'pending-run':
         expect(body).toEqual({ operation: 'pending-run', ...saved })
         return route.fulfill({ json: { challenge: stale ? 'old' : 'fresh', outputId: 'renders', nodes: ['Preview', 'Save'], targetChoices: ['a', 'b'] } })
-      case 'shares': return route.fulfill({ json: { teams: [{ id: 'studio', name: 'Studio' }], shares: shared
-        ? [{ id: 'grant', team: 'studio', label: 's***@example.test', ...saved }] : [] } })
+      case 'shares': return route.fulfill({ json: { teams: [{ id: 'studio', name: 'Studio' }], shares: [
+        ...(shared ? [{ id: 'grant', team: 'studio', label: 's***@example.test', ...saved }] : []),
+        ...(compute ? [{ id: 'worker', team: 'studio', label: 'l***@example.test', computeLabel: 'Studio', compute: ['paint'] }] : []),
+      ] } })
     }
     writes.push(body)
     switch (body.operation) {
@@ -76,7 +79,10 @@ test('Home setup uses only operator metadata and retires stale approval without 
         }
         state.approved = approval; break
       case 'share': shared = true; break
-      case 'unshare': shared = false; break
+      case 'unshare':
+        if (body.shareId === 'worker') compute = false
+        if (body.shareId === 'grant') shared = false
+        break
       case 'withdraw-run': state.approved = null; state.allowedUid = null; break
       case 'revoke': state.enrollment = null; state.enabled = false; break
       case 'sign-out': state.signedIn = false; state.pending = false; break
@@ -146,6 +152,9 @@ test('Home setup uses only operator metadata and retires stale approval without 
   await capture('grant')
   await button('Grant run access').click()
   await expect(page.getByText('s***@example.test')).toBeVisible()
+  await expect(page.getByText('Compute / Studio')).toBeVisible()
+  await expect(page.getByText('film / Sunset (revision 7)')).toBeVisible()
+  await button('Revoke compute access').scrollIntoViewIfNeeded()
   await capture('shared')
   offline = true
   await page.evaluate(() => window.dispatchEvent(new Event('offline')))
@@ -169,7 +178,7 @@ test('Home setup uses only operator metadata and retires stale approval without 
   await capture('signed-out')
   state.signedIn = true
   await button('Refresh').click()
-  for (const label of ['Revoke run access', 'Withdraw approval', 'Stop remote runs', 'Revoke Home access']) {
+  for (const label of ['Revoke compute access', 'Revoke run access', 'Withdraw approval', 'Stop remote runs', 'Revoke Home access']) {
     if (label === 'Stop remote runs') {
       await button('Account menu: Signed in').click()
       await page.getByRole('menuitem', { name: 'Sign out' }).click()
@@ -177,6 +186,7 @@ test('Home setup uses only operator metadata and retires stale approval without 
     await button(label).click()
     const dialog = page.getByRole('dialog')
     await expect(dialog).toBeVisible()
+    if (label === 'Revoke compute access') await expect(dialog).toContainText('l***@example.test')
     await capture(label.replaceAll(' ', '-'))
     await dialog.getByRole('button', { name: label }).click()
     await expect(button('Refresh')).toBeEnabled()
@@ -187,6 +197,7 @@ test('Home setup uses only operator metadata and retires stale approval without 
     { operation: 'enable' }, { operation: 'enroll', name: 'Editing room' }, { operation: 'allow-project', ...project },
     ...['old', 'fresh'].map(challenge => ({ operation: 'approve-run', ...approval, challenge, targets: ['b', 'a'] })),
     { operation: 'share', uid: project.uid, record: saved.record, revision: 7, team: 'studio', email: 'sam@example.test' },
+    { operation: 'unshare', shareId: 'worker' },
     { operation: 'unshare', shareId: 'grant' }, { operation: 'withdraw-run' }, { operation: 'sign-out' },
     { operation: 'withdraw-run' }, { operation: 'revoke' },
   ])

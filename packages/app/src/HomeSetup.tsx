@@ -547,29 +547,43 @@ export function HomeSetup() {
                     <Show when={access.shares.length}>
                       <ProductList label={message('homeSetup.grants')}>
                         <For each={access.shares}>
-                          {(row) => (
-                            <ProductListRow
-                              title={row.label}
-                              description={`${row.project} / ${revision(row)}`}
-                              action={
-                                <ProductButton
-                                  icon={UserMinus}
-                                  density="panel"
-                                  intent="remove"
-                                  disabled={busy()}
-                                  onClick={() =>
-                                    setConfirm({
-                                      label: message('homeSetup.unshare'),
-                                      notice: message('homeSetup.unshareNotice', { name: row.label }),
-                                      body: { operation: 'unshare', shareId: row.id },
-                                    })
-                                  }
-                                >
-                                  {message('homeSetup.unshare')}
-                                </ProductButton>
-                              }
-                            />
-                          )}
+                          {(row) => {
+                            const revokeLabel = () =>
+                              'compute' in row ? message('homeSetup.unshareCompute') : message('homeSetup.unshare')
+                            return (
+                              <ProductListRow
+                                title={row.label}
+                                description={
+                                  'compute' in row
+                                    ? message('homeSetup.compute', { worker: row.computeLabel })
+                                    : `${row.project} / ${revision(row)}`
+                                }
+                                action={
+                                  <ProductButton
+                                    icon={UserMinus}
+                                    density="panel"
+                                    intent="remove"
+                                    disabled={busy()}
+                                    onClick={() =>
+                                      setConfirm({
+                                        label: revokeLabel(),
+                                        notice:
+                                          'compute' in row
+                                            ? message('homeSetup.unshareComputeNotice', {
+                                                name: row.label,
+                                                worker: row.computeLabel,
+                                              })
+                                            : message('homeSetup.unshareNotice', { name: row.label }),
+                                        body: { operation: 'unshare', shareId: row.id },
+                                      })
+                                    }
+                                  >
+                                    {revokeLabel()}
+                                  </ProductButton>
+                                }
+                              />
+                            )
+                          }}
                         </For>
                       </ProductList>
                     </Show>

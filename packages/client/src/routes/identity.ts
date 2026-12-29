@@ -41,7 +41,10 @@ export interface HomeRunReview {
 }
 export interface HomeShares {
   teams: { id: string; name: string }[]
-  shares: (Revision & { id: string; label: string; team: string; project: string })[]
+  shares: ({ id: string; label: string; team: string } & (
+    | (Revision & { project: string })
+    | { computeLabel: string; compute: string[] }
+  ))[]
 }
 export type HomeSetupWrite =
   | { operation: 'enable' | 'revoke' | 'withdraw-run' | 'sign-out' }
