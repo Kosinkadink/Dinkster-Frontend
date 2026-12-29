@@ -84,12 +84,14 @@ export function editorScreenAnchor(rect: EditorWorldRect, viewport: EditorViewpo
   }
 }
 
+export type CanvasBounds = Pick<DOMRectReadOnly, 'left' | 'top' | 'width' | 'height'>
+
 /** Live world-to-client projection for media inside the clipped canvas stage. */
 export function mediaScreenRect(
   node: EditorWorldRect,
   preview: EditorWorldRect,
   viewport: EditorViewport,
-  canvas: { readonly left: number; readonly top: number; readonly width: number; readonly height: number },
+  canvas: CanvasBounds,
   nodeScale = 1,
   margin = 0,
 ): EditorWorldRect | undefined {
@@ -185,9 +187,8 @@ export function contrastingTextColor(background: string): '#000000' | '#ffffff' 
   return luminance > 0.179 ? '#000000' : '#ffffff'
 }
 
-/** Fixed-position style for a node overlay, clipped to the canvas rect. */
-export function overlayClipStyle(rect: EditorWorldRect, canvasEl: HTMLCanvasElement, covers: readonly EditorWorldRect[] = [], bounds?: EditorWorldRect): Record<string, string> {
-  const canvas = canvasEl.getBoundingClientRect()
+/** Use the same bounds as projection. Reading layout between overlay writes forces a flush per overlay. */
+export function overlayClipStyle(rect: EditorWorldRect, canvas: CanvasBounds, covers: readonly EditorWorldRect[] = [], bounds?: EditorWorldRect): Record<string, string> {
   const top = Math.max(0, Math.max(canvas.top, bounds?.y ?? canvas.top) - rect.y)
   const right = Math.max(0, rect.x + rect.width - Math.min(canvas.left + canvas.width, bounds === undefined ? Infinity : bounds.x + bounds.width))
   const bottom = Math.max(0, rect.y + rect.height - Math.min(canvas.top + canvas.height, bounds === undefined ? Infinity : bounds.y + bounds.height))

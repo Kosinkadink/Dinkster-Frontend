@@ -19,7 +19,7 @@ import { ProductSlider } from "@dinkster/ui"
 import { appDiagnostic, useAppMessage } from "./locale.js"
 import { ProductButton } from "./ProductControls.js"
 import { ProductNumberInput } from "@dinkster/ui"
-import { overlayClipStyle, type EditorWorldRect } from "./widget-editor-position.js"
+import { overlayClipStyle, type CanvasBounds, type EditorWorldRect } from "./widget-editor-position.js"
 
 export function NodeMediaWorld(props: {
   readonly rect: EditorWorldRect;
@@ -49,7 +49,7 @@ export function NodeOverlayRoot(props: {
   readonly ownerId?: string | undefined;
   readonly kind: { readonly media?: string; readonly value?: string };
   readonly rect: EditorWorldRect;
-  readonly canvas: HTMLCanvasElement;
+  readonly canvasBounds: CanvasBounds;
   readonly opacity?: number | undefined;
   /** Nodes drawn in front, whose boxes the overlay leaves uncovered. */
   readonly covers?: readonly EditorWorldRect[] | undefined;
@@ -62,7 +62,7 @@ export function NodeOverlayRoot(props: {
       data-media-kind={props.kind.media}
       data-value-kind={props.kind.value}
       use:productGeometry={{
-        ...overlayClipStyle(props.rect, props.canvas, props.covers),
+        ...overlayClipStyle(props.rect, props.canvasBounds, props.covers),
         opacity: props.opacity ?? 1,
       }}
     >
@@ -80,6 +80,7 @@ export function NodeMediaOverlay(props: {
   readonly scale: number;
   readonly opacity?: number;
   readonly canvas: HTMLCanvasElement;
+  readonly canvasBounds: CanvasBounds;
   readonly covers?: readonly EditorWorldRect[];
   readonly onActiveChange?: (active: boolean) => void;
   readonly videoPlayback?: VideoPlaybackState | undefined;
@@ -117,7 +118,7 @@ export function NodeMediaOverlay(props: {
     height: props.rect.height + caption() * props.scale,
   });
   const style = () => ({
-    ...overlayClipStyle(area(), props.canvas, props.covers),
+    ...overlayClipStyle(area(), props.canvasBounds, props.covers),
     opacity: props.opacity ?? 1,
     "--node-output-caption-height": `${defaultTokens.previewCaptionHeight}px`,
   });
@@ -186,7 +187,8 @@ export function NodeMediaOverlay(props: {
     ).start;
   const headingFacts = () =>
     [props.heading?.count, facts()].filter((text) => text !== undefined);
-  const headingFit = () =>
+  const headingWidth = createMemo(() => props.rect.width / props.scale);
+  const headingFit = createMemo(() =>
     pictureHeadingFit(
       1,
       0,
@@ -195,11 +197,11 @@ export function NodeMediaOverlay(props: {
       actionsShown(),
       headingFacts(),
       undefined,
-      area().width / props.scale,
+      headingWidth(),
       actionFocused(),
       false,
       props.heading?.state,
-    );
+    ));
   const fittedFacts = () =>
     props.heading?.count === undefined
       ? headingFit().detail
@@ -328,6 +330,7 @@ export function NodeMediaOverlay(props: {
             <VideoPreview
               showAsset={props.showAsset}
               nodeMenu
+              previewBounds={props.rect}
               media={props.media}
               playback={props.videoPlayback}
               preferences={props.videoPreferences}
@@ -418,7 +421,7 @@ export function NodeValueOverlay(props: {
   readonly rect: EditorWorldRect;
   readonly scale: number;
   readonly opacity?: number;
-  readonly canvas: HTMLCanvasElement;
+  readonly canvasBounds: CanvasBounds;
   readonly covers?: readonly EditorWorldRect[];
 }) {
   const message = useAppMessage();
@@ -443,7 +446,7 @@ export function NodeValueOverlay(props: {
       ownerId={props.ownerId}
       kind={{ value: props.content.kind }}
       rect={area()}
-      canvas={props.canvas}
+      canvasBounds={props.canvasBounds}
       opacity={props.opacity}
       covers={props.covers}
     >
@@ -781,7 +784,7 @@ export function NodeModel3dOverlay(props: {
   readonly rect: EditorWorldRect;
   readonly scale: number;
   readonly opacity?: number;
-  readonly canvas: HTMLCanvasElement;
+  readonly canvasBounds: CanvasBounds;
   readonly covers?: readonly EditorWorldRect[];
   readonly onActiveChange?: (active: boolean) => void;
 }) {
@@ -839,7 +842,7 @@ export function NodeModel3dOverlay(props: {
       ownerId={props.ownerId}
       kind={{ media: "model3d" }}
       rect={props.rect}
-      canvas={props.canvas}
+      canvasBounds={props.canvasBounds}
       opacity={props.opacity}
       covers={props.covers}
     >
@@ -929,6 +932,7 @@ function forwardOverlayWheel(
 export function EditorSpaceOverlay(props: {
   readonly rect: EditorWorldRect;
   readonly canvas: HTMLCanvasElement;
+  readonly canvasBounds: CanvasBounds;
   readonly covers?: readonly EditorWorldRect[];
   /** The contents' box in world units, relative to the overlay. */
   readonly world: {
@@ -955,7 +959,7 @@ export function EditorSpaceOverlay(props: {
       }
       data-testid={props.testId}
       data-phase={props.phase}
-      use:productGeometry={overlayClipStyle(props.rect, props.canvas, props.covers)}
+      use:productGeometry={overlayClipStyle(props.rect, props.canvasBounds, props.covers)}
       onWheel={(event) => forwardOverlayWheel(event, props.canvas)}
     >
       {props.under}
@@ -1029,6 +1033,7 @@ export function NodeOutputPager(props: {
   /** The pointer is over `rect`, so a picture's heading draws Download and Open image. */
   readonly hovered?: boolean;
   readonly canvas: HTMLCanvasElement;
+  readonly canvasBounds: CanvasBounds;
   readonly onPrevious: () => void;
   readonly onNext: () => void;
   readonly onOpen?: () => void;
@@ -1052,7 +1057,8 @@ export function NodeOutputPager(props: {
     actionFocused() !== undefined ||
     infoOpen() ||
     globalThis.matchMedia?.("(hover: hover)").matches !== true;
-  const fit = () =>
+  const headingWidth = createMemo(() => props.rect.width / props.scale);
+  const fit = createMemo(() =>
     pictureHeadingFit(
       props.count,
       props.index,
@@ -1061,16 +1067,16 @@ export function NodeOutputPager(props: {
       actionsShown(),
       [heading().size],
       heading().color,
-      props.rect.width / props.scale,
+      headingWidth(),
       actionFocused() === "download",
       props.count > 1 && (props.play !== undefined || props.strip !== undefined),
       heading().state,
       props.play !== undefined,
-    );
+    ));
   const savedPaths = () => props.savedPaths ?? [];
   const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path;
   const style = () => ({
-    ...overlayClipStyle(props.rect, props.canvas, props.covers),
+    ...overlayClipStyle(props.rect, props.canvasBounds, props.covers),
     opacity: props.opacity ?? 1,
     "--node-output-caption-inset": `${canvasPaintTokens.preview.caption.padLeft}px`,
     "--node-output-caption-height": `${defaultTokens.previewCaptionHeight}px`,
@@ -1588,12 +1594,7 @@ function pictureHeadingFit(
 
 export function visibleOutputPagerRect(
   rect: EditorWorldRect,
-  canvas: {
-    readonly left: number;
-    readonly top: number;
-    readonly width: number;
-    readonly height: number;
-  },
+  canvas: CanvasBounds,
   scale = 1,
 ): EditorWorldRect | undefined {
   const left = Math.max(rect.x, canvas.left);

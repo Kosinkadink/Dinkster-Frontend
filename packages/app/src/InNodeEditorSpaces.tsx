@@ -27,7 +27,7 @@ import { fieldKeys } from './editors/field-keys.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
 import { frameFromVideo, type WebcamDimensions } from './webcam.js'
-import { CANVAS_MEDIA_DOM_LIMIT, overlayClipStyle, type EditorWorldRect } from './widget-editor-position.js'
+import { CANVAS_MEDIA_DOM_LIMIT, overlayClipStyle, type CanvasBounds, type EditorWorldRect } from './widget-editor-position.js'
 
 type SpaceRow = Extract<LayoutRow, { kind: 'editorSpace' }>
 type FieldRow = Extract<LayoutRow, { kind: 'widget' }>
@@ -183,19 +183,24 @@ export function wiredEditorSummaries(nodes: readonly {
 
 /** Keep recently panned-out pictures within the DOM budget, behind visible items.
  * Live source checks still invalidate changed inputs during the grace period. */
-export function createMountedOverlayKeys(visible: Accessor<readonly string[]>, retain: (key: string) => boolean, spare: number) {
+export function createMountedOverlayKeys(visible: Accessor<readonly string[]>, retain: (key: string) => boolean, spare: number, lastPan: Accessor<number>) {
   const [expired, expire] = createSignal(0)
-  const deadlines = new Map<string, number>()
+  const hiddenSince = new Map<string, number>()
   return createMemo((previous: readonly string[]) => {
     const keys = visible()
     const now = performance.now()
     expired()
-    const retained = previous.filter(key => !keys.includes(key) && retain(key) && (deadlines.get(key) ?? Infinity) > now)
+    // Release after two seconds at rest, or five seconds even during continuous motion.
+    const deadline = (key: string) => {
+      const start = hiddenSince.get(key) ?? now
+      return Math.min(start + 5000, Math.max(start, lastPan()) + 2000)
+    }
+    const retained = previous.filter(key => !keys.includes(key) && retain(key) && deadline(key) > now)
       .slice(0, Math.min(spare, CANVAS_MEDIA_DOM_LIMIT - keys.length))
-    for (const key of deadlines.keys()) if (!retained.includes(key)) deadlines.delete(key)
+    for (const key of hiddenSince.keys()) if (!retained.includes(key)) hiddenSince.delete(key)
     if (!retained.length) return keys
-    for (const key of retained) if (!deadlines.has(key)) deadlines.set(key, now + 2000)
-    const timer = setTimeout(() => expire(n => n + 1), Math.ceil(Math.min(...deadlines.values()) - now))
+    for (const key of retained) if (!hiddenSince.has(key)) hiddenSince.set(key, now)
+    const timer = setTimeout(() => expire(n => n + 1), Math.ceil(Math.min(...retained.map(deadline)) - now))
     onCleanup(() => clearTimeout(timer))
     // Moving an existing video in the DOM can interrupt playback.
     if (previous.length === keys.length + retained.length && keys.every(key => previous.includes(key))) return previous
@@ -214,6 +219,7 @@ export function NodeEditorSpaceOverlay(props: {
   readonly rect: EditorWorldRect | undefined
   readonly scale: number
   readonly canvas: HTMLCanvasElement
+  readonly canvasBounds: CanvasBounds
   readonly saveTargetMenu?: (event: MouseEvent, part: 'mount' | 'name' | undefined) => void
   /** The canvas paints the node at a dragged picture height, and stores it when the drag ends. */
   readonly pictureHeight: {
@@ -322,7 +328,7 @@ export function NodeEditorSpaceOverlay(props: {
       data-offscreen={!props.rect || undefined}
       inert={!props.rect || props.item.departing === true}
       aria-hidden={!props.rect || props.item.departing === true ? true : undefined}
-      use:productGeometry={props.rect && { ...overlayClipStyle({ ...props.rect, height: props.rect.height + grown() * props.scale }, props.canvas, props.covers, clip()), opacity: props.item.opacity ?? 1 }}
+      use:productGeometry={props.rect && { ...overlayClipStyle({ ...props.rect, height: props.rect.height + grown() * props.scale }, props.canvasBounds, props.covers, clip()), opacity: props.item.opacity ?? 1 }}
       ref={(element) => {
         element.addEventListener('wheel', forwardWheel, { capture: true, passive: false })
         element.addEventListener('pointerdown', press, { capture: true })
