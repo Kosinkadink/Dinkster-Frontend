@@ -19,7 +19,7 @@ describe('Dinkster schema wire', () => {
   it('admits native references only on matching host-enabled partner inputs', () => {
     const pack = 'dinkster-nodes-remote'
     const node = 'dinkster.remote.seedance26.video'
-    const rows = ['first_frame', 'last_frame', 'reference_images', 'reference_audios'].map(id => ({
+    const rows = ['first_frame', 'last_frame', 'reference_images', 'reference_audios', 'guide'].map(id => ({
       kind: 'input', id, acceptsList: id.startsWith('reference_'),
       type: { kind: 'asset', element: concrete(id === 'reference_audios' ? 'AUDIO' : 'IMAGE') },
     }))
@@ -28,7 +28,9 @@ describe('Dinkster schema wire', () => {
     const read = (nativeAssetInputs: unknown, owner = pack, type = node) =>
       inputsOf(parseDinksterSchema(type, { pack: owner, body, nativeAssetInputs }).schema!)
     const image = { kind: 'concrete', name: 'IMAGE' } as const
-    const [first, last, images, audio] = read(admission)
+    const [first, last, images, audio, guide] = read(admission)
+    expect(typesCompatible(image, guide!.type)).toBe(false)
+    expect(typesCompatible(image, read({ guide: 'IMAGE' })[4]!.type)).toBe(true)
     expect(typesCompatible(image, first!.type)).toBe(true)
     expect(typesCompatible({ kind: 'asset', element: image }, first!.type)).toBe(true)
     expect(typesCompatible({ kind: 'list', element: image }, admittedInputType(images!.type, images!.acceptsList, 'list'))).toBe(true)
