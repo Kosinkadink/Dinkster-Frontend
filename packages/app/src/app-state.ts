@@ -14443,7 +14443,7 @@ export class AppState {
     const managedTarget = destination.id === "local" ? this.projectRunTarget : undefined;
     const remoteProject = this.machines.project(tab, destination);
     const expectedEnvironmentId = remoteProject?.destination.environmentId ?? managedTarget?.expectedEnvironmentId();
-    if (signed === null || (!signed && (this.machines.unavailable.has(tab.id) || (destination.id !== "local" && !remoteProject)))) {
+    if (!this.machines.canRun(tab, destination, allHere) || (!signed && destination.id !== "local" && !remoteProject)) {
       this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.destinationRequired", "machines.chooseProject")]);
       return;
     }
@@ -14667,7 +14667,7 @@ export class AppState {
       // once the current document has entered the unsupported combination.
       if (this.wire15ModeChangeBlocksSubmission(tab, scope, compiledDocument))
         return;
-      if (this.updatePending || backend !== destination || this.machines.signedTarget(tab.id) !== undefined || this.machines.selection(tab, backend) !== selection || this.machines.project(tab, backend) !== remoteProject) return;
+      if (this.updatePending || backend !== destination || !this.machines.canRun(tab, backend, allHere) || this.machines.signedTarget(tab.id) !== undefined || this.machines.selection(tab, backend) !== selection || this.machines.project(tab, backend) !== remoteProject) return;
       lease.markPosted();
       const submitted = await backend.connection.submit(result.artifact, {
         ...(remoteProject ? { remoteProject } : {}),
@@ -14831,6 +14831,7 @@ export class AppState {
       // the same document safety gates before every retry stage.
       beforeRetry: () =>
         activeProjectId() === project &&
+        this.machines.canRun(tab, backend) &&
         this.machines.signedTarget(tab.id) === undefined &&
         this.machines.selection(tab, backend) === selection &&
         (backend.id === "local" || (destination !== undefined && this.machines.project(tab, backend) === destination)) &&

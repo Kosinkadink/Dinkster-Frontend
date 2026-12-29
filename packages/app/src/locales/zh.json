@@ -165,7 +165,7 @@
   "machines.destination": "{worker} / {project}",
   "machines.outputs": "将结果保存到 {home} / {installation}",
   "machines.project": "{name}（{id}）",
-  "machines.unavailable": "{worker}（不可用）",
+  "machines.unavailable": "无法运行：{worker}",
   "machines.chooseProject": "请在运行按钮旁选择目标项目，或选择本机的工作节点。",
   "machines.unsupported": "请打开支持项目身份验证的安装。",
   "machines.auto": "自动分配",

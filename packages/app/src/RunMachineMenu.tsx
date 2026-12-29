@@ -163,7 +163,9 @@ export function RunMachineMenu(props: { app: AppState; tab: Tab; canQueue: boole
     if (rows.length > 1) rows.push({ label: name('auto'), selected: current.worker === 'auto',
       onSelect: () => app.machines.choose(props.tab, backend(), 'auto') })
     if (!rows.length && backend().id === 'local') rows.push({ label: name('local'),
-      onSelect: () => app.setTabTarget(props.tab.id, backend().id) })
+      onSelect: () => app.machines.selection(props.tab, backend())
+        ? app.machines.choose(props.tab, backend(), 'local') : app.setTabTarget(props.tab.id, backend().id) })
+    if (!app.machines.canRun(props.tab, backend())) rows.push({ note: label() })
     if (current.overrides.size) {
       rows.push('separator')
       for (const [key, item] of current.overrides) rows.push({

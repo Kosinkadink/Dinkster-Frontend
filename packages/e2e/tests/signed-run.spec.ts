@@ -1,5 +1,65 @@
 import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 
+test('a removed worker blocks Run and its shortcut until an explicit choice', async ({ page }, info) => {
+  const worker = 'Shared: owner / Studio / Remote QA (9aef1118c74ec70a)'
+  let workers = ['local', worker]
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route('**/supervisor/status', route => route.fulfill({ status: 404 }))
+  await mockProjectPacks(page, ['test'])
+  await page.route('/api/nodes*', route => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2, graphFeatures: ['placement'] },
+    packs: { test: { displayName: 'Test' } }, nodes: { Render: {
+      schemaVersion: 2, nodeType: 'Render', version: 1, displayName: 'Render',
+      category: 'test', description: '', idempotent: false, outputNode: true, pack: 'test', body: [],
+    } },
+  } }))
+  await page.route('/api/workers*', route => route.fulfill({ json: { workers: workers.map(name => ({
+    name, status: 'connected', routedNodeTypes: ['Render'], deviceQualifiers: [],
+  })) } }))
+  const jobs: string[] = []
+  await page.route('/api/jobs', route => {
+    jobs.push(route.request().postData()!)
+    return route.fulfill({ status: 400, json: { error: 'invalid-request', message: 'Worker unavailable' } })
+  })
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(() => window.__dinksterTest!.app.openDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'worker', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'root', nodes: { n0: { id: 'n0', type: 'Render', values: {} } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+    view: { graphs: { g0: { nodes: { n0: { position: { x: 100, y: 100 } } } } } },
+  }, 'Borrower'))
+  const picker = page.getByTestId('run-machine')
+  const menu = page.getByTestId('run-machines')
+  const run = page.getByTestId('queue-button')
+  await picker.click()
+  await menu.getByText(worker, { exact: true }).click()
+  await expect(menu).toBeHidden()
+  await expect(run).toBeEnabled()
+  await page.screenshot({ path: info.outputPath('selected.png') })
+  workers = ['local']
+  await run.click()
+  await expect.poll(() => jobs.length).toBe(1)
+  expect(jobs[0]).toContain(worker)
+  await expect(page.getByText('Run refused', { exact: true }).first()).toBeVisible()
+  await picker.click()
+  await expect(picker).toContainText(/unavailable/i)
+  await expect(menu.getByText(`Run unavailable: ${worker}`, { exact: true })).toBeVisible()
+  await expect(run).toBeDisabled()
+  await menu.getByText('This computer', { exact: true }).hover()
+  await page.screenshot({ path: info.outputPath('unavailable.png') })
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Control+Enter')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().map(p => p.code))).toContain('submit.destinationRequired')
+  await picker.click()
+  await menu.getByText('This computer', { exact: true }).click()
+  await expect(menu).toBeHidden()
+  await expect(run).toBeEnabled()
+  await page.screenshot({ path: info.outputPath('reselected.png') })
+  await page.keyboard.press('Control+Enter')
+  await expect.poll(() => jobs.length).toBe(2)
+  expect(jobs[1]).not.toContain(worker)
+})
+
 test('Run keeps the exact signed-in project, recovers a lost reply and never falls back after revocation', async ({ page }) => {
   const posts: string[] = []
   page.on('request', request => {
@@ -74,7 +134,8 @@ test('Run keeps the exact signed-in project, recovers a lost reply and never fal
   await expect(menu).not.toContainText('sunset_00001.png')
   await expect(picker).toContainText('unavailable')
   await page.keyboard.press('Escape')
-  await page.getByTestId('queue-button').click()
+  await expect(page.getByTestId('queue-button')).toBeDisabled()
+  await page.keyboard.press('Control+Enter')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().map(p => p.code))).toContain('submit.destinationRequired')
   expect(await calls()).toHaveLength(3)
   expect(posts).toEqual([])
@@ -178,7 +239,8 @@ test('shared Run follows the saved job while open and discards stale results', a
   await expect(menu).not.toContainText('Guest result')
   await expect(picker).toContainText('unavailable')
   await page.keyboard.press('Escape')
-  await run.click()
+  await expect(run).toBeDisabled()
+  await page.keyboard.press('Control+Enter')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().map(p => p.code))).toContain('submit.destinationRequired')
   expect(await calls()).toEqual([{ submit: key }, key, key, key, key, key, key, key])
   expect(local).toEqual([])

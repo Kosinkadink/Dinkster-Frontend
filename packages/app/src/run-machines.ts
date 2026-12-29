@@ -212,6 +212,21 @@ export class RunMachines implements TabLifecycle {
     return this.plans.get(tab.id)?.get(backend)
   }
 
+  canRun(tab: Tab, backend: Backend, allHere = false): boolean {
+    if (this.signed.has(tab.id)) return !!this.signedTarget(tab.id)
+    if (this.unavailable.has(tab.id)) return false
+    const plan = this.plan(tab, backend)
+    if (!plan) return true
+    const catalog = backend.workerCatalog.get()
+    const ready = (name: string) => {
+      if (name === 'auto') return true
+      const worker = catalog.status === 'ready' && catalog.workers.find(row => row.name === name)
+      // A preparation-bound project can run locally without permission to enumerate workers.
+      return worker ? worker.status === 'connected' : name === 'local'
+    }
+    return ready(plan.worker) && (allHere || [...plan.overrides.values()].every(choice => ready(choice.worker)))
+  }
+
   plan(tab: Tab, backend: Backend): MachinePlan | undefined {
     if (this.signed.has(tab.id)) return
     const plan = this.selection(tab, backend)

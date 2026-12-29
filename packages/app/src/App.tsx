@@ -4406,7 +4406,8 @@ export function App(props: {
                               executions={paneWorkflowExecutions()}
                               missingAssets={paneMissingAssets()}
                               canQueue={
-                                (backendsTick(),
+                                (backendsTick(), machineChanges(),
+                                app.machines.canRun(tab(), app.backendForTab(tab())) &&
                                 !app.isOlderPage(tab()) &&
                                   app.registryForTab(tab()) !== undefined &&
                                   (app.backendForTab(tab()).id !== "local" ||
@@ -4415,8 +4416,8 @@ export function App(props: {
                                         homeRecovery.state() === "ready"))))
                               }
                               blockedReason={
-                                (backendsTick(),
-                                app.engineOffReason(
+                                (backendsTick(), machineChanges(),
+                                !app.machines.canRun(tab(), app.backendForTab(tab())) ? message("machines.chooseProject") : app.engineOffReason(
                                   tab(),
                                   message,
                                   app.backendForTab(tab()).id === "local" &&
