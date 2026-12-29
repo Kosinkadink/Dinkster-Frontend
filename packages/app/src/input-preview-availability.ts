@@ -8,7 +8,7 @@ export function watchInputPreviewAvailability(loader: ReturnType<typeof createPr
   const retry = (): void => {
     if (connection.status.get() !== 'connected') return
     void loader.retryAvailableInputs(async (digests, signal) => {
-      const answers = await connection.checkAssetAvailability(digests, { scope: 'local', signal })
+      const answers = await connection.checkAssetAvailability(digests, { signal })
       return answers.filter((answer) => answer.status === 'available').map((answer) => answer.digest)
     }, controller.signal)
   }

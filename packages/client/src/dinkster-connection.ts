@@ -409,6 +409,14 @@ import {
 
 export type { BlueprintFailure };
 
+export type PairRun = (
+  origin: string,
+  ref: ExecutionRef,
+  principal: AbortSignal,
+  send: (tab: string) => Promise<Response>,
+  cancelPending: (tab: string) => Promise<Response>,
+) => Promise<Response>;
+
 interface RunDestination {
   readonly homeId: string;
   readonly selection: string;
@@ -1324,6 +1332,7 @@ export class DinksterConnection {
   prepareSubmission(
     artifact: CompileArtifact,
     options?: {
+      readonly pairRun?: PairRun;
       /** Captured at explicit selection; every retry keeps this exact target. */
       readonly expectedEnvironmentId?: string;
       readonly remoteProject?: {
@@ -1361,7 +1370,7 @@ export class DinksterConnection {
       readonly placement?: Readonly<Record<string, string>>;
     },
   ): { ok: false; diagnostics: readonly Diagnostic[] } | {
-    ok: true; body: Parameters<DinksterConnection["api"]["execution"]["submit"]>[0]
+    ok: true; body: Parameters<DinksterConnection["api"]["execution"]["submit"]>[0]; identityOrigin?: string
   } {
     if (artifact.connection !== this.id) {
       return {
@@ -1506,7 +1515,15 @@ export class DinksterConnection {
         : {}),
       ...(placementNodeIds.length > 0 ? { placement } : {}),
     };
-    return { ok: true, body };
+    const consent = registry.runConsent;
+    if (!consent || !options?.pairRun || options.remoteProject) return { ok: true, body };
+    const needsApproval = (part: DinksterGraphWire): boolean =>
+      Object.values(part.nodes).some((entry) => "region" in entry
+        ? needsApproval(entry.region.body)
+        : consent.nodeTypes.has(entry.nodeType));
+    return needsApproval(graph)
+      ? { ok: true, body, identityOrigin: consent.identityOrigin }
+      : { ok: true, body };
   }
 
   async checkWorkflow(
@@ -1548,9 +1565,20 @@ export class DinksterConnection {
           ...(acquireAssets !== undefined ? { acquireAssets } : {}),
           ...(workerTransfers?.length ? { workerTransfers } : {}),
         };
-        res = options?.remoteProject
-          ? await this.api.execution.submitProject(submission)
-          : await this.api.execution.submit(submission);
+        if (options?.remoteProject) {
+          res = await this.api.execution.submitProject(submission);
+        } else if (prepared.identityOrigin !== undefined && options?.pairRun) {
+          res = await options.pairRun(
+            prepared.identityOrigin, this.executionFor(jobId), principal,
+            (tab) => {
+              principal.throwIfAborted();
+              return this.api.execution.submit(submission, tab);
+            },
+            (tab) => this.api.execution.cancel(body.clientId, jobId, principal, tab),
+          );
+        } else {
+          res = await this.api.execution.submit(submission);
+        }
       } catch (error) {
         // A lost acknowledgement is not permission to enqueue a second run.
         if (options?.remoteProject && error instanceof RequestFailure && error.status === undefined) {
@@ -2146,7 +2174,7 @@ export class DinksterConnection {
   /** Read local byte presence by exact identity, without acquisition or catalog recovery. */
   async checkAssetAvailability(
     digests: readonly string[],
-    options: { readonly scope: string; readonly signal?: AbortSignal },
+    options: { readonly scope?: string; readonly signal?: AbortSignal } = {},
   ): Promise<readonly AssetAvailability[]> {
     const requested = [...new Set(digests)];
     if (requested.length === 0) return [];
@@ -2156,7 +2184,7 @@ export class DinksterConnection {
     );
   }
 
-  private async readAvailability(requested: string[], scope: string, signal: AbortSignal) {
+  private async readAvailability(requested: string[], scope: string | undefined, signal: AbortSignal) {
     const endpoint = routeLabel("assets", "availability");
     const res = await this.api.assets.availability(requested, scope, signal);
     if (!res.ok) throw await requestFailure(res);
@@ -3420,24 +3448,28 @@ export class DinksterConnection {
 
   async fetchAssetMetadata(
     digest: string,
-    options?: { readonly scope: string; readonly signal?: AbortSignal; readonly videoPreview?: boolean },
+    options?: { readonly scope?: string; readonly signal?: AbortSignal; readonly videoPreview?: boolean },
   ): Promise<unknown | undefined> {
     options?.signal?.throwIfAborted();
+    const principal = this.assetAuthority.principalSignal;
     const res = await this.api.assets.metadata(
       digest,
       options === undefined
         ? {}
         : {
-            query: { scope: options.scope },
+            ...(options.scope === undefined ? {} : { query: { scope: options.scope } }),
             cache: "no-store",
             ...(options.videoPreview ? { headers: { Prefer: "video-preview" } } : {}),
             ...(options.signal === undefined ? {} : { signal: options.signal }),
           },
     );
+    principal.throwIfAborted();
     if (res.status === 404 || res.status === 415 || res.status === 501)
       return undefined;
     if (!res.ok) throw await requestFailure(res);
-    return res.json();
+    const payload = await res.json();
+    principal.throwIfAborted();
+    return payload;
   }
 
   /**

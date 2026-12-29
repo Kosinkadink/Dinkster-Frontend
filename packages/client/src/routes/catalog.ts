@@ -91,6 +91,18 @@ export class CatalogRoutes implements RouteMethods<'catalog'> {
     })
   }
 
+  async estimate(nodeType: string, schemaVersion: number, resolution: string, duration?: number): Promise<string | null> {
+    const response = await callRoute(this.transport, 'catalog', 'estimate', {
+      query: { nodeType, schemaVersion: String(schemaVersion), resolution, ...(duration === undefined ? {} : { duration: String(duration) }) },
+      cache: 'no-store', redirect: 'error', ignoreFailure: true,
+    })
+    if (!response.ok) return null
+    const body = await response.json()
+    return body?.nodeType === nodeType && body.schemaVersion === schemaVersion &&
+      body.settings?.resolution === resolution && body.settings.duration === duration && body.unavailableReason === null &&
+      typeof body.amountUc === 'string' && /^[1-9]\d{0,29}$/.test(body.amountUc) ? body.amountUc : null
+  }
+
   extensionSnapshot(signal?: AbortSignal): Promise<Response> {
     return callRoute(this.transport, 'catalog', 'extensionSnapshot', {
       ...(signal === undefined ? {} : { signal }),

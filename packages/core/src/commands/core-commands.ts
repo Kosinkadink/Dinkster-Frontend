@@ -19,6 +19,7 @@
  */
 
 import { canonicalJson } from '../compile/hash.js'
+import { partnerGenerationTypes } from '../extensions/partner-generation.js'
 import { type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
 import { PREVIEW_MODES, regionContractShapeProblems, type ControllerMode, type GraphDef, type LinkData, type NodeMode, type PreviewMode, type RegionContract, type WorkflowDocument } from '../format/document.js'
 import { importCompletionCommand } from '../format/import-litegraph.js'
@@ -1490,6 +1491,20 @@ const nodeSetPreviews: CommandDefinition = {
       }
       else tx.set(path, previews)
     }
+    return []
+  },
+}
+
+const nodeSetGeneratePolicy: CommandDefinition = {
+  id: 'node.setGeneratePolicy',
+  run(doc, params, tx) {
+    if (!isObj(params) || typeof params.graphId !== 'string' || typeof params.nodeId !== 'string' ||
+        (params.policy !== null && params.policy !== 'everyRun')) return [err('params.invalid', 'Invalid generation policy')]
+    const node = doc.graphs[params.graphId]?.nodes[params.nodeId]
+    if (!node || !partnerGenerationTypes.has(node.type)) return [err('params.invalid', 'Node does not support generation policy')]
+    const path = ['graphs', params.graphId, 'nodes', params.nodeId, 'generatePolicy']
+    if (params.policy !== null) tx.set(path, params.policy)
+    else if (node.generatePolicy !== undefined) tx.remove(path)
     return []
   },
 }
@@ -3313,6 +3328,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   nodeSetValuesOf(),
   nodeSetMode,
   nodeSetPreviews,
+  nodeSetGeneratePolicy,
   nodeSetTitle,
   workflowSetPreviews,
   workflowSetImageStorageFloat16,

@@ -20,6 +20,18 @@ function entry() {
   return createSignal<Grant | undefined>(grant())
 }
 
+/** Trash belongs to the local library even when the editor reads project assets. */
+function* accessBatches(digests: readonly string[]) {
+  const local: string[] = []
+  const implicit: string[] = []
+  for (const digest of digests) (digest.startsWith('trash:') ? local : implicit).push(digest)
+  for (const keys of [implicit, local]) {
+    for (let i = 0; i < keys.length; i += 256) {
+      yield { batch: keys.slice(i, i + 256), scope: keys === local ? 'local' as const : undefined }
+    }
+  }
+}
+
 /** A connection fixes the engine and project. Only a change in read authority
  * retires a displayed rendition. Folder and socket lifetimes own requests. */
 export class AssetAuthority {
@@ -63,9 +75,8 @@ export class AssetAuthority {
   async checkSaved(digests: readonly string[]) {
     const signal = this.principalSignal
     const allowed = new Set<string>()
-    for (let i = 0; i < digests.length; i += 256) {
-      const batch = digests.slice(i, i + 256)
-      const result = await requestWithDeadline(s => this.routes.access(batch, s), undefined, signal)
+    for (const { batch, scope } of accessBatches(digests)) {
+      const result = await requestWithDeadline(s => this.routes.access(batch, s, scope), undefined, signal)
       for (const digest of result) allowed.add(digest)
     }
     signal.throwIfAborted()
@@ -79,10 +90,9 @@ export class AssetAuthority {
     queueMicrotask(async () => {
       if (check.signal.aborted) return
       const digests = [...this.entries.keys()].filter(d => !onlyDenied || !this.entries.get(d)?.get())
-      for (let i = 0; i < digests.length; i += 256) {
-        const batch = digests.slice(i, i + 256)
+      for (const { batch, scope } of accessBatches(digests)) {
         // A stalled check must not keep protected content alive indefinitely.
-        const allowed = await requestWithDeadline(signal => this.routes.access(batch, signal),
+        const allowed = await requestWithDeadline(signal => this.routes.access(batch, signal, scope),
           undefined, check.signal).catch(() => undefined)
         if (check.signal.aborted) return
         let changed = false

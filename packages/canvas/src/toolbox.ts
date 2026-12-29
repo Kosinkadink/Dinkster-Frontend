@@ -16,7 +16,7 @@ export type CanvasIconName =
   | 'trash-2' | 'circle' | 'ring' | 'minus' | 'x' | 'ellipsis-vertical' | 'folder-open' | 'group' | 'ungroup' | 'subgraph'
   | 'sliders-horizontal' | 'panel-top-close' | 'panel-top-open' | 'monitor' | 'server'
   | 'link' | 'unlink' | 'arrow-left-right'
-  | 'check' | 'clock' | 'database' | 'triangle-alert' | 'info'
+  | 'check' | 'clock' | 'database' | 'triangle-alert' | 'info' | 'coins'
   | 'image' | 'audio-lines' | 'file' | 'palette' | 'chevron-right' | 'chevron-down' | 'list' | 'list-checks' | 'spline'
   | 'circle-x' | 'list-tree' | 'scroll-text' | 'forward' | 'arrow-right' | 'archive' | 'unplug' | 'repeat' | 'lock' | 'key-round'
   | 'mic' | 'camera' | 'box' | 'crop' | 'shapes' | 'columns-2' | 'folder-output' | 'film' | 'rotate-3d' | 'layers' | 'ruler'

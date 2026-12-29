@@ -25,14 +25,27 @@ export class ExecutionRoutes implements RouteMethods<'execution'> {
     return callRoute(this.transport, 'execution', 'submitProject', { body })
   }
 
+  runBrowser(): Promise<Response> {
+    return callRoute(this.transport, 'execution', 'runBrowser', { redirect: 'error' })
+  }
+
+  confirmRun(tab: string, challenge: string): Promise<Response> {
+    return callRoute(this.transport, 'execution', 'confirmRun', {
+      body: { challenge }, headers: { 'X-Dinkster-Run-Tab': tab }, redirect: 'error',
+    })
+  }
+
   submit(body: {
     readonly clientId: string
     readonly jobId: string
     readonly targets: readonly string[]
     readonly graph: Json
     readonly [field: string]: unknown
-  }): Promise<Response> {
-    return callRoute(this.transport, 'execution', 'submit', { body })
+  }, tab?: string): Promise<Response> {
+    return callRoute(this.transport, 'execution', 'submit', {
+      body,
+      ...(tab === undefined ? {} : { headers: { 'X-Dinkster-Run-Tab': tab }, redirect: 'error' }),
+    })
   }
 
   job(clientId: string, jobId: string): Promise<Response> {
@@ -53,9 +66,13 @@ export class ExecutionRoutes implements RouteMethods<'execution'> {
     clientId: string,
     jobId: string,
     signal: AbortSignal,
+    tab?: string,
   ): Promise<Response> {
     return callRoute(this.transport, 'execution', 'cancel', {
       params: { clientId, jobId },
+      ...(tab === undefined ? {} : {
+        headers: { 'X-Dinkster-Run-Tab': tab }, redirect: 'error', keepalive: true, expectedStatuses: [409, 410],
+      }),
       signal,
     })
   }

@@ -5,7 +5,7 @@ import {
 } from "@dinkster/core";
 import { fileFactAnswer } from "./file-fact-answer.js";
 import { requestWithDeadline, type DinksterConnection } from "@dinkster/client";
-import { assetView } from "./asset-content.js";
+import { assetView, mediaOwner } from "./asset-content.js";
 import {
   retainedPageValue,
   type PageReadKey,
@@ -42,7 +42,7 @@ interface Entry {
   failure?: AppFailure;
 }
 
-/** Authorized answers belong to one backend and one explicit asset scope. */
+/** The origin store is shared, but each connection fixes a project and principal lifetime. */
 export class FileFacts {
   readonly generation = createSignal(0);
   private readonly entries = new Map<string, Entry>();
@@ -64,8 +64,12 @@ export class FileFacts {
       connection === undefined ? this : dataStoreOwner(connection);
   }
 
+  private params(digest: string): readonly string[] {
+    return this.connection ? [mediaOwner(this.connection), digest] : [digest];
+  }
+
   private keyFor(digest: string): PageReadKey {
-    return { owner: this.storeOwner, key: storeKey("file-facts", digest) };
+    return { owner: this.storeOwner, key: storeKey("file-facts", ...this.params(digest)) };
   }
 
   private stored(digest: string): FactsAnswer | undefined {
@@ -105,12 +109,13 @@ export class FileFacts {
   }
 
   snapshot(): NonNullable<ElaborateOptions["fileFacts"]> {
+    const principal = this.connection?.assetAuthority.principalSignal;
     const facts = new Map(
       this.active
         ? [...this.entries.keys()].map((digest) => [digest, this.read(digest)])
         : [],
     );
-    return (digest) => facts.get(digest);
+    return (digest) => principal?.aborted ? undefined : facts.get(digest);
   }
 
   reason(digest: string): string | undefined {
@@ -140,7 +145,7 @@ export class FileFacts {
   private invalidate(digest: string, previous: Entry): void {
     previous.controller.abort();
     this.entries.delete(digest);
-    dataChanged(this.storeOwner, ["file-facts"], { params: [digest], notify: false });
+    dataChanged(this.storeOwner, ["file-facts"], { params: this.params(digest), notify: false });
   }
 
   ensure(digest: string, mode: FileFactsMode = "file"): Promise<void> {
@@ -158,13 +163,14 @@ export class FileFacts {
       mode = "video";
     } else if (previous !== undefined) return previous.completion;
     const controller = new AbortController();
+    const params = this.params(digest);
     const view = this.connection && assetView(this.connection, digest);
     view?.signal.addEventListener("abort", () => {
       controller.abort();
       this.entries.delete(digest);
       this.confirmedAvailable.delete(digest);
       dataChanged(this.storeOwner, ["file-facts"], {
-        params: [digest], dropValues: true, notify: false,
+        params, dropValues: true, notify: false,
       });
       this.generation.update(value => value + 1);
     }, { once: true, signal: controller.signal });
@@ -176,11 +182,12 @@ export class FileFacts {
       available: true,
       hasFacts: false,
       completion: Promise.resolve().then(async () => {
+        if (controller.signal.aborted) return;
         try {
           await dataRead<FactsAnswer>(
             this.storeOwner,
             "file-facts",
-            [digest],
+            params,
             async () => {
               // Only a demanded exact count can require decoding the entire movie.
               const payload = mode === "video"

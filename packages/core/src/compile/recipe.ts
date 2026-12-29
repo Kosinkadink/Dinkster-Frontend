@@ -51,7 +51,7 @@ function jsonEqual(a: Json, b: Json): boolean {
 
 /** One node's local recipe (type + inputs + slot choices), queueing link targets to visit. */
 function nodesEqual(a: PromptNode, b: PromptNode, visit: (id: string) => void, ignored?: (input: string) => boolean): boolean {
-  if (a.class_type !== b.class_type) return false
+  if (a.class_type !== b.class_type || a.generatePolicy !== b.generatePolicy) return false
   // Slot choices are recipe identity (the backend folds them into
   // schema_signature): two byte-identical input maps under different stored
   // variants are different computations, never a cache hit.
