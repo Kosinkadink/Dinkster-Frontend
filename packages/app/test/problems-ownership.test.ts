@@ -347,6 +347,56 @@ describe('workflow model presence', () => {
   }
   const models = (tab: Tab) => app.problems.get().filter((entry) => entry.owner === tab.id && entry.code.startsWith('model.availability.'))
 
+  it('keeps local uses of a borrowed loader digest and restores warnings when its worker disappears', async () => {
+    const asset = { digest: 'blake3:' + 'a'.repeat(64), name: 'selected.safetensors', size: 17,
+      mediaType: 'application/octet-stream', virtualPath: '' }
+    vi.spyOn(DinksterConnection.prototype, 'checkAssetAvailability').mockResolvedValue([{ digest: asset.digest, status: 'missing' }])
+    const { backend } = await setup({ model: asset }, [field('model'), field('image', 'media/image')])
+    await app.openDocument({ ...CHAIN_DOC, lineage: 'placements', graphs: {
+      g0: { ...CHAIN_DOC.graphs.g0, nodes: {
+        a: { id: 'a', type: '#inner', values: {} }, b: { id: 'b', type: '#inner', values: {} },
+        photo: { id: 'photo', type: 'ModelLoader', values: { image: asset } },
+      }, links: {} },
+      inner: { ...CHAIN_DOC.graphs.g0, id: 'inner', name: 'Group', links: {},
+        nodes: { loader: { id: 'loader', type: 'ModelLoader', values: { model: asset } } } },
+    } }, 'Placements')
+    const tab = app.activeTab()!
+    app.setTabTarget(tab.id, backend.id)
+    const missing = () => app.problems.get().filter(p => p.owner === tab.id && p.code === 'asset.availability.missing')
+    await vi.waitFor(() => expect(missing()).toHaveLength(2))
+    const worker = { name: 'Studio', status: 'connected', deviceQualifiers: [], routedNodeTypes: ['ModelLoader'], borrowedModelLoaders: ['ModelLoader'] }
+    const ordinary = { name: 'Shared: ordinary', status: 'connected', deviceQualifiers: [], routedNodeTypes: ['ModelLoader'] }
+    backend.workerCatalog.set({ status: 'ready', workers: [ordinary, worker] })
+    app.machines.choose(tab, backend, ordinary.name)
+    expect(missing()).toHaveLength(2)
+    app.machines.choose(tab, backend, worker.name)
+    expect(missing().map(p => p.data?.['input'])).toEqual(['image'])
+    app.machines.choose(tab, backend, 'local', { instancePath: [], node: asNodeId('b') })
+    expect(missing().find(p => p.data?.['input'] === 'model')?.anchor?.occurrence?.instancePath).toEqual(['b'])
+    app.machines.choose(tab, backend, undefined, { instancePath: [], node: asNodeId('b') })
+    expect(missing()).toHaveLength(1)
+    backend.workerCatalog.set({ status: 'ready', workers: [ordinary] })
+    expect(missing()).toHaveLength(2)
+  })
+
+  it('ignores a late local answer after choosing a borrowed loader and rechecks on disconnect', async () => {
+    const asset = { digest: 'blake3:' + 'b'.repeat(64), name: 'selected.safetensors', size: 17,
+      mediaType: 'application/octet-stream', virtualPath: '' }
+    const late = deferred<readonly { digest: string; status: 'missing' }[]>()
+    const read = vi.spyOn(DinksterConnection.prototype, 'checkAssetAvailability').mockReturnValue(late.promise)
+    const { backend, tab } = await setup({ model: asset })
+    const worker = { name: 'Studio', status: 'connected', deviceQualifiers: [], routedNodeTypes: ['ModelLoader'], borrowedModelLoaders: ['ModelLoader'] }
+    backend.workerCatalog.set({ status: 'ready', workers: [worker] })
+    await vi.waitFor(() => expect(read).toHaveBeenCalled())
+    app.machines.choose(tab, backend, worker.name)
+    late.resolve([{ digest: asset.digest, status: 'missing' }])
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const missing = () => app.problems.get().filter(p => p.owner === tab.id && p.code === 'asset.availability.missing')
+    expect(missing()).toEqual([])
+    backend.workerCatalog.set({ status: 'ready', workers: [{ ...worker, status: 'disconnected' }] })
+    await vi.waitFor(() => expect(missing()).toHaveLength(1))
+  })
+
   it('keeps the submitted model kind when schemas change before a missing-asset response', async () => {
     const asset = { digest: 'blake3:' + 'b'.repeat(64), name: 'exact.safetensors', size: 731,
       mediaType: 'application/octet-stream', virtualPath: 'models/exact.safetensors' }

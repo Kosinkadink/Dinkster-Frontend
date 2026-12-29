@@ -1422,6 +1422,8 @@ export interface WorkerInfo {
   readonly name: string;
   readonly status: string;
   readonly routedNodeTypes: readonly string[];
+  /** Loader types resolved by the lender, not evidence that it holds a model. */
+  readonly borrowedModelLoaders?: readonly string[];
   readonly deviceQualifiers: readonly string[];
 }
 
@@ -1443,6 +1445,7 @@ export const decodeWorkers = (value: unknown): readonly WorkerInfo[] | undefined
     const name = worker["name"];
     const status = worker["status"];
     const routedNodeTypes = worker["routedNodeTypes"];
+    const loaders = worker["borrowedModelLoaders"];
     const deviceQualifiers = worker["deviceQualifiers"];
     if (
       typeof name !== "string" ||
@@ -1452,6 +1455,9 @@ export const decodeWorkers = (value: unknown): readonly WorkerInfo[] | undefined
       status.length === 0 ||
       !Array.isArray(routedNodeTypes) ||
       !routedNodeTypes.every((entry) => typeof entry === "string") ||
+      (loaders !== undefined &&
+        (!Array.isArray(loaders) ||
+          !loaders.every((type) => routedNodeTypes.includes(type)))) ||
       !Array.isArray(deviceQualifiers) ||
       !deviceQualifiers.every((entry) => typeof entry === "string")
     )
@@ -1460,6 +1466,7 @@ export const decodeWorkers = (value: unknown): readonly WorkerInfo[] | undefined
     decoded.push({
       name,
       status,
+      ...(loaders === undefined ? {} : { borrowedModelLoaders: loaders }),
       routedNodeTypes: routedNodeTypes as string[],
       deviceQualifiers: deviceQualifiers as string[],
     });
