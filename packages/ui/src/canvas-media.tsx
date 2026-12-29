@@ -425,16 +425,21 @@ export function CanvasMediaPicture(props: {
       const at = sample(images.length, count)
       video.currentTime = (frames?.[at] ?? at) / rate
     }
-    const release = () => { video.onloadeddata = null; video.onseeked = null; video.removeAttribute('src'); video.load() }
+    let nextSeek: number | undefined
+    const release = () => {
+      if (nextSeek !== undefined) cancelAnimationFrame(nextSeek)
+      video.onloadeddata = null; video.onseeked = null; video.removeAttribute('src'); video.load()
+    }
     video.onloadeddata = seek
     video.onseeked = () => {
       const context = thumb.getContext('2d')!
       context.clearRect(0, 0, thumb.width, thumb.height)
       paintContainedImage(context, video, { x: 0, y: 0, width: thumb.width, height: thumb.height }, box)
       images.push(thumb.toDataURL('image/jpeg', 0.6))
-      publish()
-      if (images.length < stripLength) seek()
+      // Give the canvas a paint opportunity between synchronous video readbacks.
+      if (images.length < stripLength) nextSeek = requestAnimationFrame(seek)
       else release()
+      publish()
     }
     video.src = src
     onCleanup(release)

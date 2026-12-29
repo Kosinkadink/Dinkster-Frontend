@@ -777,10 +777,10 @@ export const IN_NODE_EDITORS: Readonly<Record<string, {
     // Model position, rotation and scale; Animation clip, its time, its speed, Play.
     sections: [{ id: 'placement', rows: 3 }, { id: 'animation', rows: 4 }],
   },
-  // Wipe divider, Image A frame, Image B frame.
-  'core.imageCompare': { picture: 180, controlRows: 3 },
-  'core.crop': { picture: 144, controlRows: 1 },
-  'core.trim': { picture: 144, controlRows: 3 },
+  // These editors mount without controls until their inputs resolve.
+  'core.imageCompare': { picture: 180, controlRows: 0 },
+  'core.crop': { picture: 144, controlRows: 0 },
+  'core.trim': { picture: 144, controlRows: 0 },
   // A picked point's x and y, or the frame ruler while the mask has more than one frame.
   'core.shape': { picture: 200, controlRows: 0 },
   'core.regions': { picture: 200, controlRows: 0 },
