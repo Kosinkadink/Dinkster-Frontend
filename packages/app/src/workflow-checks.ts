@@ -739,13 +739,16 @@ export class WorkflowChecks
         if (!model.asset) continue;
         const type = document.graphs[model.graph]?.nodes[model.node]?.type;
         if (!type) continue;
-        const key = field(model);
+        const owner = model.owner;
+        const key = owner
+          ? JSON.stringify([owner.graphId, owner.nodeId, owner.valueKey, model.asset.digest])
+          : field(model);
         if (localPaths.get(key)) continue;
         const path = model.instancePath ?? [];
         const target = workerFor(plan, {
           instancePath: path.map(asNodeId), node: asNodeId(model.node),
         });
-        localPaths.set(key, loaders.get(target)?.includes(type) ? null : path);
+        localPaths.set(key, loaders.get(target)?.includes(type) ? null : owner?.instancePath ?? path);
       }
       occurrences = occurrences.flatMap(item => {
         const path = localPaths.get(field(item));

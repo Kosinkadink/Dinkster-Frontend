@@ -355,20 +355,22 @@ describe('workflow model presence', () => {
     await app.openDocument({ ...CHAIN_DOC, lineage: 'placements', graphs: {
       g0: { ...CHAIN_DOC.graphs.g0, nodes: {
         a: { id: 'a', type: '#inner', values: {} }, b: { id: 'b', type: '#inner', values: {} },
+        c: { id: 'c', type: '#inner', values: { exposed: asset } },
         photo: { id: 'photo', type: 'ModelLoader', values: { image: asset } },
       }, links: {} },
       inner: { ...CHAIN_DOC.graphs.g0, id: 'inner', name: 'Group', links: {},
+        boundary: { body: [{ kind: 'input', id: 'exposed', promoted: true, binds: { kind: 'port', node: 'loader', port: 'model' } }] },
         nodes: { loader: { id: 'loader', type: 'ModelLoader', values: { model: asset } } } },
     } }, 'Placements')
     const tab = app.activeTab()!
     app.setTabTarget(tab.id, backend.id)
     const missing = () => app.problems.get().filter(p => p.owner === tab.id && p.code === 'asset.availability.missing')
-    await vi.waitFor(() => expect(missing()).toHaveLength(2))
+    await vi.waitFor(() => expect(missing()).toHaveLength(3))
     const worker = { name: 'Studio', status: 'connected', deviceQualifiers: [], routedNodeTypes: ['ModelLoader'], borrowedModelLoaders: ['ModelLoader'] }
     const ordinary = { name: 'Shared: ordinary', status: 'connected', deviceQualifiers: [], routedNodeTypes: ['ModelLoader'] }
     backend.workerCatalog.set({ status: 'ready', workers: [ordinary, worker] })
     app.machines.choose(tab, backend, ordinary.name)
-    expect(missing()).toHaveLength(2)
+    expect(missing()).toHaveLength(3)
     app.machines.choose(tab, backend, worker.name)
     expect(missing().map(p => p.data?.['input'])).toEqual(['image'])
     app.machines.choose(tab, backend, 'local', { instancePath: [], node: asNodeId('b') })
@@ -376,7 +378,7 @@ describe('workflow model presence', () => {
     app.machines.choose(tab, backend, undefined, { instancePath: [], node: asNodeId('b') })
     expect(missing()).toHaveLength(1)
     backend.workerCatalog.set({ status: 'ready', workers: [ordinary] })
-    expect(missing()).toHaveLength(2)
+    expect(missing()).toHaveLength(3)
   })
 
   it('ignores a late local answer after choosing a borrowed loader and rechecks on disconnect', async () => {
