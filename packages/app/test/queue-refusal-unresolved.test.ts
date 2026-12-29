@@ -63,13 +63,16 @@ it('requires retained-target validation answers, allows retry, and leaves sugges
         { kind: 'input', id: 'choice', type: { kind: 'concrete', types: ['COMBO'] }, default: 'kept',
           widget: { type: 'COMBO', options: { lookup: 'pack.options', args: [] } } },
         { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['FLOAT'] }, default: 1,
-          widget: { type: 'FLOAT', max: { lookup: 'pack.limit', args: [] } } },
+          widget: { type: 'NUMBER', max: { lookup: 'pack.limit', args: [] } } },
         { kind: 'input', id: 'text', type: { kind: 'concrete', types: ['STRING'] }, default: 'self-contained',
           widget: { type: 'STRING', completions: [{ items: { lookup: 'pack.suggestions', args: [] } }] } },
       ] },
       Plain: { displayName: 'Plain', outputNode: true, body: [
+        { kind: 'input', id: 'source', sent: false, pin: false,
+          type: { kind: 'concrete', types: ['FLOAT'] }, default: 3,
+          automatic: { lookup: 'pack.limit', args: [] }, widget: { type: 'NUMBER', min: 0 } },
         { kind: 'input', id: 'text', type: { kind: 'concrete', types: ['STRING'] }, default: 'plain',
-          widget: { type: 'STRING', completions: [{ items: { lookup: 'pack.suggestions', args: [] } }] } },
+          widget: { type: 'STRING', completions: [{ items: { lookup: 'pack.suggestions', args: ['source'] } }] } },
       ] },
     },
   } satisfies DinksterNodesPayload
@@ -94,18 +97,45 @@ it('requires retained-target validation answers, allows retry, and leaves sugges
   vi.spyOn(backend.lookups, 'entry').mockImplementation(call => call.function === 'pack.suggestions' ? undefined
     : answer?.state === 'ready' ? { state: 'ready', answer: call.function === 'pack.options' ? ['kept'] : 2 } : answer)
   const submit = vi.spyOn(backend.connection, 'submit').mockResolvedValue({ ok: false, diagnostics: [] })
-  for (const values of [{ choice: 'kept', amount: 1 }, {}]) {
-    expect(tab.store.dispatch({ command: 'node.setValues', params: { graphId: 'g0', nodeId: 'n0', values,
-      unset: Object.keys(values).length ? [] : ['choice', 'amount'],
-    } }).ok).toBe(true)
-    for (answer of [undefined, { state: 'unavailable', reason: 'failed' }, { state: 'loading' },
-      { state: 'stale', answer: ['kept'], reason: 'failed' }, { state: 'paused' }] satisfies (LookupEntry | undefined)[]) {
-      await app.queue(tab)
-      expect(submit).not.toHaveBeenCalled()
-      expect(app.problems.get()).toContainEqual(expect.objectContaining({ code: 'submit.lookupRequired', severity: 'error',
-        message: expect.stringContaining('Retry the lookup') }))
+  const source = { kind: 'input', id: 'source', sent: false, pin: false,
+    type: { kind: 'concrete', types: ['FLOAT'] }, default: 3,
+    automatic: { lookup: 'pack.limit', args: [] }, widget: { type: 'NUMBER', min: 0 } } as const
+  const amount = payload.nodes.Picker.body[1]!
+  for (const body of [payload.nodes.Picker.body,
+    [source, { ...amount, widget: { type: 'NUMBER', max: { formula: 'source * 2' } } }],
+    [source, { ...amount, automatic: { formula: 'source * 2' }, widget: { type: 'NUMBER', min: 0 } }],
+  ]) {
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload,
+      nodes: { ...payload.nodes, Picker: { ...payload.nodes.Picker, body } } }))
+    expect(backend.registry.get()!.resolve('Picker')).toBeDefined()
+    for (const values of [{ choice: 'kept', amount: 1 }, {}]) {
+      expect(tab.store.dispatch({ command: 'node.setValues', params: { graphId: 'g0', nodeId: 'n0', values,
+        unset: Object.keys(values).length ? [] : ['choice', 'amount'],
+      } }).ok).toBe(true)
+      // A fixed automatic value does not consume its formula's lookup.
+      if ('automatic' in body.at(-1)! && Object.keys(values).length) {
+        answer = { state: 'unavailable', reason: 'failed' }
+        await app.queue(tab)
+        expect(submit).toHaveBeenCalledTimes(1)
+        expect(submit.mock.calls[0]![0].prompt.n0!.inputs).toEqual({ amount: 1 })
+        submit.mockClear()
+        continue
+      }
+      for (answer of [undefined, { state: 'unavailable', reason: 'failed' }, { state: 'loading' },
+        { state: 'loading', answer: 2 }, { state: 'stale', answer: 2, reason: 'failed' },
+        { state: 'paused' }] satisfies (LookupEntry | undefined)[]) {
+        await app.queue(tab)
+        expect(submit).not.toHaveBeenCalled()
+        expect(app.problems.get()).toContainEqual(expect.objectContaining({ code: 'submit.lookupRequired', severity: 'error',
+          message: expect.stringContaining('Retry the lookup') }))
+      }
     }
+    answer = { state: 'ready', answer: null }
+    await app.queue(tab)
+    expect(submit).toHaveBeenCalledTimes(1)
+    submit.mockClear()
   }
+  backend.registry.set(buildDinksterRegistry(backend.id, payload))
   answer = { state: 'ready', answer: null }
   await app.queue(tab)
   expect(submit).toHaveBeenCalledTimes(1)

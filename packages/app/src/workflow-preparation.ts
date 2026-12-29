@@ -86,7 +86,14 @@ export function prepareWorkflow(input: CompileInput, choices?: readonly Selector
       if (field.apiName === undefined || field.spec.sent === false || field.kept !== undefined || field.inactiveOption ||
           connectivity.isInputConnected(field.address.port)) continue
       const constraints = ['options', 'min', 'max', 'step', 'offset'] as const
-      const missing = constraints.some(key => field.looked?.[key] !== undefined && field.looked[key]!.state !== 'ready') ||
+      const missing = constraints.some(key => {
+        const state = field.looked?.[key]
+        return state !== undefined && (state.state !== 'ready' || state.refreshing === true)
+      }) || field.requiredLookupDependencies?.some(({ call }) =>
+        input.lookupAnswers?.(call.lookup, call.args, call.nodeType ?? found.schema.type)?.state !== 'ready') ||
+        (field.automatic?.call !== undefined &&
+          input.lookupAnswers?.(field.automatic.call.lookup, field.automatic.call.args,
+            field.automatic.call.nodeType ?? found.schema.type)?.state !== 'ready') ||
         (field.automatic !== undefined && field.spec.automatic !== undefined && 'lookup' in field.spec.automatic &&
           (field.automatic.state !== 'worked-out' || field.automatic.kept !== undefined))
       if (!missing) continue

@@ -324,6 +324,8 @@ export interface ElaboratedInput {
   readonly looked?: Readonly<Partial<Record<LookedWidgetField, LookedState>>>
   /** Hidden lookup sources read while working out this field's presentation. */
   readonly lookupDependencies?: readonly LookupSite[]
+  /** Hidden lookup sources used by value constraints or the active automatic value, excluding presentation. */
+  readonly requiredLookupDependencies?: readonly LookupSite[]
   /** A declared numeric constraint has no usable answer yet; stored corrections must wait. */
   readonly numericConstraintsPending?: true
   /**
@@ -3522,9 +3524,11 @@ function elaboratePass(
     readonly widget: WidgetSpec
     readonly states: Partial<Record<LookedWidgetField, LookedState>>
     readonly numericConstraintsPending: boolean
+    readonly requiredLookupDependencies: readonly LookupSite[]
   } => {
     const states: Partial<Record<LookedWidgetField, LookedState>> = {}
     let numericConstraintsPending = false
+    const requiredLookupDependencies = new Set<LookupSite>()
     const fields: Record<string, unknown> = { ...widget.options }
     const declarations = Object.entries(widget.looked ?? {}) as [LookedWidgetField, FormulaSpec | LookupSpec][]
     const completionSources: TextCompletionSourceSpec[] | undefined = widget.completionSources?.map((source, index) => {
@@ -3534,6 +3538,8 @@ function elaboratePass(
     })
     const worked = new Set<LookedNumberField>()
     for (const [field, declared] of declarations) {
+      const outerLookups = readingLookups
+      readingLookups = new Set()
       let found: Json | undefined
       if (isLookupSpec(declared)) {
         const site = lookedOf(declared, scope)
@@ -3543,6 +3549,12 @@ function elaboratePass(
         const outcome = evaluate(declared.formula, scope)
         if (outcome.kind === 'value') found = jsonOf(outcome.value)
       }
+      for (const site of readingLookups) {
+        outerLookups?.add(site)
+        if (field === 'options' || field === 'min' || field === 'max' || field === 'step' || field === 'offset')
+          requiredLookupDependencies.add(site)
+      }
+      readingLookups = outerLookups
       const value = found === undefined ? undefined : lookedAnswerValue(widget, field, found)
       if (found !== undefined && value === undefined && states[field] !== undefined) states[field] = wrongShape(states[field])
       if (value === undefined) {
@@ -3586,6 +3598,7 @@ function elaboratePass(
       },
       states,
       numericConstraintsPending,
+      requiredLookupDependencies: [...requiredLookupDependencies],
     }
   }
 
@@ -3759,6 +3772,7 @@ function elaboratePass(
       ...(boxedLabel ? { ownLabel: own } : {}),
       ...(looked !== undefined && Object.keys(looked.states).length > 0 ? { looked: looked.states } : {}),
       ...(dependencies.size ? { lookupDependencies: [...dependencies] } : {}),
+      ...(looked?.requiredLookupDependencies.length ? { requiredLookupDependencies: looked.requiredLookupDependencies } : {}),
       ...(looked?.numericConstraintsPending ? { numericConstraintsPending: true as const } : {}),
       ...(hiddenByScope ? { hiddenByScope: true as const } : {}),
       ...(scope.hiddenByDeclaration ? { hiddenByDeclaration: true as const } : {}),
@@ -5232,6 +5246,7 @@ function elaboratePass(
     if (context === undefined) automaticContexts.set(scope, context = contextOf(scope))
     items[index] = { ...item, automatic: outcome, automaticContext: context,
       ...(dependencies.length ? { lookupDependencies: [...(item.lookupDependencies ?? []), ...dependencies] } : {}),
+      ...(dependencies.length ? { requiredLookupDependencies: [...(item.requiredLookupDependencies ?? []), ...dependencies] } : {}),
     }
     useLookups(dependencies)
     if (outcome.state === 'default') {
