@@ -1,5 +1,5 @@
 import { MAX_FORMULA_LIST_LENGTH, asNodeId, asPortId, buildGraphConnectivity, defaultValuesOf, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, parseTypedLiteralWire, valueKeyOf, type ElaborateOptions, type ElaboratedEditor, type FileFactName, type Json, type OccurrencePlace, type OccurrenceWalker } from '@dinkster/core'
-import { applyMediaEdits, mediaBeforeRun, mediaPassThroughOf, registerMediaPassThrough, type FramePick, type MediaEdit, type MediaEditorParts } from './media-before-run.js'
+import { applyMediaEdits, editorEdits, mediaBeforeRun, mediaPassThroughOf, registerMediaPassThrough, type FramePick, type MediaEdit, type MediaEditorParts } from './media-before-run.js'
 
 /** Picture, mask and explicit latent facts from held envelopes, without opening payloads. */
 export function pictureDescriptorFacts(descriptor: unknown): ReturnType<NonNullable<ElaborateOptions['inputFacts']>> {
@@ -130,17 +130,19 @@ export function videoInputFacts(walker: OccurrenceWalker, read: NonNullable<Elab
       choice: id => producer.dynamic?.[id]?.selected,
       params: editor.widget.options,
     }
-    const edit = through.edit(parts)
-    if (facts && edit !== undefined) {
-      if (edit === null) return facts
-      if (!facts.pending?.length) return editFacts(facts, [edit])
+    const edits = editorEdits(through, parts)
+    if (facts && edits !== undefined) {
+      if (!edits.length) return facts
+      if (!facts.pending?.length) return editFacts(facts, edits)
     }
     if (facts && Object.values(facts).some(value => typeof value === 'number' && !Number.isFinite(value))) return undefined
-    if (facts && !facts.pending?.length && through.edit === videoFramesEdit && pendingControls.size > 0 &&
-        [...pendingControls].every(part => part === 'width' || part === 'height')) {
+    const resizeParts = parts.params?.['videoEdits'] ? ['frames.width', 'frames.height']
+      : through.edit === videoFramesEdit ? ['width', 'height'] : []
+    if (facts && !facts.pending?.length && pendingControls.size > 0 &&
+        [...pendingControls].every(part => resizeParts.includes(part))) {
       // Resize does not affect the selected frames or their rate.
-      const temporalEdit = through.edit({ ...parts, field: part => pendingControls.has(part) ? 0 : parts.field(part) })
-      const temporalFacts = temporalEdit ? editFacts(facts, [temporalEdit]) : undefined
+      const temporalEdits = editorEdits(through, { ...parts, field: part => pendingControls.has(part) ? 0 : parts.field(part) })
+      const temporalFacts = temporalEdits && editFacts(facts, temporalEdits)
       if (temporalFacts) {
         const { width: _width, height: _height, ...known } = temporalFacts
         return { ...known, pending: ['width', 'height'] }

@@ -16099,12 +16099,14 @@ export function CanvasHost(props: {
             node: NodeData;
             schema: NodeSchema;
             inputs: ReturnType<typeof elabInputsOf>;
+            states: readonly string[];
           } | undefined;
           const inputsFor = (schema: NodeSchema, node: NodeData) => {
             if (pictureInputs?.node !== node || pictureInputs.schema !== schema) {
-              pictureInputs = { node, schema, inputs: elabInputsOf(elaborateInterface(schema, node)) };
+              const elab = elaborateInterface(schema, node);
+              pictureInputs = { node, schema, inputs: elabInputsOf(elab), states: elab.statePaths ?? [] };
             }
-            return pictureInputs.inputs;
+            return pictureInputs;
           };
           const mediaPicture = () => {
             docTick();
@@ -16130,7 +16132,7 @@ export function CanvasHost(props: {
             // node's choices make active.
             const shown = (key: string): Json | undefined => {
               if (!schema || !node) return undefined;
-              const input = inputsFor(schema, node).find(
+              const input = inputsFor(schema, node).inputs.find(
                 (item) => valueKeyOf(item) === key,
               );
               // A field with no widget, such as Points, holds its declared default.
@@ -16152,16 +16154,9 @@ export function CanvasHost(props: {
               const schema =
                 node && props.app.registryForTab(at.tab)?.resolve(node.type);
               const inputId = live?.field.parts?.writes[part];
-              const input =
-                schema && node
-                  ? inputsFor(schema, node).find(
-                      (input) => input.spec.id === inputId,
-                    )
-                  : undefined;
-              const state = schema?.body.some(
-                (row) =>
-                  row.kind === "state" && row.id === inputId && !row.partOfRun,
-              );
+              const active = schema && node && inputsFor(schema, node);
+              const input = active?.inputs.find((input) => input.spec.id === inputId);
+              const state = inputId && active?.states.includes(inputId);
               if (
                 !live ||
                 live.field.readOnly ||
@@ -16192,12 +16187,17 @@ export function CanvasHost(props: {
                     : node && Object.hasOwn(node.values, row(part)!)
                       ? node.values[row(part)!]
                       : shown(row(part)!)) as Json | undefined,
-              choice: (id: string) => node?.dynamic?.[id]?.selected,
+              choice: (id: string) => {
+                const prefix = at.current.field.spec.options?.["videoEdits"] === true
+                  ? id === "unit" ? "trim." : id === "set_by" ? "crop." : ""
+                  : "";
+                return node?.dynamic?.[prefix + id]?.selected;
+              },
               fixed,
               wireColor: (part: string) => {
                 if (!at.current.wiredParts.has(part) || !schema || !node)
                   return undefined;
-                const input = inputsFor(schema, node).find(
+                const input = inputsFor(schema, node).inputs.find(
                   (input) => input.spec.id === row(part),
                 );
                 return input
@@ -16278,16 +16278,12 @@ export function CanvasHost(props: {
               ["core.shape", "core.regions"].includes(at.current.row.viewId)
             )
               return;
-            const facts =
-              at.current.row.viewId === "core.crop"
-                ? {
-                    last_width: source.media.width,
-                    last_height: source.media.height,
-                  }
-                : {
-                    last_fps: source.media.fps,
-                    last_duration: source.duration,
-                  };
+            const facts = {
+              last_width: source.media.width,
+              last_height: source.media.height,
+              last_fps: source.media.fps,
+              last_duration: source.duration,
+            };
             const { graphId, nodeId } = at.target;
             const edits = (invocation: CommandInvocation): boolean => {
               const params = invocation.params as JsonObject;
@@ -16738,6 +16734,7 @@ export function CanvasHost(props: {
                                 fallback={
                                   <TrimSpace
                                     source={pictureSource()}
+                                    videoEdits={item()?.field.spec.options?.["videoEdits"] === true}
                                     thumbnailCache={trimThumbnails}
                                     playback={editorPlayback()}
                                     field={at().field}

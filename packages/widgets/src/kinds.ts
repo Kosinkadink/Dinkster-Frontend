@@ -1140,7 +1140,8 @@ export const regionsView: WidgetView<null> = {
 export const trimView: WidgetView<null> = {
   ...makeCompactView<null>('core.trim', 'TRIM'),
   drawCompact(ctx, _value, spec, state) {
-    compactRow(ctx, (spec.options['display_name'] as string | undefined) ?? '', t('trimWidget.open'), state, 'widget.edit', false, { labelFirst: true })
+    const title = spec.options['videoEdits'] ? t('trimWidget.source') : t('trimWidget.open')
+    compactRow(ctx, (spec.options['display_name'] as string | undefined) ?? '', title, state, 'widget.edit', false, { labelFirst: true })
   },
   readout: () => [],
 }

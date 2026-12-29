@@ -336,6 +336,7 @@
   "problemBox.importSubgraphRows": "部分子图行与已安装节点不匹配，请检查子图连接。",
   "cropWidget.open": "裁剪画面",
   "trimWidget.open": "截取画面",
+  "trimWidget.source": "源视频",
   "shapeWidget.open": "形状画面",
   "regionsWidget.open": "框选画面",
   "inNodeRegions.empty": "拖动以绘制框。",
