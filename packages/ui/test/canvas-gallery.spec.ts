@@ -35,6 +35,7 @@ test('both grips remain reachable for one frame in a 25-minute video', async ({ 
   const card = page.getByTestId('in-node-editor-trim-long-frame').locator('..')
   const start = card.getByRole('slider', { name: 'Trim picture: start' })
   const end = card.getByRole('slider', { name: 'Trim picture: end' })
+  await expect(card).toContainText('keeps 1 frame at 22500')
   for (const preset of ['Full video', 'Fit selection']) {
     await card.getByRole('button', { name: preset }).click()
     await expect(card.locator('.dinkster-trim-zoom')).toHaveText(preset === 'Full video' ? '25:00' : '0:00.050')
@@ -48,6 +49,30 @@ test('both grips remain reachable for one frame in a 25-minute video', async ({ 
   await card.getByRole('button', { name: 'Full video' }).click()
   await end.press('Shift+ArrowRight')
   await expect(end).toHaveAttribute('aria-valuetext', '22511 frames')
+  await end.press('Shift+ArrowLeft')
+  await start.press('ArrowRight')
+  const drag = async (selector: string, dx: number) => {
+    const box = (await card.locator(selector).boundingBox())!
+    const x = box.x + box.width / 2, y = box.y + box.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + dx, y, { steps: 4 })
+    await page.mouse.up()
+  }
+  await drag('[data-handle="start"]', -20)
+  expect(Number(await start.getAttribute('aria-valuenow'))).toBeLessThan(22500)
+  await expect(end).toHaveAttribute('aria-valuenow', '22501')
+  await drag('[data-handle="start"]', 24)
+  await expect(start).toHaveAttribute('aria-valuenow', '22500')
+  await drag('[data-handle="end"]', 20)
+  const expanded = Number(await end.getAttribute('aria-valuenow'))
+  expect(expanded).toBeGreaterThan(22501)
+  await drag('.dinkster-trim-knob', -10)
+  const position = Number(await card.locator('.dinkster-trim-ruler').getAttribute('aria-valuenow'))
+  expect(position).toBeGreaterThan(22500)
+  expect(position).toBeLessThan(expanded - 1)
+  await expect(start).toHaveAttribute('aria-valuenow', '22500')
+  await expect(end).toHaveAttribute('aria-valuenow', String(expanded))
 })
 
 test('canvas list retries stay compact and warnings align with the first text line', async ({ page }) => {

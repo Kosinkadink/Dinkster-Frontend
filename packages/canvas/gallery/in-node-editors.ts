@@ -55,7 +55,10 @@ export const inNodeEditorSchemas: readonly NodeSchema[] = [
   schema('Points', [picture('SHAPE', { points: true }), output('points', 'POINTS')]),
   schema('Create Bounding Boxes', [picture('REGIONS'), output('regions', 'REGION')]),
   schema('Trim Video', [socket('video', 'VIDEO'), picture('TRIM'),
-    field('start_time', 'FLOAT', 0.5), field('duration', 'FLOAT', 2), output('video', 'VIDEO')]),
+    { kind: 'choice', id: 'unit', required: true, shared: [], options: [
+      { key: 'time', rows: [field('start_time', 'FLOAT', 0.5, { step: 0.01 }), field('duration', 'FLOAT', 2, { step: 0.01 })] },
+      { key: 'frames', rows: [field('start_frame', 'INT', 12), field('frame_count', 'INT', 48)] },
+    ] }, output('video', 'VIDEO')]),
   schema('Record Audio', [editor('audio', 'AUDIO_RECORD', { unfolded: true }), output('AUDIO')]),
   schema('Record two clips', [editor('first', 'AUDIO_RECORD'), editor('second', 'AUDIO_RECORD'), output('AUDIO')]),
   schema('Record clips', [
@@ -214,8 +217,8 @@ export const inNodeEditorExamples: readonly InNodeEditorExample[] = [
   { id: 'crop-image', card: 41, caption: 'Crop edges in percent: drag inside, an edge or a corner', type: 'Crop', states: { picture: { known: true } } },
   { id: 'crop-unknown', card: 41, caption: 'Set by mask or region: the box is not known before a run', type: 'Crop', states: { picture: { known: false } } },
   { id: 'trim-time', card: 42, caption: 'Trim by time: the two handles choose the kept interval', type: 'Trim Video', states: { picture: { frames: false } } },
-  { id: 'trim-long', card: 42, caption: 'Ten seconds in a 25-minute video', type: 'Trim Video', width: 540, values: { start_time: 750, duration: 10 }, states: { picture: { long: true } } },
-  { id: 'trim-long-frame', card: 42, caption: 'One frame in a 25-minute video', type: 'Trim Video', values: { start_time: 750, duration: 1 / 30 }, states: { picture: { long: true, frames: true } } },
+  { id: 'trim-long', card: 42, caption: 'Ten seconds in a 25-minute video', type: 'Trim Video', width: 540, values: { 'unit.start_time': 750, 'unit.duration': 10 }, states: { picture: { long: true } } },
+  { id: 'trim-long-frame', card: 42, caption: 'One frame in a 25-minute video', type: 'Trim Video', values: { 'unit.start_frame': 22500, 'unit.frame_count': 1 }, states: { picture: { long: true, frames: true } } },
   { id: 'trim-frames', card: 42, caption: 'Trim by frames: the ruler counts frames', type: 'Trim Video', states: { picture: { frames: true } } },
   { id: 'trim-start-wired', card: 42, caption: 'Start wired: the start stays fixed while the end changes duration', type: 'Trim Video', states: { picture: { wired: 'start' } } },
   { id: 'trim-duration-wired', card: 42, caption: 'Duration wired: moving the start or kept part moves both ends', type: 'Trim Video', states: { picture: { wired: 'duration' } } },
@@ -440,6 +443,7 @@ export function createInNodeEditorScene(
             id,
             type: target.type,
             values: { ...defaultValuesOf(target), ...(example.values ?? {}) },
+            ...(target.type === 'Trim Video' ? { dynamic: { unit: { selected: example.states?.['picture']?.['frames'] ? 'frames' : 'time' } } } : {}),
             ...(example.members !== undefined
               ? { dynamic: Object.fromEntries(Object.entries(example.members).map(([group, members]) => [group, { members }])) }
               : {}),

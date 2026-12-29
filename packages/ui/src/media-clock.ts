@@ -11,3 +11,7 @@ export function formatMediaTimestamp(seconds: number): string {
   const millis = Math.max(0, Math.round(seconds * 1000))
   return `${formatMediaClock(Math.floor(millis / 1000), 0)}.${String(millis % 1000).padStart(3, '0')}`
 }
+
+export function formatTrimTime(seconds: number): string {
+  return formatMediaTimestamp(seconds).replace(/\.000$/, '').replace(/(\.\d\d)0$/, '$1')
+}

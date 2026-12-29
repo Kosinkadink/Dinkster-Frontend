@@ -36,6 +36,7 @@ import {
   CanvasShapePoints,
   CanvasShapeTint,
   CanvasTrimStrip,
+  formatTrimTime,
   CanvasMediaPlayback,
   CanvasMediaSummary,
   CanvasCurvePlot,
@@ -394,24 +395,28 @@ function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declar
     case 'core.trim': {
       const long = state()['long'] === true
       const fps = long ? 30 : 24
-      const total = long ? 1500 : 6
-      const start = long ? 750 : 0.5
       const frames = state()['frames'] === true
-      const [window, setWindow] = createSignal({ start, end: start + (long ? frames ? 1 / fps : 10 : 2) })
+      const second = frames ? fps : 1
+      const total = (long ? 1500 : 6) * second
+      const start = Number(props.example.values?.[frames ? 'unit.start_frame' : 'unit.start_time'] ?? 0.5 * second)
+      const length = Number(props.example.values?.[frames ? 'unit.frame_count' : 'unit.duration'] ?? 2 * second)
+      const [window, setWindow] = createSignal({ start, end: start + length })
       const [playing, setPlaying] = createSignal(false)
       const [playhead, setPlayhead] = createSignal(start)
-      const format = (value: number) => frames ? `${Math.round(value * fps)} frames` : `${value.toFixed(2)} s`
+      const format = (value: number) => frames ? `${Math.round(value)} frames` : formatTrimTime(value)
+      const count = () => Math.round((window().end - window().start) * fps / second)
+      const edge = (value: number) => frames ? value : formatTrimTime(value)
       return <>
         {picture(<><Still kind="image-a" /><CanvasMediaPlayback playing={playing()} label={playing() ? 'Pause' : 'Play'} time={format(playhead())}
           onClick={() => setPlaying(!playing())} /></>)}
         <CanvasEditorControls measured={props.measured}>
         <CanvasTrimStrip start={window().start} end={window().end} total={total} playhead={playhead()} label="Trim picture" format={format}
           thumbnails={Array.from({ length: long && !frames ? 10 : 5 }, () => '/templates/valley.jpg')}
-          minimumSpan={1 / fps} startFixed={state()['wired'] === 'start'} endFixed={state()['wired'] === 'duration'}
+          minimumSpan={second / fps} secondSpan={second} startFixed={state()['wired'] === 'start'} endFixed={state()['wired'] === 'duration'}
           startColor={state()['wired'] === 'start' ? defaultTokens.typeColors['FLOAT'] : undefined}
           endColor={state()['wired'] === 'duration' ? defaultTokens.typeColors['FLOAT'] : undefined}
           onSeek={setPlayhead} onMove={(start, end, preview) => { setWindow({ start, end }); setPlayhead(preview) }} onEnd={() => {}} />
-        <CanvasMediaSummary incoming={`${format(total)} in`} kept={frames ? `${Math.round(window().start * fps)} to ${Math.round(window().end * fps)}` : `keeps ${format(window().start)} to ${format(window().end)}, ${Math.round((window().end - window().start) * fps)} frames`} />
+        <CanvasMediaSummary incoming={`${format(total)} in`} kept={count() === 1 ? `keeps 1 frame at ${edge(window().start)}` : `keeps ${edge(window().start)} to ${edge(window().end)}, ${count()} frames`} />
         </CanvasEditorControls>
       </>
     }
