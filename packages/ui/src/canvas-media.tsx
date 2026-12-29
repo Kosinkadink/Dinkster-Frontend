@@ -1,5 +1,5 @@
 import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
-import { paintContainedImage } from '@dinkster/canvas'
+import { containRect } from '@dinkster/canvas'
 import { ProductIconButton } from './controls.js'
 import { ProductImage } from './image.js'
 import { formatProductString, useProductStrings } from './strings.js'
@@ -417,26 +417,53 @@ export function CanvasMediaPicture(props: {
     }
     publish()
     if (images.length === stripLength) return
-    const video = document.createElement('video'), thumb = document.createElement('canvas')
+    const video = document.createElement('video')
+    const rect = { x: 0, y: 0, width: 80, height: 45 }
+    const fit = containRect(rect, box)
     video.crossOrigin = 'anonymous'; video.muted = true; video.preload = 'auto'
-    thumb.width = 80; thumb.height = 45
     const seek = () => {
       const count = frames?.length ?? Math.floor(video.duration * rate)
       const at = sample(images.length, count)
       video.currentTime = (frames?.[at] ?? at) / rate
     }
-    const release = () => { video.onloadeddata = null; video.onseeked = null; video.removeAttribute('src'); video.load() }
-    video.onloadeddata = seek
-    video.onseeked = () => {
-      const context = thumb.getContext('2d')!
-      context.clearRect(0, 0, thumb.width, thumb.height)
-      paintContainedImage(context, video, { x: 0, y: 0, width: thumb.width, height: thumb.height }, box)
-      images.push(thumb.toDataURL('image/jpeg', 0.6))
-      publish()
+    // Even a small thumbnail can block on GPU readback. Transfer just one
+    // decoded frame at a time and wait for its JPEG before seeking again.
+    let worker: Worker | undefined
+    let frame = requestAnimationFrame(() => { video.src = src })
+    const release = () => {
+      cancelAnimationFrame(frame)
+      worker?.terminate()
+      worker = undefined
+      video.onerror = null; video.onloadeddata = null; video.onseeked = null; video.removeAttribute('src'); video.load()
+    }
+    const append = ({ data }: MessageEvent<string | null>) => {
+      if (!worker) return
+      if (!data) return release()
+      images.push(data)
       if (images.length < stripLength) seek()
       else release()
+      publish()
     }
-    video.src = src
+    video.onerror = release
+    video.onloadeddata = seek
+    video.onseeked = () => {
+      frame = requestAnimationFrame(async () => {
+        let image: VideoFrame | ImageBitmap | undefined
+        try {
+          if (!worker) {
+            worker = new Worker(new URL('./trim-thumbnail-worker.ts', import.meta.url), { type: 'module' })
+            worker.onmessage = append
+            worker.onerror = release
+          }
+          image = typeof VideoFrame === 'undefined' ? await createImageBitmap(video) : new VideoFrame(video)
+          worker?.postMessage({ image, box, rect, fit }, [image])
+        } catch {
+          release()
+        } finally {
+          image?.close()
+        }
+      })
+    }
     onCleanup(release)
   })
   createEffect(() => {

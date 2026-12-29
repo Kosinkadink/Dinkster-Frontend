@@ -254,8 +254,10 @@ export function CanvasHost(props: {
   >([]);
   const [diagnosticsKnown, setDiagnosticsKnown] = createSolidSignal(false);
 
-  const activeTab = (): Tab | undefined =>
-    tabs().find((t) => t.id === activeTabId());
+  // Promoting a different tab to a shared session leaves this canvas unchanged.
+  const activeTab = createMemo(() =>
+    tabs().find((t) => t.id === activeTabId()),
+  );
   // A Tab object is replaced whenever one of its fields changes (the startup
   // session swap, view-only, waiting to rejoin); `captured` still names `tab`
   // when `tab` is the live continuation of its store.

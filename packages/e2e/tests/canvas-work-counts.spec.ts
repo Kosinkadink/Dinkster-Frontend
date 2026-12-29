@@ -157,12 +157,15 @@ test('select, context menu and drag release do not compile availability before t
       const singleUnrelated = paints
       renderer.setOverlay({ selection: new Set() })
       renderer.setEditorSummaries({ n1: { file: { text: 'one.png, two.png', thumbnails: [thumbnail, image] } } })
+      renderer.renderNow()
+      const updatedList = canvas.toDataURL('image/png').split(',')[1]!
       renderer.invalidate()
       thumbnails = 0
       renderer.renderNow()
       const initialListThumbnails = thumbnails
       paints = 0
       const pictureList = canvas.toDataURL('image/png').split(',')[1]!
+      if (updatedList !== pictureList || updatedList === picture) throw new Error('Asset row update differs from a full repaint or kept the old thumbnail')
       for (const inactive of [new Set(['n0']), new Set<string>(), undefined]) {
         renderer.setInactiveNodes(inactive)
         renderer.renderNow()

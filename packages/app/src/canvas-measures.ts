@@ -47,8 +47,13 @@ export function canvasMeasures(registry: () => WidgetRegistry, uploadsRefused?: 
   // The registry can change between calls, so each question asks the current one.
   const widgetMeasure = registryWidgetMeasure(
     { kind: (type) => registry().kind(type), viewsFor: (type) => registry().viewsFor(type) },
-    (measured) => measured.viewId === 'core.audioRecord' && uploadsRefused?.() === true
-      ? { ...measured, editorControls: noUploadsHeight() } : measured,
+    (measured) => {
+      // Live media editors mount without controls until their inputs resolve.
+      if (measured.viewId === 'core.imageCompare' || measured.viewId === 'core.crop' || measured.viewId === 'core.trim')
+        return { ...measured, editorControls: 0 }
+      return measured.viewId === 'core.audioRecord' && uploadsRefused?.() === true
+        ? { ...measured, editorControls: noUploadsHeight() } : measured
+    },
   )
   return { measure, widgetMeasure }
 }
