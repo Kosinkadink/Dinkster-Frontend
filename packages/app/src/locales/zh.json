@@ -374,6 +374,7 @@
   "inNodeCrop.kept": "保留 {width} x {height}",
   "inNodeCrop.lastRun": "上次运行：{size}",
   "inNodeTrim.oneFrame": "保留 1 帧",
+  "inNodeTrim.keptCount": "保留 {count} 帧",
   "inNodeTrim.frames": "{value} 帧",
   "inNodeTrim.incoming": "输入 {value}",
   "inNodeTrim.kept": "保留 {start} 至 {end}，{count} 帧",
