@@ -199,7 +199,7 @@ test('Crop previews its image result rather than its cropped selection mask', as
           result: { id: 'result', from: { node: 'crop', port: 'result_kind.result' }, to: { node: 'info', port: 'image' } },
         },
       } },
-      view: { graphs: {} },
+      view: { graphs: { g0: { nodes: { crop: { position: { x: 450, y: 100 }, previewFolded: false } } } } },
     } as never, 'Crop result preview')
     if (diagnostics.length) throw new Error(JSON.stringify(diagnostics))
     await app.queue(app.activeTab()!, { kind: 'partial',
@@ -251,7 +251,7 @@ test('a still crop keeps odd pixels in its editor, pre-run preview and executed 
       }, links: { feed: { id: 'feed', from: { node: 'source', port: 'images' }, to: { node: 'crop', port: 'input' } } } } },
       view: { graphs: { g0: { nodes: {
         source: { position: { x: 1100, y: 40 } },
-        crop: { position: { x: 40, y: 40 }, size: { width: 600, height: 850 } },
+        crop: { position: { x: 40, y: 40 }, size: { width: 600, height: 850 }, previewFolded: false },
       } } } },
     } as never, 'Still crop')
     if (diagnostics.length) throw new Error(JSON.stringify(diagnostics))

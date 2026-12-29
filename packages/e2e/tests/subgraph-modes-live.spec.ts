@@ -56,7 +56,7 @@ async function openCrops(page: Page, mode: Mode, video: unknown): Promise<void> 
           showB: { position: { x: 1700, y: 900 }, size: { width: 400, height: 400 } },
         } },
         outer: { nodes: { inner: { position: { x: 300, y: 0 }, ...open } } },
-        body: { nodes: { crop: { position: { x: 300, y: 0 }, size: { width: 500, height: 760 } } } },
+        body: { nodes: { crop: { position: { x: 300, y: 0 }, size: { width: 500, height: 760 }, previewFolded: false } } },
       } },
     } as never, `Subgraph ${mode}`)
     if (diagnostics.length) throw new Error(JSON.stringify(diagnostics))

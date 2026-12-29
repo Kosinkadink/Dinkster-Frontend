@@ -249,16 +249,21 @@ test('minimized previews keep the existing media controls after opening and reop
     if (url.pathname.endsWith('/availability')) return route.fulfill({ json: { assets: url.searchParams.getAll('digest').map((digest) => ({ digest, status: 'available' })) } })
     if (url.pathname.endsWith('/metadata')) return route.fulfill({ json: { digest, metadata: { facts: { width: 96, height: 64, fps: 24, duration: 0.5 } } } })
     const frame = url.searchParams.get('frame')
+    if (frame === null && !url.pathname.endsWith('/thumbnail')) return serveSavedVideo(route, 'video/mp4', mp4)
     const time = frame?.endsWith('s') ? Number(frame.slice(0, -1)) : Number(frame) / 24
-    const picture = frame !== null || url.pathname.endsWith('/thumbnail')
-    return route.fulfill({ contentType: picture ? 'image/png' : 'video/mp4', body: picture ? png : mp4,
+    return route.fulfill({ contentType: 'image/png', body: png,
       headers: frame === null ? {} : { 'X-Dinkster-Frame-Index': String(Math.round(time * 24)), 'X-Dinkster-Frame-Time': String(time) },
     })
   })
   page.on('request', (request) => {
     const url = new URL(request.url())
-    if (url.pathname === '/api/values' && ['preview', 'poster', 'window'].includes(url.searchParams.get('rendition') ?? '') ||
-        /^\/api\/assets\/[^/]+$/.test(url.pathname)) requests.push(url.href)
+    if (/^\/api\/assets\/[^/]+$/.test(url.pathname)) {
+      // The one-byte probe and the player read use the same URL. Neither should repeat.
+      if (request.headers().range === 'bytes=0-0') url.hash = 'probe'
+      requests.push(url.href)
+    } else if (url.pathname === '/api/values' && ['preview', 'poster', 'window'].includes(url.searchParams.get('rendition') ?? '')) {
+      requests.push(url.href)
+    }
   })
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
   await installMediaProof(page)
