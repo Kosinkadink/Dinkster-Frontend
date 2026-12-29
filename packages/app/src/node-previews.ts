@@ -679,10 +679,12 @@ export function deriveNodePreviewSurface(args: {
   }
   if (source === undefined) {
     const text = resolveRecordedText()
-    return text === null ? {} : { text }
+    if (text !== null) return { text }
+    return cachedOnly ? { preview: { statusCaption: '' } } : {}
   }
   const decoded = args.loader.resolve(source.thumbnailAt ? { ...source, cancellationKey: args.outputKey } : source, args.nodeId, cachedOnly)
-  if (cachedOnly && !decoded?.image) return {}
+  // Deferral is not a missing-picture warning; the folded row offers expansion.
+  if (cachedOnly && !decoded?.image) return { preview: { statusCaption: '' } }
   // Keep requesting the result above. Only the current selection, including
   // edits and access scope, can bridge the wait; it is never an executed value.
   if (waitingForOwnVideo && selected && !selectedAsset && !decoded && !args.loader.unavailable?.(source) && source.current?.() !== false) {

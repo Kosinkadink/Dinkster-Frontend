@@ -1448,12 +1448,12 @@ describe('deriveNodePreviewSurface frame-ring animation', () => {
         const cold = deriveNodePreviewSurface(args)
         await flush()
         expect(load).not.toHaveBeenCalled()
-        expect(cold).toEqual({})
+        expect(cold.preview).toEqual({ statusCaption: '' })
         deriveNodePreviewSurface({ ...args, folded: false })
         await vi.waitFor(() => expect(deriveNodePreviewSurface(args).preview?.width).toBe(17))
         expect(load).toHaveBeenCalledTimes(1)
         revision++
-        expect(deriveNodePreviewSurface(args)).toEqual({})
+        expect(deriveNodePreviewSurface(args).preview).toEqual({ statusCaption: '' })
         await flush()
         expect(load).toHaveBeenCalledTimes(1)
         // Another open consumer still prepares the new output independently.
@@ -1461,7 +1461,11 @@ describe('deriveNodePreviewSurface frame-ring animation', () => {
         await vi.waitFor(() => expect(deriveNodePreviewSurface(args).preview?.height).toBe(29))
         expect(load).toHaveBeenCalledTimes(2)
         allowed = false
-        expect(deriveNodePreviewSurface(args)).toEqual({})
+        expect(deriveNodePreviewSurface(args).preview).toEqual({ statusCaption: '' })
+        l.sourceFor = () => undefined
+        l.inputAssetSource = () => undefined
+        expect(deriveNodePreviewSurface(args).preview).toEqual({ statusCaption: '' })
+        expect(load).toHaveBeenCalledTimes(2)
       } finally { l.dispose() }
     },
   )
