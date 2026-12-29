@@ -879,15 +879,19 @@ export function CanvasHost(props: {
     { equals: sameStringKeys },
   );
   const detailedEditors = createMemo(() => settledEditorViewport().scale >= detailMinScale());
-  // A short reversal can reuse a decoder. A jump to another region should release it.
-  const panMargin = 512;
+  // A reversal across the stage can reuse a decoder. Release distant views immediately.
+  const panMargin = () => Math.max(canvasClientRect().width, canvasClientRect().height);
+  const lastPan = createMemo(() => {
+    settledEditorViewport();
+    return performance.now();
+  });
   const mountedEditorKeys = createMountedOverlayKeys(visibleEditorSpaceKeys, (key) => {
     const item = editorSpaceByKey().get(key);
     if (!detailedEditors() || !item) return false;
     if (item.row.viewId === "core.imageCompare") return true;
     return (item.row.viewId === "core.trim" || item.row.viewId === "core.crop") &&
-      mediaScreenRect(item.node, item.space, settledEditorViewport(), canvasClientRect(), item.paintScale, panMargin) !== undefined;
-  }, 3);
+      mediaScreenRect(item.node, item.space, settledEditorViewport(), canvasClientRect(), item.paintScale, panMargin()) !== undefined;
+  }, 3, lastPan);
   // 3D views pressed while still, most recent first: each takes a live place ahead of the views by distance.
   const [wokenModelViews, setWokenModelViews] = createSolidSignal<
     readonly string[]
@@ -1081,8 +1085,8 @@ export function CanvasHost(props: {
   const mountedMediaIds = createMountedOverlayKeys(visibleMediaPreviewIds, (id) => {
     const item = mediaPreviewById().get(id);
     return detailedEditors() && item?.media.kind === "video" && !item.loading && item.opacity > 0 &&
-      mediaScreenRect(item.node, item.preview, settledEditorViewport(), canvasClientRect(), item.paintScale, panMargin) !== undefined;
-  }, 2);
+      mediaScreenRect(item.node, item.preview, settledEditorViewport(), canvasClientRect(), item.paintScale, panMargin()) !== undefined;
+  }, 2, lastPan);
   const valuePreviewById = createMemo(
     () => new Map(valuePreviews().map((item) => [item.id, livePreview(item)])),
   );
@@ -14790,7 +14794,7 @@ export function CanvasHost(props: {
                   editorViewport(),
                   canvasClientRect(),
                   current.paintScale,
-                  current.media.kind === "video" && !current.loading ? panMargin : 0,
+                  current.media.kind === "video" && !current.loading ? panMargin() : 0,
                 );
           };
           const covers = createMemo(() => nodeCovers(id), [], {
@@ -16087,6 +16091,19 @@ export function CanvasHost(props: {
                 setPictureSource(picture);
             });
           });
+          // Preview arrivals refresh the editor without changing its input rules.
+          // Keep only this mounted editor's last immutable node and declaration.
+          let pictureInputs: {
+            node: NodeData;
+            schema: NodeSchema;
+            inputs: ReturnType<typeof elabInputsOf>;
+          } | undefined;
+          const inputsFor = (schema: NodeSchema, node: NodeData) => {
+            if (pictureInputs?.node !== node || pictureInputs.schema !== schema) {
+              pictureInputs = { node, schema, inputs: elabInputsOf(elaborateInterface(schema, node)) };
+            }
+            return pictureInputs.inputs;
+          };
           const mediaPicture = () => {
             docTick();
             const at = valueTarget();
@@ -16111,7 +16128,7 @@ export function CanvasHost(props: {
             // node's choices make active.
             const shown = (key: string): Json | undefined => {
               if (!schema || !node) return undefined;
-              const input = elabInputsOf(elaborateInterface(schema, node)).find(
+              const input = inputsFor(schema, node).find(
                 (item) => valueKeyOf(item) === key,
               );
               // A field with no widget, such as Points, holds its declared default.
@@ -16135,7 +16152,7 @@ export function CanvasHost(props: {
               const inputId = live?.field.parts?.writes[part];
               const input =
                 schema && node
-                  ? elabInputsOf(elaborateInterface(schema, node)).find(
+                  ? inputsFor(schema, node).find(
                       (input) => input.spec.id === inputId,
                     )
                   : undefined;
@@ -16178,9 +16195,9 @@ export function CanvasHost(props: {
               wireColor: (part: string) => {
                 if (!at.current.wiredParts.has(part) || !schema || !node)
                   return undefined;
-                const input = elabInputsOf(
-                  elaborateInterface(schema, node),
-                ).find((input) => input.spec.id === row(part));
+                const input = inputsFor(schema, node).find(
+                  (input) => input.spec.id === row(part),
+                );
                 return input
                   ? presentedType(defaultTokens, input.spec.type).color
                   : undefined;

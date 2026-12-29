@@ -2,6 +2,7 @@ import { CanvasRegions } from '@dinkster/ui'
 import { createRoot, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
+import { createMountedOverlayKeys } from '../src/InNodeEditorSpaces.js'
 import { CropSpace, TrimSpace, type MediaPictureSource } from '../src/InNodeMediaSpaces.js'
 import { ShapeSpace } from '../src/InNodeShapeSpace.js'
 import { createVideoTransport, fileVideoInspection } from '../src/video-preview.js'
@@ -21,6 +22,34 @@ const drag = (element: Element, handle: string, from: [number, number], to: [num
   held?.()
   svg.dispatchEvent(new PointerEvent(cancelled ? 'pointercancel' : 'pointerup', { bubbles: true, pointerId: 1 }))
 }
+
+it('reuses a picture across a wide reversal but releases it at rest or during a prolonged pan', () => {
+  vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] })
+  try {
+    createRoot(stop => {
+      dispose = stop
+      const [visible, show] = createSignal(['video', 'trim'])
+      const [lastPan, pan] = createSignal(performance.now())
+      const mounted = createMountedOverlayKeys(visible, () => true, 1, lastPan)
+      show([])
+      for (let step = 1; step <= 4; step++) {
+        vi.advanceTimersByTime(1000)
+        pan(performance.now())
+        expect(mounted()).toEqual(['video'])
+      }
+      vi.advanceTimersByTime(1000)
+      expect(mounted()).toEqual([])
+      show(['trim'])
+      show([])
+      vi.advanceTimersByTime(1500)
+      pan(performance.now())
+      vi.advanceTimersByTime(1000)
+      expect(mounted()).toEqual(['trim'])
+      vi.advanceTimersByTime(1000)
+      expect(mounted()).toEqual([])
+    })
+  } finally { vi.useRealTimers() }
+})
 
 it('shows only the empty picture message when a crop has no source, even with stored dimensions', () => {
   for (const stored of [{}, { last_width: 320 }, { last_height: 192 }, { last_width: 320, last_height: 192 }]) {

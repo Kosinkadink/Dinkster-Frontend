@@ -161,24 +161,27 @@ export function ProductImage(props: {
         role={props.alt ? 'img' : undefined} aria-label={props.alt || undefined} aria-hidden={props.alt === '' ? true : undefined}
         data-testid={props.place === 'app' ? 'app-preview-image' : undefined}
         data-checker={props.checker === true ? 'true' : undefined}
-        ref={(canvas) => createEffect(() => {
-          props.frame
-          const pixels = image(), box = props.sourceBox
-          const dimensions = box ?? imageDimensions(pixels)
-          const width = Math.max(1, Math.round(props.width ?? dimensions.width))
-          const height = Math.max(1, Math.round(props.height ?? dimensions.height))
-          if (!(pixels instanceof HTMLVideoElement) || canvas.width !== width || canvas.height !== height) {
-            canvas.width = width; canvas.height = height
-          } else canvas.getContext('2d')?.clearRect(0, 0, width, height)
-          canvas.style.maxWidth = props.place === 'app' ? `${560 * width / height}px` : ''
+        ref={(canvas) => {
+          // Firefox resolves styles when creating a context on a mounted canvas.
           const context = canvas.getContext('2d')
-          if (context === null) return
-          try {
-            paintContainedImage(context, pixels, { x: 0, y: 0, width, height }, box)
-          } catch {
-            // A detached bitmap is replaced on the next preview refresh.
-          }
-        })} />}</Show>
+          createEffect(() => {
+            props.frame
+            const pixels = image(), box = props.sourceBox
+            const dimensions = box ?? imageDimensions(pixels)
+            const width = Math.max(1, Math.round(props.width ?? dimensions.width))
+            const height = Math.max(1, Math.round(props.height ?? dimensions.height))
+            if (!(pixels instanceof HTMLVideoElement) || canvas.width !== width || canvas.height !== height) {
+              canvas.width = width; canvas.height = height
+            } else context?.clearRect(0, 0, width, height)
+            canvas.style.maxWidth = props.place === 'app' ? `${560 * width / height}px` : ''
+            if (context === null) return
+            try {
+              paintContainedImage(context, pixels, { x: 0, y: 0, width, height }, box)
+            } catch {
+              // A detached bitmap is replaced on the next preview refresh.
+            }
+          })
+        }} />}</Show>
     </span>
   )
 }

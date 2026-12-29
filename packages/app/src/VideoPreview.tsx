@@ -29,6 +29,7 @@ function StillFrameNotice() {
 export function VideoPreview(props: {
   readonly showAsset?: ShowAsset | undefined
   readonly nodeMenu?: boolean
+  readonly previewBounds?: { readonly width: number; readonly height: number }
   readonly media: NodePreview
   readonly playback?: VideoPlaybackState | undefined
   readonly initialIndex?: number | undefined
@@ -528,12 +529,13 @@ export function VideoPreview(props: {
         fps, sourceFps: fps, inspection: { ...known, canSelectFrame: false } })
       return
     }
-    const bounds = pictureArea?.getBoundingClientRect()
-    const small = !!bounds && bounds.width > 0 && bounds.height > 0 && Math.max(bounds.width, bounds.height) * window.devicePixelRatio <= 1024
     if (edited() && (known?.duration ?? 0) > 120) {
       if (!startWindows(true)) { setBuffering(false); setPlaying(false); setDecodeFailed(true) }
       return
     }
+    // The projected player bounds include controls, so only a larger player needs a picture measurement.
+    const fits = (bounds: typeof props.previewBounds) => !!bounds && bounds.width > 0 && bounds.height > 0 && Math.max(bounds.width, bounds.height) * window.devicePixelRatio <= 1024
+    const small = (document.fullscreenElement !== pictureArea && fits(props.previewBounds)) || fits(pictureArea?.getBoundingClientRect())
     void saved.load(controller.signal, settle, () => {
       if (!controller.signal.aborted && !fallbackRequest) useFallback()
     }, small && (known?.duration ?? 0) <= 120).then((resolved) => {
