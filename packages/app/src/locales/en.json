@@ -2891,7 +2891,7 @@
   "projectNeeds.environmentShared": "Installing it changes the environment that {names} also {count, plural, one {uses} other {use}}.",
   "projectNeeds.environmentUnknownPacks": "Installing {subject} changes this project's environment. Other projects may use the same environment.",
   "projectNeeds.environmentSharedPacks": "Installing {subject} changes the environment that {names} also {count, plural, one {uses} other {use}}.",
-  "projectNeeds.environmentSeparate": "Install separately gives this project its own environment. The shared environment stays as it is.",
+  "projectNeeds.environmentSeparate": "Install separately gives this project its own engine and leaves other projects unchanged.",
   "problems.group.stops": "Stops Run",
   "problems.group.dinkster": "Problems with Dinkster",
   "problems.group.files": "Files not found",

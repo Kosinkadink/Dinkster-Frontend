@@ -11,6 +11,7 @@ export type RemoteProject = NonNullable<NonNullable<Parameters<Backend['connecti
   readonly name: string
   readonly generation: number
   readonly root: string
+  readonly preparationInstance?: string
 }
 
 /** Names from a document are preferences, never authority to use a machine. */

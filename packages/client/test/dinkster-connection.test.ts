@@ -225,6 +225,45 @@ const jsonResponse = (status: number, body: unknown): Response =>
     headers: { "Content-Type": "application/json" },
   });
 
+it("keeps a refused sibling event open and account refresh under its preparation prefix without restoring authority", async () => {
+  const baseUrl = "http://native/api/packs/install/targets/retained";
+  const requests: string[] = [];
+  const sockets: { url: string; socket: WebSocketLike }[] = [];
+  let reconnect: (() => void) | undefined;
+  const connection = new DinksterConnection({
+    id: C0, baseUrl, clientId: "sibling-draft",
+    fetchFn: async (url) => {
+      requests.push(url);
+      return url === `${baseUrl}/api/account`
+        ? jsonResponse(200, { available: true, canStartSignIn: true, signedIn: false, profile: null,
+          signInUnavailableReason: null, signIn: { state: "idle" }, principalRevision: "signed-out" })
+        : jsonResponse(401, { error: "target-sign-in-required" });
+    },
+    webSocketFactory: (url) => {
+      const socket: WebSocketLike = { binaryType: "", onopen: null, onmessage: null, onclose: null, onerror: null, send() {}, close() {} };
+      sockets.push({ url, socket });
+      return socket;
+    },
+    scheduleFn: (fn) => { reconnect = fn; return fn; },
+    cancelFn: () => { reconnect = undefined; },
+  });
+  try {
+    connection.connect();
+    sockets[0]!.socket.onclose?.({});
+    await vi.waitFor(() => expect(requests).toEqual([`${baseUrl}/api/account`]));
+    reconnect!();
+    expect(sockets.map(({ url }) => url)).toEqual([
+      `${baseUrl.replace(/^http/, "ws")}/api/events?clientId=sibling-draft`,
+      `${baseUrl.replace(/^http/, "ws")}/api/events?clientId=sibling-draft`,
+    ]);
+    expect(await connection.api.identity.account()).toMatchObject({ signedIn: false });
+    await expect(connection.activeEnvironment()).rejects.toMatchObject({ status: 401 });
+    expect(new Set(requests)).toEqual(new Set([`${baseUrl}/api/account`, `${baseUrl}/api/environment`]));
+  } finally {
+    connection.disconnect();
+  }
+});
+
 it("retires account caches and the event stream on verified identity changes, never on stale status", async () => {
   const signedOut = {
     available: true,

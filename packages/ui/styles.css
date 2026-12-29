@@ -2352,7 +2352,6 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-problem-choice { position: relative; display: grid; gap: var(--dinkster-space-8); margin: var(--dinkster-space-8) 0; padding: var(--dinkster-space-8); border: var(--dinkster-border-width) solid var(--dinkster-accent-border); border-radius: var(--dinkster-radius-card); }
 .dinkster-problem-choice::before { content: ''; position: absolute; top: calc(-1 * var(--dinkster-space-4) - var(--dinkster-border-width)); right: var(--dinkster-space-16); width: var(--dinkster-space-8); height: var(--dinkster-space-8); transform: rotate(45deg); border-top: var(--dinkster-border-width) solid var(--dinkster-accent-border); border-left: var(--dinkster-border-width) solid var(--dinkster-accent-border); background: var(--dinkster-surface-quiet); }
 .dinkster-problem-choice > p { margin: 0; }
-.dinkster-problem-choice-separate { display: inline-flex; flex: none; align-items: center; gap: var(--dinkster-space-4); }
 .dinkster-problem-group > .dinkster-disclosure > .dinkster-stack > .dinkster-problem-details { padding-top: 0; }
 .dinkster-problem-block { min-width: 0; cursor: pointer; }
 .dinkster-problem-block .problem-box-line { flex-wrap: wrap; align-items: center; min-height: var(--dinkster-control-compact-height); padding-inline: var(--dinkster-space-4); border: none; }

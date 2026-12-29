@@ -25,7 +25,7 @@ import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { useSignal } from './solid-adapter.js'
 import { isProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
-import { copyText, ProductActionInfo, ProductButton as SharedButton, ProductCodeBlock, ProductDisclosure, ProductLoading, ProductProblems, type ProductProblemBlock, type ProductRole } from '@dinkster/ui'
+import { copyText, ProductButton as SharedButton, ProductCodeBlock, ProductDisclosure, ProductLoading, ProductProblems, type ProductProblemBlock, type ProductRole } from '@dinkster/ui'
 import { packDisplayName } from './pack-display.js'
 
 export function activateProblem(app: AppState, diagnostic: Diagnostic,
@@ -519,11 +519,9 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         })}</p>
         <div class="dinkster-actions">
           <SharedButton fill="solid" density="panel" onClick={() => void install()?.apply?.()}>{message('problems.action.install')}</SharedButton>
-          <span class="dinkster-problem-choice-separate">
-            <SharedButton density="panel" onClick={() => void install()?.separate?.()}>{message('problems.action.installSeparately')}</SharedButton>
-            <ProductActionInfo description={message('projectNeeds.environmentSeparate')} />
-          </span>
+          <SharedButton density="panel" onClick={() => void install()?.separate?.()}>{message('problems.action.installSeparately')}</SharedButton>
         </div>
+        <p>{message('projectNeeds.environmentSeparate')}</p>
       </div>
     }</Show>
   </div>

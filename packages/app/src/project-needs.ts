@@ -159,7 +159,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
         if (!owned()) return;
         if (!selectionCurrent()) throw new Error(t("projectNeeds.activationChanged"));
         this.app.machines.bind(current, target, { id: project.id, uid: project.uid, name: project.name,
-          destination, generation, root: status.open.root });
+          destination, generation, root: status.open.root, preparationInstance: route.instance });
         if (this.projectNeedsReview.get() === review) this.projectNeedsReview.set(undefined);
         release();
         this.projectPackNotification.set({ message: t("projectNeeds.enabled") });
