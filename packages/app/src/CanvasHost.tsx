@@ -879,15 +879,19 @@ export function CanvasHost(props: {
     { equals: sameStringKeys },
   );
   const detailedEditors = createMemo(() => settledEditorViewport().scale >= detailMinScale());
-  // A short reversal can reuse a decoder. A jump to another region should release it.
-  const panMargin = 512;
+  // A reversal across the stage can reuse a decoder. Release distant views immediately.
+  const panMargin = () => Math.max(canvasClientRect().width, canvasClientRect().height);
+  const lastPan = createMemo(() => {
+    settledEditorViewport();
+    return performance.now();
+  });
   const mountedEditorKeys = createMountedOverlayKeys(visibleEditorSpaceKeys, (key) => {
     const item = editorSpaceByKey().get(key);
     if (!detailedEditors() || !item) return false;
     if (item.row.viewId === "core.imageCompare") return true;
     return (item.row.viewId === "core.trim" || item.row.viewId === "core.crop") &&
-      mediaScreenRect(item.node, item.space, settledEditorViewport(), canvasClientRect(), item.paintScale, panMargin) !== undefined;
-  }, 3);
+      mediaScreenRect(item.node, item.space, settledEditorViewport(), canvasClientRect(), item.paintScale, panMargin()) !== undefined;
+  }, 3, lastPan);
   // 3D views pressed while still, most recent first: each takes a live place ahead of the views by distance.
   const [wokenModelViews, setWokenModelViews] = createSolidSignal<
     readonly string[]
@@ -1081,8 +1085,8 @@ export function CanvasHost(props: {
   const mountedMediaIds = createMountedOverlayKeys(visibleMediaPreviewIds, (id) => {
     const item = mediaPreviewById().get(id);
     return detailedEditors() && item?.media.kind === "video" && !item.loading && item.opacity > 0 &&
-      mediaScreenRect(item.node, item.preview, settledEditorViewport(), canvasClientRect(), item.paintScale, panMargin) !== undefined;
-  }, 2);
+      mediaScreenRect(item.node, item.preview, settledEditorViewport(), canvasClientRect(), item.paintScale, panMargin()) !== undefined;
+  }, 2, lastPan);
   const valuePreviewById = createMemo(
     () => new Map(valuePreviews().map((item) => [item.id, livePreview(item)])),
   );
