@@ -182,11 +182,11 @@ export function requestAssetUrl(
 export class AssetsRoutes implements RouteMethods<'assets'> {
   constructor(private readonly transport: RouteTransport) {}
 
-  async access(digests: readonly string[], signal: AbortSignal): Promise<Set<string>> {
+  async access(digests: readonly string[], signal: AbortSignal, scope?: 'local'): Promise<Set<string>> {
     digests = digests.filter(d => /^(?:blake3:[0-9a-f]{64}|trash:[a-z0-9][a-z0-9-]{0,63}:[0-9a-f]{32})$/.test(d))
     if (!digests.length) return new Set()
     const response = await callRoute(this.transport, 'assets', 'access', {
-      body: { scope: 'local', digests }, signal,
+      body: { digests, scope }, signal,
     })
     const payload = await response.json() as { assets?: unknown }
     const remaining = new Set(digests)
@@ -203,11 +203,11 @@ export class AssetsRoutes implements RouteMethods<'assets'> {
 
   availability(
     digests: readonly string[],
-    scope: string,
+    scope: string | undefined,
     signal?: AbortSignal,
   ): Promise<Response> {
     return callRoute(this.transport, 'assets', 'availability', {
-      query: { scope, digest: digests },
+      query: { ...(scope === undefined ? {} : { scope }), digest: digests },
       ...(signal === undefined ? {} : { signal }),
     })
   }

@@ -33,6 +33,7 @@ import {
   UNAVAILABLE_BADGE,
   type CompanionMap,
   type NodeBadge,
+  type SceneNode,
   type NodeOutputText,
   type NodePreview,
   type OutputTextMap,
@@ -959,6 +960,7 @@ export function deriveSceneOverlays(args: {
    */
   readonly runChanged?: (sceneNodeId: string, runtimeIds: readonly string[]) => boolean
   readonly resolveSchema: ((type: string) => NodeSchema | undefined) | undefined
+  readonly price?: ((node: SceneNode, schema: NodeSchema, inputCount: (port: string) => number | undefined) => NodeBadge | undefined) | undefined
   /**
    * Locally evaluate schema-declared expression mirrors and display the
    * results as companion estimates (execution.mirrorPreviews setting).
@@ -1311,10 +1313,17 @@ export function deriveSceneOverlays(args: {
 
   const subgraphOccurrences = subgraphOccurrenceCounts(args.doc)
 
+  noteWork('wiringIndexes')
+  const wiredInputs = new Map<string, number | undefined>()
+  for (const link of scene.links ?? []) {
+    if (link.to.kind === 'port') wiredInputs.set(`${link.to.node}\u0000${link.to.port}`, link.listCount)
+  }
   const badges: Record<string, NodeBadge[]> = {}
   for (const n of scene.nodes) {
     const list: NodeBadge[] = []
     const s = n.isSubgraph ? undefined : args.resolveSchema?.(n.node.type)
+    const price = s && args.price?.(n, s, port => wiredInputs.get(`${n.id}\u0000${port}`))
+    if (price) list.push(price)
     // Bottom lane, left to right: error, warning, info. The error tab is the
     // ONE visual for the job error report (rider on Dinkster #368: errors are
     // never a log level); dismissal hides it for this run only.
@@ -1444,9 +1453,6 @@ export function deriveSceneOverlays(args: {
     return source !== undefined && args.exactProducer?.(source) === true
   }
   const noMedia: { outputs: ReadonlyMap<string, MediaBeforeRun>; input?: MediaBeforeRun } = { outputs: new Map() }
-  noteWork('wiringIndexes')
-  const wiredInputs = new Set((scene.links ?? []).flatMap((link) =>
-    link.to.kind === 'port' ? [`${link.to.node}\u0000${link.to.port}`] : []))
   const walker = args.resolveSchema === undefined || !mirrorsOn || args.frozen
     ? undefined : occurrenceWalker(args.doc, args.resolveSchema)
   for (const n of scene.nodes) {

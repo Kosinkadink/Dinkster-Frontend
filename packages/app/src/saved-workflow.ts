@@ -13,6 +13,7 @@ import { workflowReplacements } from './workflow-replacements.js'
 import { prepareWorkflow, queueCaptureTargets, virtualResolver, workflowCompileInput } from './workflow-preparation.js'
 
 export async function prepareSavedWorkflow(connection: DinksterConnection, raw: unknown, scope: ExecutionScope): Promise<CompileResult> {
+  const principal = connection.assetAuthority.principalSignal
   const format = detectFormat(raw)
   const legacy = format === 'litegraph-workflow' || format === 'comfy-api-prompt'
   if (format === 'unknown' || (format === 'dinkster-workflow' && Array.isArray((raw as JsonObject).nodes) && 'links' in (raw as JsonObject))) {
@@ -86,6 +87,7 @@ export async function prepareSavedWorkflow(connection: DinksterConnection, raw: 
   })
   // Each answer can expose another field. Never use the provisional artifact to submit.
   for (let pass = 0; pass < 32; pass++) {
+    principal.throwIfAborted()
     const result = prepareWorkflow(input)
     if (!pendingCalls.size && !pendingFiles.size) {
       if (!result.ok) return { ok: false, diagnostics: [...diagnostics, ...result.diagnostics] }
@@ -107,7 +109,7 @@ export async function prepareSavedWorkflow(connection: DinksterConnection, raw: 
       return { ok: true, artifact: { ...artifact, diagnostics } }
     }
     for (const digest of pendingFiles) {
-      const { facts, source } = fileFactAnswer(digest, await connection.fetchAssetMetadata(digest, { scope: 'local' }))
+      const { facts, source } = fileFactAnswer(digest, await connection.fetchAssetMetadata(digest, { signal: principal }))
       if (source.factsError || source.factsErrorCode) throw new Error(`Cannot resolve file facts for ${digest}`)
       files.set(digest, facts)
     }
@@ -123,6 +125,7 @@ export async function prepareSavedWorkflow(connection: DinksterConnection, raw: 
 
 export async function savedWorkflow(connection: DinksterConnection, raw: unknown, scope: ExecutionScope,
   workflowName: string, action: 'check' | 'run', jobId: string) {
+  const principal = connection.assetAuthority.principalSignal
   const result = await prepareSavedWorkflow(connection, raw, scope)
   if (!result.ok) return result
   const { artifact } = result
@@ -130,6 +133,7 @@ export async function savedWorkflow(connection: DinksterConnection, raw: unknown
   const summary = { semanticHash: artifact.semanticHash, schemaHash: artifact.schemaHash, scope,
     choices: artifact.choices, listCountChoices: artifact.listCountChoices, diagnostics: artifact.diagnostics }
   await connection.fetchSchemas({ ifNoneMatch: connection.schemasEtag })
+  principal.throwIfAborted()
   if (action === 'check') return { ...summary, ...await connection.checkWorkflow(artifact, options) }
   let jobRef: string | undefined
   try {

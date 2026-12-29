@@ -11,8 +11,8 @@
  */
 
 import { ProductScrollbar, productGeometry } from '@dinkster/ui'
-import { For, Show } from 'solid-js'
-import type { NodeBadge } from '@dinkster/canvas'
+import { createSignal, For, Show } from 'solid-js'
+import type { BadgeRect, NodeBadge, SceneNode, Viewport } from '@dinkster/canvas'
 import Check from 'lucide-solid/icons/check'
 import { replacementGuidance, type DeprecationBadgeInfo, type SubgraphBadgeInfo } from './badge-info.js'
 import type { NodeProblemKind } from './problem-display.js'
@@ -24,8 +24,22 @@ import { useAppMessage } from './locale.js'
 export interface BadgeAnchor {
   readonly x: number
   readonly y: number
+  readonly priceAnchor?: { above: number; right: number; left: number; below: number } | undefined
   readonly nodeId: string
   readonly badge: NodeBadge
+}
+
+export function badgePosition(rect: BadgeRect, vp: Viewport, node?: SceneNode) {
+  return {
+    x: rect.x * vp.scale + vp.x,
+    y: (rect.y + rect.height) * vp.scale + vp.y + 6,
+    priceAnchor: node ? {
+      above: rect.y * vp.scale + vp.y - 6,
+      right: (node.x + node.layout.width) * vp.scale + vp.x + 6,
+      left: node.x * vp.scale + vp.x - 6,
+      below: (node.y + node.layout.height) * vp.scale + vp.y + 6,
+    } : undefined,
+  }
 }
 
 export function BadgePopover(props: {
@@ -38,19 +52,51 @@ export function BadgePopover(props: {
   onClose: () => void
 }) {
   const message = useAppMessage()
+  const [position, setPosition] = createSignal({ x: props.anchor.x, y: props.anchor.y })
+  const place = (el: HTMLElement) => {
+    const { badge, priceAnchor, x } = props.anchor
+    const pane = el.offsetParent
+    if (badge.price && priceAnchor && pane) {
+      const toolbar = parseFloat(getComputedStyle(el).getPropertyValue('--canvas-toolbar-bottom')) || 0
+      const { width, height } = el.getBoundingClientRect()
+      const aligned = Math.max(0, Math.min(x, pane.clientWidth - width))
+      const top = priceAnchor.above - height
+      const side = priceAnchor.right + width <= pane.clientWidth ? priceAnchor.right : priceAnchor.left - width
+      if (top >= toolbar) setPosition({ x: aligned, y: top })
+      else setPosition({
+        x: side >= 0 ? side : aligned,
+        y: Math.max(toolbar, Math.min(side >= 0 ? priceAnchor.above : priceAnchor.below, pane.clientHeight - height)),
+      })
+    }
+    el.focus()
+  }
   return (
     <div
       class="badge-popover"
       data-testid="badge-popover"
       data-badge={props.anchor.badge.id}
       tabindex="-1"
-      ref={(el) => queueMicrotask(() => el.focus())}
-      use:productGeometry={{ left: `${props.anchor.x}px`, top: `${props.anchor.y}px` }}
+      role={props.anchor.badge.price ? 'dialog' : undefined}
+      aria-label={props.anchor.badge.price ? message('canvas.price.estimate') : undefined}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !props.anchor.badge.price) return
+        event.preventDefault()
+        event.stopPropagation()
+        props.onClose()
+      }}
+      ref={(el) => queueMicrotask(() => place(el))}
+      use:productGeometry={{ left: `${position().x}px`, top: `${position().y}px` }}
       onFocusOut={(e) => {
         // Stay open while focus moves within the popover (buttons).
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) props.onClose()
       }}
     >
+      <Show when={props.anchor.badge.price}>
+        {(price) => <>
+          <div class="badge-popover-title">{message('canvas.price.estimate')}</div>
+          <p class="badge-popover-line">{price().exact}</p>
+        </>}
+      </Show>
       <Show when={props.anchor.badge.id.startsWith('core.problem.')}>
         {(() => {
           const kind = props.anchor.badge.id.slice('core.problem.'.length) as NodeProblemKind

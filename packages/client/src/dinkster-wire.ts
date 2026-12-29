@@ -83,6 +83,8 @@ import {
   type ExecutionArm,
   type DinksterGraphWire,
   type DinksterInputWire,
+  type DinksterNodeEntryWire,
+  nativeNodeEntry,
   type DinksterJobWire,
   type DinksterNodesPayload,
   type DinksterWireSchema,
@@ -180,15 +182,7 @@ export function promptToDinksterGraph(
   prompt: Prompt,
   resolve: SchemaResolver,
 ): PromptToGraphResult {
-  const nodes: Record<
-    string,
-    {
-      nodeType: string;
-      inputs: Record<string, DinksterInputWire>;
-      outputMembers?: Readonly<Record<string, readonly string[]>>;
-      slotVariants?: Readonly<Record<string, string>>;
-    }
-  > = {};
+  const nodes: Record<string, DinksterNodeEntryWire> = {};
   const diagnostics: Diagnostic[] = [];
   const compilerOutputs = new Map<string, readonly string[]>();
   for (const [nodeId, node] of Object.entries(prompt)) {
@@ -254,14 +248,7 @@ export function promptToDinksterGraph(
       }
       inputs[inputId] = { $link: { node: producerId, output: outputId } };
     }
-    // Stored dynamic choices pass through verbatim; the compiler owns their
-    // materialized paths and validation.
-    nodes[nodeId] = {
-      nodeType: node.class_type,
-      inputs,
-      ...(node.outputMembers ? { outputMembers: node.outputMembers } : {}),
-      ...(node.slotVariants ? { slotVariants: node.slotVariants } : {}),
-    };
+    nodes[nodeId] = nativeNodeEntry(node, inputs);
   }
   return diagnostics.length > 0
     ? { ok: false, diagnostics }

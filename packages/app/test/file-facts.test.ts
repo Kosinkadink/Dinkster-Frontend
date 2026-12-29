@@ -1,11 +1,43 @@
 import { expect, it } from 'vitest'
 import { FileFacts } from '../src/file-facts.js'
 import english from '../src/locales/en.json'
-import { registerCatalog } from '@dinkster/core'
+import { asConnectionId, registerCatalog } from '@dinkster/core'
+import { DinksterConnection } from '@dinkster/client'
 
 registerCatalog('en', english)
 
 const digest = `blake3:${'a'.repeat(64)}`
+
+it('isolates same-origin project facts and retires snapshots and late reads with the principal', async () => {
+  const connection = (project: string) => new DinksterConnection({
+    id: asConnectionId('native'), baseUrl: 'http://engine', clientId: 'editor', project,
+  })
+  const owner = connection('studio')
+  const answer = { digest, metadata: { facts: { width: 91 } } }
+  let finish!: (value: unknown) => void
+  let start!: () => void
+  const started = new Promise<void>(resolve => { start = resolve })
+  const facts = new FileFacts(async key => {
+    if (key === digest) return answer
+    start()
+    return new Promise(resolve => { finish = resolve })
+  }, owner)
+  facts.setActive(true)
+  await facts.ensure(digest)
+  const snapshot = facts.snapshot()
+  expect(snapshot(digest)?.width).toBe(91)
+  const other = new FileFacts(async () => undefined, connection('other'))
+  other.setActive(true)
+  expect(other.displayRead(digest)).toBeUndefined()
+  const second = `blake3:${'b'.repeat(64)}`
+  const read = facts.ensure(second)
+  await started
+  owner.disconnect()
+  finish({ ...answer, digest: second })
+  await read
+  expect(snapshot(digest)).toBeUndefined()
+  expect(facts.displayRead(second)).toBeUndefined()
+})
 
 it('shares exact video demand without blocking the picture or giving execution a header count', async () => {
   const modes: boolean[] = []

@@ -9,6 +9,7 @@ import { editorUnfoldedByDefault, memberSpans, previewFoldedOf, type WireStyle }
 import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type BlueprintFailure, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag } from "@dinkster/client"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
 import { resultBadge } from "./data-lens.js"
+import { createNodePrices } from "./node-prices.js"
 import { executionAtIterations } from "./region-iteration.js"
 import { buttonKey, type ButtonPlace, type ButtonState } from "./button-presses.js"
 import { canvasMeasures } from "./canvas-measures.js"
@@ -78,7 +79,7 @@ import { fileRowLiteralType, occurrenceWalker, type OccurrencePlace } from "@din
 import { NodeCatalogRecovery } from "./NodeCatalogRecovery.js"
 import { ProductCascadingMenu } from "@dinkster/ui"
 import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionGroupInvocation, selectionLifecycleMenuGroups, selectionOnSurface, selectionSurfaces, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from "./menu-target.js"
-import { BadgePopover, type BadgeAnchor } from "./BadgePopover.js"
+import { BadgePopover, badgePosition, type BadgeAnchor } from "./BadgePopover.js"
 import { nodeHeaderTooltipImmediate, type TooltipController } from "./tooltips.js"
 import { deprecationBadgeInfo, replacementGuidance, subgraphBadgeInfo } from "./badge-info.js"
 import { configuredWorkers, SubgraphMachineMenu, type MachineAnchor } from "./RunMachineMenu.js"
@@ -2003,10 +2004,7 @@ export function CanvasHost(props: {
       return (
         backend.protocol === "dinkster" &&
         (
-          await backend.connection.checkAssetAvailability([digest], {
-            scope: "local",
-            ...(signal === undefined ? {} : { signal }),
-          })
+          await backend.connection.checkAssetAvailability([digest], signal ? { signal } : {})
         )[0]?.status === "available"
       );
     },
@@ -5215,14 +5213,8 @@ export function CanvasHost(props: {
           const vp = renderer.getViewport();
           setBadgePopover({
             lifetime: {},
-            owner: JSON.stringify([
-              tab.id,
-              tab.store.doc.lineage,
-              currentGraphId(tab),
-              viewInstancePath(tab),
-            ]),
-            x: rect.x * vp.scale + vp.x,
-            y: (rect.y + rect.height) * vp.scale + vp.y + 6,
+            owner: JSON.stringify([tab.id, tab.store.doc.lineage, currentGraphId(tab), viewInstancePath(tab)]),
+            ...badgePosition(rect, vp, badge.price ? node : undefined),
             nodeId: node.id,
             badge,
           });
@@ -9833,8 +9825,7 @@ export function CanvasHost(props: {
                   graphId,
                   viewInstancePath(tab),
                 ]),
-                x: rect.x * vp.scale + vp.x,
-                y: (rect.y + rect.height) * vp.scale + vp.y + 6,
+                ...badgePosition(rect, vp),
                 nodeId: node.id,
                 badge: rect.badge,
               });
@@ -10398,6 +10389,8 @@ export function CanvasHost(props: {
       refreshSceneOverlays(tab);
     };
     let refreshProgress: ReturnType<typeof runningOverlayUpdates> | undefined;
+    const prices = createNodePrices(() => renderer.scheduleBeforePaint(refreshPreviews));
+    onCleanup(prices.dispose);
     function refreshSceneOverlays(tab: Tab | undefined): void {
       refreshProgress = undefined;
       closureRead = liveRead = NOT_READ;
@@ -10410,6 +10403,7 @@ export function CanvasHost(props: {
         return;
       deferredPeeks.clear();
       if (!tab) {
+        prices.clear();
         displayCompanionWorker.dispose();
         executedPreviews.clear();
         previewOwner = undefined;
@@ -10623,6 +10617,7 @@ export function CanvasHost(props: {
         props.app.settings.get<boolean>("execution.mirrorPreviews") === true;
       const displayBackend = props.app.backendForTab(tab);
       const fileFacts = frozen ? undefined : displayBackend.fileFacts;
+      const estimates = prices.begin(displayBackend.connection, tab.store.doc, gid, renderer.getDesignTokens().colors.paid);
       const model = deriveSceneOverlays({
         scene,
         companionSources: (def, path, defaults, producerValue) => {
@@ -10743,6 +10738,7 @@ export function CanvasHost(props: {
           exec === undefined ? undefined : dismissedLogTabs().get(exec.key),
         rowProblems: projectedProblems.rows,
         resolveSchema: reg?.resolve,
+        price: frozen ? undefined : estimates.price,
         mirrorPreviews: props.app.settings.get<boolean>(
           "execution.mirrorPreviews",
         ),
@@ -10756,6 +10752,7 @@ export function CanvasHost(props: {
         values,
         typeDisplayNames: reg?.typeDisplayNames,
       });
+      estimates.finish();
 
       nodeProblems = model.nodeProblems;
       renderer.setNodeStates(model.states);
@@ -11353,13 +11350,10 @@ export function CanvasHost(props: {
           renderer
             .getNodeBadgeLayout(node)
             .find((entry) => entry.badge.id === anchor.badge.id);
-        if (!rect) return undefined;
-        const vp = renderer.getViewport();
-        if (
-          anchor.x !== rect.x * vp.scale + vp.x ||
-          anchor.y !== (rect.y + rect.height) * vp.scale + vp.y + 6
-        )
-          return undefined;
+        if (!rect || rect.badge.price?.selection !== anchor.badge.price?.selection) return undefined;
+        const { x, y, priceAnchor } = badgePosition(rect, renderer.getViewport(), rect.badge.price ? node : undefined);
+        // The price label changes width while a new estimate loads.
+        if (anchor.y !== y || (anchor.priceAnchor?.left ?? anchor.x) !== (priceAnchor?.left ?? x)) return undefined;
         return { ...anchor, badge: rect.badge };
       });
       setSemanticSource({
@@ -11793,7 +11787,7 @@ export function CanvasHost(props: {
             .map((target) => target.nodeId)
             .filter((id) => def.nodes[id])
         : [];
-      if (!tab || isReadOnlyTab(tab) || !def) {
+      if (!tab || isReadOnlyTab(tab) || !def || badgePopover()?.badge.price) {
         renderer.setToolbox([]);
         return;
       }
@@ -12276,6 +12270,7 @@ export function CanvasHost(props: {
               ? Object.values(hit.row.parts.writes)[0]!
               : hit.row.valueKey,
           ...(hit.row.parts !== undefined ? { parts: hit.row.parts } : {}),
+          ...(hit.row.generatePolicy === true ? { generatePolicy: true as const } : {}),
           ...(hit.row.repeatBinding === true
             ? { repeatBinding: true as const }
             : {}),
@@ -12815,9 +12810,9 @@ export function CanvasHost(props: {
           : panelWire.value === undefined
             ? { value: null, state: "unknown" as const }
             : { value: panelWire.value });
-      const storedValue = Object.hasOwn(node.node.values, row.valueKey)
+      const storedValue = row.derivedValue ?? (Object.hasOwn(node.node.values, row.valueKey)
         ? node.node.values[row.valueKey]
-        : declared;
+        : declared);
       const stored = formatReadOnlyWidgetValue(storedValue, row.spec);
       const optionsState =
         node.elaborated === undefined

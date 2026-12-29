@@ -38,6 +38,7 @@
  */
 
 import { diag, type Diagnostic, type DiagnosticAnchor, type DiagnosticRef } from '../diagnostics.js'
+import { partnerGenerationTypes } from '../extensions/partner-generation.js'
 import {
   suppressedDeliveryKey,
   type BoundaryRouteLeg,
@@ -111,6 +112,7 @@ import {
   typedLiteralWire,
   absentInputWire,
   isAbsentInputWire,
+  nativeNodeEntry,
   validateDinksterGraph,
   type DinksterGraphEntryWire,
   type DinksterGraphValidationNode,
@@ -3788,6 +3790,7 @@ function compileImpl(
     prompt[fn.runtimeId] = {
       class_type: fn.node.type,
       inputs,
+      ...(fn.node.generatePolicy === 'everyRun' && partnerGenerationTypes.has(fn.node.type) ? { generatePolicy: fn.node.generatePolicy } : {}),
       outputIds: fn.elab.outputs.filter((output) => output.wireable !== false)
         .map((output) => nativeOutputId(fn.runtimeId, output)),
       ...(fn.elab.outputMembers ? { outputMembers: fn.elab.outputMembers } : {}),
@@ -4095,13 +4098,7 @@ function compileImpl(
         const fixedSeedInputs = fn.elab.inputs.filter((input) => input.spec.seed === true && input.apiName !== undefined &&
           !fn.linkedInputs.has(input.spec.id) && wiredLiterals.has(JSON.stringify([fn.runtimeId, input.spec.id])))
           .map((input) => input.apiName!)
-        nodes[nodeId] = {
-          nodeType: compiled.class_type,
-          inputs: nativeInputs(compiled, scopeRegion),
-          ...(fixedSeedInputs.length > 0 ? { fixedSeedInputs } : {}),
-          ...(compiled.outputMembers ? { outputMembers: compiled.outputMembers } : {}),
-          ...(compiled.slotVariants ? { slotVariants: compiled.slotVariants } : {}),
-        }
+        nodes[nodeId] = nativeNodeEntry(compiled, nativeInputs(compiled, scopeRegion), fixedSeedInputs)
         continue
       }
       const contract = region.node.region!

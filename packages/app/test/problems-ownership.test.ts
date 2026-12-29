@@ -616,6 +616,30 @@ describe('workflow asset presence', () => {
     }, links: {} } },
   }
 
+  it('checks workflow files under the signed project grant without requesting local access', async () => {
+    vi.stubGlobal('fetch', async (input: string) => {
+      const url = new URL(input)
+      if (url.searchParams.has('scope')) return Response.json({ error: 'capability-required' }, { status: 403 })
+      if (url.pathname === '/api/assets/availability') return Response.json({
+        assets: url.searchParams.getAll('digest').map(digest => ({ digest, status: digest === first.digest ? 'available' : 'missing' })),
+      })
+      if (url.pathname.endsWith('/metadata') && decodeURIComponent(url.pathname).includes(first.digest))
+        return Response.json({ digest: first.digest, metadata: { facts: { width: 91 } } })
+      return Response.json({}, { status: 404 })
+    })
+    const { backend } = await nativeSetup()
+    vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
+    backend.fileFacts.reset(true)
+    await app.openDocument({ ...document, lineage: 'signed-files' }, 'Files')
+    const tab = app.activeTab()!
+    app.setTabTarget(tab.id, backend.id)
+    await vi.waitFor(() => {
+      expect(backend.fileFacts.read(first.digest)?.width).toBe(91)
+      expect(app.problems.get().filter(p => p.owner === tab.id && p.code.startsWith('asset.')))
+        .toMatchObject([{ code: 'asset.availability.missing', data: { digest: other.digest } }])
+    })
+  })
+
   it('reports missing files once while preserving present-file read failures in either response order', async () => {
     const { backend } = await nativeSetup()
     vi.spyOn(backend.connection.api.assets, 'access').mockResolvedValue(new Set([first.digest, other.digest]))

@@ -30,7 +30,7 @@ export function AppToasts(props: {
       id: `refusal:${tab.id}`,
       message: message('problems.queueRefused'),
       detail: problems().find((problem) => problem.owner === tab.id &&
-        ['submit.homeUnavailable', 'submit.environmentChanged', 'submit.targetRequired'].includes(problem.code))?.message
+        ['submit.homeUnavailable', 'submit.environmentChanged', 'submit.targetRequired', 'submit.approvalChanged'].includes(problem.code))?.message
         ?? message('shell.status.problemCount', { count: summary.count }),
       tone: 'error',
       persistent: true,

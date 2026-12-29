@@ -88,6 +88,7 @@ const badgeStatus = (badge: NodeBadge): string | undefined => {
     case 'core.error.lastRun': return 'runtime error from the last run, changed since'
     case 'core.execution.blocked': return badge.glyph
     case 'core.execution.expanded': return badge.glyph
+    case 'core.price': return badge.price?.exact ?? badge.glyph
     case 'core.problem.error': return badge.glyph.toLowerCase()
     case 'core.problem.warning': return badge.glyph.toLowerCase()
     case 'core.mode.muted': return 'muted'

@@ -104,6 +104,7 @@ const DATA_DOMAINS = {
   "installation-sandbox-packs": { on: ["home-restart", "engine-ready"] },
   "installation-addresses": { on: ["home-restart"] },
   nodes: { on: ["reconnect", "engine-ready", "upload-policy"] },
+  "node-estimate": { on: ["reconnect", "home-restart", "engine-ready"] },
   "provisional-nodes": { on: ["reconnect", "home-restart", "engine-ready"] },
   "project-definitions": { on: ["reconnect", "home-restart", "engine-ready"] },
   projects: {

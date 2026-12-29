@@ -527,6 +527,7 @@ export const WORKFLOW_SCHEMA = {
         type: { type: 'string', minLength: 1 },
         virtual: { const: true },
         values: { type: 'object' },
+        generatePolicy: { const: 'everyRun' },
         modelProfile: {
           type: 'object', required: ['eligible'],
           properties: { eligible: { type: 'array', items: { type: 'string' } }, family: { type: 'string' }, source: { type: 'string' } },

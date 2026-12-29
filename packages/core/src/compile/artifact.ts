@@ -26,6 +26,7 @@ export type ExecutionScope =
 /** The flat V1 prompt shape the current server accepts (compiler OUTPUT only). */
 export interface PromptNode {
   readonly class_type: string
+  readonly generatePolicy?: 'everyRun'
   readonly inputs: Readonly<Record<string, Json | readonly [string, number]>>
   /** Compiler-owned native IDs in wireable output-index order; absent in legacy prompts. */
   readonly outputIds?: readonly string[]

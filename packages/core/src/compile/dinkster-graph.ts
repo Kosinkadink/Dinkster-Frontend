@@ -38,6 +38,7 @@
  */
 
 import { diag, type Diagnostic, type DiagnosticAnchor } from '../diagnostics.js'
+import type { PromptNode } from './artifact.js'
 import { messageName, messageParts, messagePlainText } from '../message-names.js'
 import { isValidExecutionTarget, normalizeExecutionTarget, type Json } from '../format/document.js'
 import type { PortRef } from '../ids.js'
@@ -150,6 +151,7 @@ export type DinksterInputWire = DinksterLinkWire | DinksterTypedLiteralWire | Di
 
 export interface DinksterNodeEntryWire {
   readonly nodeType: string
+  readonly generatePolicy?: 'everyRun'
   readonly inputs: Readonly<Record<string, DinksterInputWire>>
   /** Wired constants inlined by the compiler must not derive a receiver's seed. */
   readonly fixedSeedInputs?: readonly string[]
@@ -160,6 +162,18 @@ export interface DinksterNodeEntryWire {
    * these choices alone (type-blind, deterministic).
    */
   readonly slotVariants?: Readonly<Record<string, string>>
+}
+
+/** Flat and region graphs carry the same node metadata outside supplier inputs. */
+export function nativeNodeEntry(node: PromptNode, inputs: DinksterNodeEntryWire['inputs'], fixedSeedInputs?: readonly string[]): DinksterNodeEntryWire {
+  return {
+    nodeType: node.class_type,
+    inputs,
+    ...(node.generatePolicy ? { generatePolicy: node.generatePolicy } : {}),
+    ...(fixedSeedInputs?.length ? { fixedSeedInputs } : {}),
+    ...(node.outputMembers ? { outputMembers: node.outputMembers } : {}),
+    ...(node.slotVariants ? { slotVariants: node.slotVariants } : {}),
+  }
 }
 
 export type DinksterRegionBinding = 'zip' | 'cross' | 'broadcast'

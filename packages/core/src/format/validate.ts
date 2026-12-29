@@ -374,6 +374,9 @@ function checkNode(c: ShapeChecker, v: unknown, path: string): void {
   if (v['mode'] !== undefined && (typeof v['mode'] !== 'string' || !NODE_MODES.has(v['mode']))) {
     c.fail(`${path}.mode`, `expected one of ${[...NODE_MODES].join('|')}`)
   }
+  if (v['generatePolicy'] !== undefined && v['generatePolicy'] !== 'everyRun') {
+    c.fail(`${path}.generatePolicy`, 'expected everyRun')
+  }
   if (v['dynamic'] !== undefined && c.obj(v['dynamic'], `${path}.dynamic`)) {
     for (const [k, st] of Object.entries(v['dynamic'])) {
       checkDynamicPortState(c, st, `${path}.dynamic.${k}`)

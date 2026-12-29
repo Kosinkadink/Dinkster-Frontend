@@ -179,6 +179,7 @@ function semanticNode(n: NodeData): Json {
     id: n.id,
     type: n.type,
     values: n.values,
+    ...(n.generatePolicy ? { generatePolicy: n.generatePolicy } : {}),
     ...(n.controllers ? { controllers: n.controllers } : {}),
     ...(n.mode && n.mode !== 'active' ? { mode: n.mode } : {}),
     ...(n.additionalInputs?.length ? { additionalInputs: n.additionalInputs } : {}),

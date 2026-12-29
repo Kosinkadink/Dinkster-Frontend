@@ -7,6 +7,7 @@
  */
 
 import { diag, type Diagnostic } from '../diagnostics.js'
+import { admitNativeReferences } from '../extensions/partner-generation.js'
 import type { Json } from '../format/document.js'
 import { isReplacementRule, type ReplacementRule } from '../replace/model.js'
 import { isImportRule, type ImportRule } from '../replace/import-model.js'
@@ -225,11 +226,10 @@ export interface DinksterWireSchema {
   readonly searchTerms?: unknown
   /** Optional document-time branch selector. */
   readonly selector?: unknown
-  /** Host-attached pack attribution (not part of the schema wire proper). */
+  /** Host metadata outside the signed schema: pack, encoder admissions, signature and execution capabilities. */
   readonly pack?: unknown
-  /** Interface signature (always present on backends serving env stamping). */
+  readonly nativeAssetInputs?: unknown
   readonly signature?: unknown
-  /** Host-normalized execution implementations (not worker lane names). */
   readonly executionArms?: unknown
   readonly residentAffinity?: unknown
   readonly unavailableReason?: unknown
@@ -2405,7 +2405,7 @@ function decodeBodySchema(nodeType: string, wire: DinksterWireSchema, diags: Dia
     ...(mirrorBindings === undefined ? {} : { mirrorBindings }),
   })
   return {
-    body,
+    body: wire.pack === 'dinkster-nodes-remote' ? admitNativeReferences(nodeType, body, wire.nativeAssetInputs) : body,
     ...(Object.keys(tables).length > 0 ? { tables } : {}),
     ...(Object.keys(derived).length > 0 ? { derived } : {}),
     ...(validate.length > 0 ? { validate } : {}),

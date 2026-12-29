@@ -1,5 +1,6 @@
 import { retainPageValue, retainedPageValue } from "@dinkster/ui"
 import { dataRead } from "./data-invalidation.js"
+import { mediaOwner } from "./asset-content.js"
 import { appDiagnostic } from "./locale.js"
 import { missingAssetText } from "./asset-browser/helpers.js"
 import { asNodeId, createSignal, diag, type DocumentSession, stampEnvironment, t, occurrenceKey, subgraphDefIdOf, type Diagnostic, type NodeSchema, type WorkflowDocument } from "@dinkster/core"
@@ -770,14 +771,9 @@ export class WorkflowChecks
     const read = dataRead(
       backend.connection,
       "asset-presence",
-      [
-        backend.connection.principalGeneration.get(),
-        "local",
-        digests,
-      ],
+      [mediaOwner(backend.connection), digests],
       () =>
         backend.connection.checkAssetAvailability(digests, {
-          scope: "local",
           signal: AbortSignal.timeout(5000),
         }),
       { versioned: true, cacheable: () => !this.app.workflowCatalogPending(tab), live: false },
@@ -888,10 +884,7 @@ export class WorkflowChecks
       retrying = true;
       void requestWithDeadline(
         (signal) =>
-          backend.connection.checkAssetAvailability(missing, {
-            scope: "local",
-            signal,
-          }),
+          backend.connection.checkAssetAvailability(missing, { signal }),
         undefined,
         check.controller.signal,
       )
