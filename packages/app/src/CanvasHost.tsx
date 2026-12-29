@@ -14794,7 +14794,7 @@ export function CanvasHost(props: {
                   editorViewport(),
                   canvasClientRect(),
                   current.paintScale,
-                  current.media.kind === "video" && !current.loading ? panMargin : 0,
+                  current.media.kind === "video" && !current.loading ? panMargin() : 0,
                 );
           };
           const covers = createMemo(() => nodeCovers(id), [], {
