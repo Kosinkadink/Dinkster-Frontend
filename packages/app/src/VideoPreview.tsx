@@ -1,7 +1,7 @@
 import { formatMediaDimensions } from './media-dimensions.js'
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, useContext } from 'solid-js'
+import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup, useContext } from 'solid-js'
 import { containRect, type NodePreview } from '@dinkster/canvas'
-import { fetchMediaBlob, type RenditionResult } from '@dinkster/client'
+import { fetchMediaBlob, type RenditionResult, type videoWindows } from '@dinkster/client'
 import { CanvasItemStrip, ProductFieldError, ProductIconButton, ProductImage, ProductNotice } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -77,6 +77,9 @@ export function VideoPreview(props: {
   let fallbackUrl: string | undefined
   let sourceRequest: AbortController | undefined
   let sourceDispose: (() => void) | undefined
+  let windows: ReturnType<typeof videoWindows> | undefined
+  let original: string | undefined
+  let windowed = false
   let nativeSeek = false
   let smaller = false
   let pictureArea: HTMLDivElement | undefined
@@ -116,6 +119,11 @@ export function VideoPreview(props: {
     onCleanup(() => { controller.abort(); for (const url of urls) URL.revokeObjectURL(url) })
   }))
   const [src, setSrc] = createSignal<string>()
+  const [incoming, setIncoming] = createSignal<string>()
+  // Ordinary rendition changes keep the same video and scrubber. Only a live
+  // handoff adds a player behind it, then promotes that already-playing element.
+  const [front, setFront] = createSignal(0)
+  const players = createMemo(() => incoming() ? [front() + 1, front()] : [front()])
   const [mime, setMime] = createSignal<string>()
   const [position, setPosition] = createSignal(0)
   const [duration, setDuration] = createSignal(0)
@@ -174,12 +182,130 @@ export function VideoPreview(props: {
   }
   const canPlay = () => mime()?.startsWith('video/') !== false && (src() !== undefined || onDemand())
   const unavailable = () => decodeFailed() || (!canPlay() && !busy())
+  const changeStream = (url: string) => {
+    if (video && !buffering() && !inspecting()) setPosition(video.currentTime)
+    windowed = url !== original
+    setBuffering(true)
+    nativeSeek = true
+    setMime('video/mp4')
+    setSrc(url)
+  }
+  const offerStream = (url: string) => {
+    if (original && video && !video.paused && !video.error && !buffering() && !video.seeking) setIncoming(url)
+    else changeStream(url)
+  }
+  const startWindows = (required: boolean) => {
+    const saved = playbackSource(), length = total()
+    if (!saved?.windows || !sourceRequest || !(length > 0)) return false
+    if (required) { abandonHandoff(); original = undefined; setBuffering(playing()) }
+    windows ??= saved.windows(sourceRequest.signal, length, offerStream, () => {
+      setIncoming(undefined)
+      windows = undefined
+      if (original && windowed) offerStream(original)
+      else if (!original) { setBuffering(false); setPlaying(false); setDecodeFailed(true) }
+    })
+    if (required) windows.require()
+    windows.update(position(), playing())
+    return true
+  }
+  const abandonHandoff = (retry = false) => {
+    if (!incoming()) return
+    windows?.dispose(); windows = undefined
+    setIncoming(undefined)
+    if (windowed && original) changeStream(original)
+    else if (retry) startWindows(false)
+  }
+  createEffect(on([position, playing], ([time, active]) => {
+    if (!active && incoming()) abandonHandoff(true)
+    else windows?.update(time, active)
+  }))
+  // Warm the replacement behind the original. Changing a playing element's src
+  // empties its audio queue even when both MP4 windows have already arrived.
+  const prepareHandoff = (next: HTMLVideoElement, url: string) => {
+    const current = video
+    if (!current) { abandonHandoff(); return }
+    let frame = 0
+    const started = performance.now()
+    const timeout = setTimeout(() => abandonHandoff(), 1000)
+    onCleanup(() => {
+      clearTimeout(timeout)
+      cancelAnimationFrame(frame)
+      if (video === current) current.volume = level()
+      if (video !== next) { next.pause(); next.removeAttribute('src'); next.load() }
+    })
+    next.addEventListener('loadedmetadata', () => {
+      if (url === original || (next.buffered.length && next.buffered.start(0) > 0)) next.currentTime = current.currentTime
+    }, { once: true })
+    next.addEventListener('canplay', () => {
+      if (url !== incoming() || closing) return
+      // Allow one audio packet for seek and decoder startup.
+      const start = current.currentTime + current.playbackRate * 0.02
+      next.currentTime = start
+      let fade: number | undefined
+      let drift = 0, samples = 0, since = 0
+      const align = (now: number) => {
+        if (url !== incoming() || closing) return
+        if (current.paused || current.seeking || current !== video || next.paused) { abandonHandoff(); return }
+        frame = requestAnimationFrame(align)
+        const delta = current.currentTime - next.currentTime
+        if (fade === undefined) {
+          // Media clocks advance in blocks. Average over two typical picture
+          // intervals, correcting only the inaudible decoder's clock.
+          if (next.seeking || next.readyState < 3 || next.currentTime <= start) return
+          if (!samples) since = now
+          drift += delta
+          samples++
+          if (now - since < 80) return
+          const lag = drift / samples
+          drift = samples = 0
+          // When the smaller buffer is running out, prefer a ramp within one
+          // audio packet to unloading a playing decoder at the deadline.
+          const recovering = url === original && now - started > 700
+          if (Math.abs(lag) < (recovering ? 0.021 : 0.012)) {
+            if (recovering || next.playbackRate === current.playbackRate) fade = now
+            next.playbackRate = current.playbackRate
+          } else next.playbackRate = current.playbackRate * (1 + Math.max(-0.2, Math.min(0.2, lag * 5)))
+          return
+        }
+        // The browsers apply volume changes in separate audio blocks. Transfer
+        // the level over a short ramp rather than cutting between them.
+        if (next.readyState < 3 || Math.abs(delta) > 0.05) { abandonHandoff(); return }
+        const mix = Math.min(1, (now - fade) / 60)
+        next.volume = level() * mix
+        current.volume = level() * (1 - mix)
+        if (mix < 1) return
+        cancelAnimationFrame(frame)
+        clearTimeout(timeout)
+        if (presentationRequest !== undefined) current.cancelVideoFrameCallback(presentationRequest)
+        presentationRequest = undefined
+        video = next
+        windowed = url !== original
+        nativeSeek = true
+        batch(() => { setFront(id => id + 1); setIncoming(undefined); setSrc(url) })
+        current.pause(); current.removeAttribute('src'); current.load()
+        watchPlayer(next)
+      }
+      void next.play().then(() => { frame = requestAnimationFrame(align) }, () => {
+        if (incoming() === url) abandonHandoff()
+      })
+    }, { once: true })
+  }
   const useFallback = (): boolean => {
     const fallback = props.fallbackSrc
     const saved = playbackSource()
+    if (windowed) {
+      setIncoming(undefined)
+      windows?.dispose(); windows = undefined; windowed = false
+      if (!original) return false
+      changeStream(original)
+      return true
+    }
     if ((fallback === undefined && saved === undefined) || fallbackRequest !== undefined) return false
     const controller = new AbortController()
     fallbackRequest = controller
+    if (!smaller && !edited() && startWindows(true)) return true
+    // A bounded file cannot stand in for a longer playback clock.
+    if (saved && !smaller && total() > 120) return false
     if (edited()) {
       if (video && !buffering() && !inspecting()) setPosition(video.currentTime)
       setBuffering(true)
@@ -285,9 +411,10 @@ export function VideoPreview(props: {
     if (video === undefined || closing) return
     setDuration(Number.isFinite(video.duration) ? video.duration : 0)
     if (buffering()) return
-    if (!inspecting()) setPosition(video.currentTime)
     setPlaying(!video.paused)
     props.onActiveChange?.(focused || !video.paused)
+    // Updating demand can replace the decoder synchronously at a window boundary.
+    if (!inspecting()) setPosition(video.currentTime)
   }
   const trackPresentation = (): void => {
     if (!video?.requestVideoFrameCallback) return
@@ -297,6 +424,14 @@ export function VideoPreview(props: {
       if (!video?.seeking && Math.abs(metadata.mediaTime - position()) <= 1 / (inspection()?.fps ?? 25)) setRetainedPicture(undefined)
       trackPresentation()
     })
+  }
+  const watchPlayer = (element: HTMLVideoElement) => {
+    sync()
+    if (presentationRequest !== undefined) element.cancelVideoFrameCallback?.(presentationRequest)
+    trackPresentation()
+    const dimensions = { width: element.videoWidth, height: element.videoHeight }
+    setRendered(dimensions)
+    props.onDimensions?.(dimensions)
   }
   const startPlayback = async (): Promise<void> => {
     if (!video) return
@@ -331,13 +466,14 @@ export function VideoPreview(props: {
   const pause = (explicit = false): void => {
     if (explicit && playback?.intent) playback.intent.paused = true
     setPlaying(false)
+    if (windows && !windowed && !original) setBuffering(false)
     if (motion()) { setBuffering(false); local.pause() }
     video?.pause()
   }
   const play = async (): Promise<void> => {
     if (unavailable()) return
     cancelFrame()
-    if (!onDemand() || (!edited() && video && !buffering())) return startPlayback()
+    if (!onDemand() || (!edited() && video && !video.error && !buffering())) return startPlayback()
     setPlaying(true)
     setBuffering(true)
     if (!sourceRequest) loadVideo()
@@ -392,27 +528,32 @@ export function VideoPreview(props: {
         fps, sourceFps: fps, inspection: { ...known, canSelectFrame: false } })
       return
     }
-    const bounds = props.nodeMenu && pictureArea?.getBoundingClientRect()
-    const small = !!bounds && Math.max(bounds.width, bounds.height) * window.devicePixelRatio <= 1024
+    const bounds = pictureArea?.getBoundingClientRect()
+    const small = !!bounds && bounds.width > 0 && bounds.height > 0 && Math.max(bounds.width, bounds.height) * window.devicePixelRatio <= 1024
+    if (edited() && (known?.duration ?? 0) > 120) {
+      if (!startWindows(true)) { setBuffering(false); setPlaying(false); setDecodeFailed(true) }
+      return
+    }
     void saved.load(controller.signal, settle, () => {
       if (!controller.signal.aborted && !fallbackRequest) useFallback()
-    }, small).then((resolved) => {
+    }, small && (known?.duration ?? 0) <= 120).then((resolved) => {
       if (controller.signal.aborted) { resolved.dispose(); return }
       sourceDispose = resolved.dispose
       nativeSeek = resolved.nativeSeek === true
       smaller = resolved.smaller === true
+      original = edited() ? undefined : resolved.src
       setMime(resolved.mime)
       setSrc(resolved.src)
+      if (small && !edited() && !smaller && Math.max(known?.width ?? 0, known?.height ?? 0) > 1024) startWindows(false)
     }).catch(() => {
       if (!controller.signal.aborted && !useFallback()) setDecodeFailed(true)
     }).finally(() => { if (!controller.signal.aborted && fallbackRequest === undefined) setBusy(false) })
   }
   createEffect(on(local.error, cause => {
     if (!motion() || !cause || closing) return
-    // The encoded fallback only covers the first two minutes of an edit.
     if ((inspection()?.duration ?? 0) > 120) {
-      setInspection({ ...inspection()!, duration: 120 })
-      if (position() >= 120) setPosition(0)
+      setBuffering(false); setPlaying(false); setDecodeFailed(true)
+      return
     }
     setMotion(undefined)
     sourceRequest?.abort(); sourceDispose?.(); sourceDispose = undefined
@@ -483,6 +624,8 @@ export function VideoPreview(props: {
     selectedUrl = undefined
     sourceRequest?.abort()
     sourceRequest = undefined
+    setIncoming(undefined)
+    windows = undefined; windowed = false; original = undefined
     nativeSeek = videoInspectionOf(props.media)?.playback !== undefined
     smaller = false
     sourceDispose?.()
@@ -588,9 +731,9 @@ export function VideoPreview(props: {
       if (video && !edited()) video.currentTime = Number.isFinite(video.duration) ? Math.min(time, video.duration) : time
       const fps = localFps()
       if (fps !== undefined) setShownFrame(frameAt(time, fps))
-      if (!edited() && !video && onDemand()) {
+      if (!edited() && !video && onDemand() && !sourceRequest) {
         setBuffering(true)
-        if (!sourceRequest) loadVideo()
+        loadVideo()
       }
     }
     const source = inspection()
@@ -975,19 +1118,32 @@ export function VideoPreview(props: {
           <Show when={onDemand() && !edited() && !src() && !frame()}>
             <ProductImage place="viewer" src={undefined} image={props.media.image} alt={props.ariaLabel ?? message('videoPreview.preview')} />
           </Show>
-          <ProductImage place="viewer" src={src()} alt={props.ariaLabel ?? message('videoPreview.preview')} fallback={null}
+          <For each={players()}>{id => {
+            const active = () => id === front()
+            const syncActive = () => { if (active()) sync() }
+            return <ProductImage place="viewer" src={active() ? src() : incoming()} alt={props.ariaLabel ?? message('videoPreview.preview')} fallback={null}
             testId={props.appView ? 'app-preview-video' : undefined}
             video={{ ref: (element) => {
-              video = element; element.volume = level()
+              // At zero Chromium switches to a silent clock, then jumps when
+              // audio resumes. Keep the output clock running below -140 dB.
+              element.volume = active() ? level() : level() * 1e-8
+              element.onseeking = () => {
+                if (element !== video) return
+                if (incoming()) abandonHandoff(true)
+                windows?.update(element.currentTime, playing())
+              }
               element.setAttribute('disablepictureinpicture', '')
               if (onDemand()) element.playbackRate = playbackRate
+              if (!active()) { prepareHandoff(element, incoming()!); return }
+              video = element
               if (edited()) {
                 element.onprogress = element.oncanplay = element.onseeked = settle
               }
             }, poster: props.poster,
-              preload: 'metadata',
+              preload: active() ? 'metadata' : 'auto',
               loop: preferences().loop, muted: muted(),
               onLoadedMetadata: (event) => {
+              if (event.currentTarget !== video) return
               if (event.currentTarget.videoWidth === 0) { failPlayback(); return }
               if (restoring !== undefined && restoring.index !== (inspection()?.index ?? 0)) return
               const resume = restoring
@@ -998,11 +1154,7 @@ export function VideoPreview(props: {
                 event.currentTarget.currentTime = fallbackTime
                 fallbackTime = undefined
               }
-              sync()
-              if (presentationRequest !== undefined) video?.cancelVideoFrameCallback?.(presentationRequest)
-              trackPresentation()
-              setRendered({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })
-              props.onDimensions?.({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })
+              watchPlayer(event.currentTarget)
               if (edited()) { settle(); return }
               if (buffering()) {
                 setBuffering(false)
@@ -1011,8 +1163,9 @@ export function VideoPreview(props: {
               }
               // A new source is paused by default. Play may already be waiting for this metadata.
               if (event.currentTarget.paused && (resume?.playing ?? autoplay())) void play()
-            }, onTimeUpdate: sync, onPlay: sync, onPause: sync }}
-            onError={failPlayback} />
+            }, onTimeUpdate: syncActive, onPlay: syncActive, onPause: syncActive }}
+            onError={() => active() ? failPlayback() : abandonHandoff()} />
+          }}</For>
         <Show when={retainedPicture()}>{(picture) => <ProductImage place="viewer" src={undefined} image={picture().image}
           sourceBox={picture().sourceBox} alt={props.ariaLabel ?? message('videoPreview.preview')} />}</Show>
         <Show when={frame()}>{(url) => <span class="video-preview-frame"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={indexedFrame() === undefined ? message('videoPreview.preview') : message('videoPreview.frameImage', { frame: indexedFrame()! })}

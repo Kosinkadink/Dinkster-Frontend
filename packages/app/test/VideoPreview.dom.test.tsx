@@ -544,14 +544,14 @@ it('defers poster-backed saved video until Play or seek while retaining autoplay
   }
 })
 
-it.each([true, false])('keeps the original download and requires a decoded fallback picture (playable: %s)', async (playable) => {
+it.each([true, false, 'partial'])('keeps the original download and requires a complete decoded fallback (playable: %s)', async (playable) => {
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
   const root = document.createElement('div')
   document.body.append(root)
   let download: VideoNodePreview['download']
   const original = { src: '/saved.mkv', name: 'saved.mkv' }
   const media: VideoNodePreview = { kind: 'video', src: original.src, mime: 'video/x-matroska', download: original,
-    videoInspection: fileVideoInspection({ duration: 130, fps: 1 })!,
+    videoInspection: fileVideoInspection({ duration: playable === 'partial' ? 130 : 120, fps: 1 })!,
     videoSource: {
       load: async () => ({ src: '/saved.mkv', mime: 'video/x-matroska', dispose() {} }),
       fallback: async () => ({ src: 'blob:short-preview', mime: 'video/mp4', dispose() {} }),
@@ -560,6 +560,12 @@ it.each([true, false])('keeps the original download and requires a decoded fallb
     onDownload={(next) => { download = next }} />, root))
   await vi.waitFor(() => expect(root.querySelector('video')?.getAttribute('src')).toBe('/saved.mkv'))
   root.querySelector('video')!.dispatchEvent(new Event('error'))
+  if (playable === 'partial') {
+    await vi.waitFor(() => expect(root.textContent).toContain('The preview cannot play this video.'))
+    expect(root.querySelector('video, [aria-label="Video position"]')).toBeNull()
+    expect(download).toBe(original)
+    return
+  }
   await vi.waitFor(() => expect(root.querySelector('video')?.getAttribute('src')).toBe('blob:short-preview'))
   const video = root.querySelector('video')!
   Object.defineProperties(video, {
@@ -1016,6 +1022,58 @@ it('replaces a superseded scrub without waiting for its obsolete picture', async
     expect(URL.createObjectURL).toHaveBeenCalledOnce()
     expect(root.querySelector('video')!.currentTime).toBe(0.28)
   } finally { vi.useRealTimers() }
+})
+
+it('keeps the original audible until the smaller decoder is ready and cancels the handoff on pause', async () => {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 360, 320))
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+  const root = document.createElement('div')
+  document.body.append(root)
+  let offer!: (url: string) => void
+  const load = async () => ({ src: '/original.mp4', mime: 'video/mp4', dispose() {} })
+  const media: VideoNodePreview = { kind: 'video', src: '/original.mp4',
+    videoInspection: fileVideoInspection({ width: 1920, height: 1080, duration: 130 }, { url: '/frames' })!,
+    videoSource: { deferred: true, load, fallback: load, windows: (_, __, ready) => {
+      offer = ready
+      return { require() {}, update() {}, dispose() {} }
+    } } }
+  disposers.push(render(() => <VideoPreview media={media} preferences={{ autoplay: false, muted: false, loop: false }} />, root))
+  root.querySelector<HTMLButtonElement>('[aria-label="Play video"]')!.click()
+  await vi.waitFor(() => expect(offer).toBeDefined())
+  const original = root.querySelector('video')!
+  Object.defineProperties(original, { duration: { value: 130 }, videoWidth: { value: 1920 } })
+  original.dispatchEvent(new Event('loadedmetadata'))
+  offer('blob:smaller')
+  expect(original.isConnected).toBe(true)
+  expect(original.paused).toBe(false)
+  expect(original.getAttribute('src')).toBe('/original.mp4')
+  expect(original.muted).toBe(false)
+  expect(original.volume).toBe(1)
+  expect(root.querySelector<HTMLVideoElement>('video[src="blob:smaller"]')!.volume).toBeCloseTo(0)
+  root.querySelector<HTMLButtonElement>('[aria-label="Pause video"]')!.click()
+  expect([...root.querySelectorAll('video')]).toEqual([original])
+  expect(root.querySelector('[aria-label="Play video"]')).not.toBeNull()
+})
+
+it('finishes repeated paused seeks without buffering motion when the original is unavailable', async () => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:first').mockReturnValue('blob:next')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const inspection: VideoInspection = {
+    index: 0, count: 1, duration: 130, canSelectFrame: true,
+    request: async (_, { frame }) => ({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png',
+      fingerprint: 'picture', kind: 'frame', frameTime: Number.parseFloat(String(frame)) }),
+    select: async () => { throw new Error('No second video') },
+  }
+  const { root, setMedia } = mount(inspection)
+  const load = async () => { throw new Error('Original unavailable') }
+  setMedia({ kind: 'video', src: 'saved', videoInspection: inspection, videoSource: { deferred: true, load, fallback: load,
+    windows: () => ({ require() {}, update() {}, dispose() {} }) } })
+  const slider = root.querySelector('[aria-label="Video position"]')!
+  for (const [key, picture] of [['End', 'blob:first'], ['PageDown', 'blob:next']] as const) {
+    slider.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+    await vi.waitFor(() => expect(root.querySelector('.video-preview-frame img')?.getAttribute('src')).toBe(picture))
+    expect(root.textContent).not.toContain('Loading video...')
+  }
 })
 
 it('holds the edited picture through a seek and applies rapid steps to the requested frame', async () => {

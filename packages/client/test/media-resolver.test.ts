@@ -5,6 +5,7 @@ import {
   fetchVideoFrameRendition,
   resolveFragmentedVideoSource,
   resolveVideoSource,
+  videoWindows,
 } from '../src/media-resolver.js'
 import { assetRenditionUrl, bindAsset } from '../src/routes/assets.js'
 
@@ -15,6 +16,35 @@ function granted(canonical: string, query = '') {
 }
 
 describe('MediaResolver', () => {
+  it('reads only the requested source interval on a late seek and releases abandoned reads', () => {
+    vi.stubGlobal('MediaSource', class {})
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:window')
+    const reads: { start: number; duration: number; signal: AbortSignal }[] = []
+    const owner = new AbortController()
+    try {
+      const playback = videoWindows(granted('/api/assets/saved'), (url, init) => {
+        const query = new URL(String(url), 'https://example.test').searchParams
+        const [{ trim }] = JSON.parse(query.get('edits')!)
+        reads.push({ start: trim.start_time, duration: trim.duration, signal: init!.signal! })
+        return new Promise(() => {})
+      }, owner.signal, 130, vi.fn(), vi.fn())
+      playback.update(0, false)
+      expect(reads).toHaveLength(0)
+      playback.update(125.4, true)
+      playback.update(125.5, true)
+      expect(reads).toHaveLength(1)
+      const first = reads[0]!
+      expect(first.start).toBeGreaterThan(120)
+      expect(first.start).toBeLessThanOrEqual(125.4)
+      expect(first.start + first.duration).toBeGreaterThan(125.5)
+      playback.update(2, true)
+      expect(first.signal.aborted).toBe(true)
+      expect(reads[1]!.signal.aborted).toBe(false)
+      playback.update(2, false)
+      expect(reads[1]!.signal.aborted).toBe(true)
+    } finally { owner.abort(); vi.unstubAllGlobals(); vi.restoreAllMocks() }
+  })
+
   it('accepts a scoped smaller-file offer even when the browser exposes an empty stream on a 204', async () => {
     const grant = new AbortController()
     const playback = `preview-${'a'.repeat(64)}`
