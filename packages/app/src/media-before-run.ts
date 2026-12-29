@@ -116,6 +116,26 @@ registerMediaPassThrough('CROP', {
   },
 })
 
+/** A file editor binds the standalone operations to separate scopes, in execution order. */
+export function editorEdits(through: MediaPassThrough, parts: MediaEditorParts): MediaEdit[] | undefined {
+  if (!parts.params?.['videoEdits']) {
+    const edit = through.edit(parts)
+    return edit === undefined ? undefined : edit === null ? [] : [edit]
+  }
+  const edits: MediaEdit[] = []
+  for (const [scope, kind] of [['trim', 'TRIM'], ['crop', 'CROP'], ['frames', 'VIDEO_FRAMES']] as const) {
+    if (parts.choice(scope) !== 'on') continue
+    const edit = passThroughs.get(kind)?.edit({
+      ...parts,
+      field: part => parts.field(scope === 'frames' ? `frames.${part}` : part),
+      choice: id => parts.choice(`${scope}.${id}`),
+    })
+    if (edit === undefined) return undefined
+    if (edit) edits.push(edit)
+  }
+  return edits
+}
+
 /** Where a picture is read: a node's input or output in one occurrence of its graph. */
 export type MediaPlace = OccurrencePlace & { readonly nodeId: string } & ({ readonly inputId: string } | { readonly outputId: string })
 
@@ -199,31 +219,37 @@ function tracePicture(walker: OccurrenceWalker, at: MediaPlace): MediaBeforeRun 
       : undefined
     const through = editor === undefined ? undefined : passThroughs.get(editor.widget.widgetType)!
     const row = (part: string): string | undefined => editor!.parts.writes[part] ?? editor!.parts.reads[part]
-    const edit = through?.edit({
+    const operations = through && editorEdits(through, {
       params: editor!.widget.options,
       field: (part) => { const id = row(part); return id === undefined ? undefined : literal(at, producer.id, id) },
       choice,
     })
-    if (through !== undefined && edit === undefined) return undefined
+    if (through !== undefined && operations === undefined) return undefined
     const input = through === undefined ? undefined : editor!.parts.reads[through.source]
     const value = input === undefined ? undefined : literal(at, producer.id, input)
-    if (edit?.kind === 'frames' && isAssetRefValue(value)) {
+    for (const edit of operations?.reverse() ?? []) {
+      if (edit.kind !== 'frames' || !isAssetRefValue(value)) {
+        edits.push(edit)
+        continue
+      }
       // Tracing has no file facts yet. Defer the file's automatic size until
       // applyMediaEdits, without treating an explicit zero as an omission.
       const side = (part: 'width' | 'height') => {
-        const id = row(part)
+        const id = row(`frames.${part}`) ?? row(part)
         return id && elabInputsOf(elaborated).some(input => valueKeyOf(input) === id && input.automatic?.state === 'default')
           ? 'source' : edit[part]
       }
       edits.push({ ...edit, width: side('width'), height: side('height') })
-    } else if (edit) edits.push(edit)
+    }
     const represents = output.represents
     if (represents !== undefined && typeof represents.rendition === 'string') {
       if (represents.applies !== undefined && !Object.entries(represents.applies).every(([id, choices]) =>
         choices.includes(choice(id) ?? ''))) return undefined
-      // The node that holds the file adds its own edit; its file input is not followed as a wire.
+      // A file row can instead carry a wired VIDEO. Follow that editor source
+      // upstream without falling back to the dormant file behind the wire.
       const file = represents.input === input ? value : literal(at, producer.id, represents.input)
-      return isAssetRefValue(file) ? { asset: file as unknown as AssetRef, rendition: represents.rendition, edits: edits.reverse() } : undefined
+      if (isAssetRefValue(file)) return { asset: file as unknown as AssetRef, rendition: represents.rendition, edits: edits.reverse() }
+      if (represents.input !== input) return undefined
     }
     if (input === undefined) return undefined
     if (isAssetRefValue(value)) return { asset: value as unknown as AssetRef,

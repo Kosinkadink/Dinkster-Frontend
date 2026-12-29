@@ -327,6 +327,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     if (unsetNumber && value === undefined && automatic === undefined && row.upstreamSetting !== true) ctx.globalAlpha *= paint.connectedOpacity
     // The same word as the open field's mark, in the current language.
     const valueWord = row.kept !== undefined ? INACTIVE_ROW_LABEL : knownAuto !== undefined ? formatWidgetValue(0, row.spec)
+      : pairedAuto && resolved === 0 && formatWidgetValue(0, row.spec) === translate('automaticField.auto') ? undefined
       : automatic !== undefined ? translate('automaticField.auto') : undefined
     const automaticDot = row.kept === undefined && automatic?.state === 'default' ? paint.automaticDot.radius * 2 + paint.automaticDot.gap : 0
     const wordReserve = valueWord === undefined ? 0 : measureWidth(ctx, valueWord) + paint.valueWordGap + automaticDot

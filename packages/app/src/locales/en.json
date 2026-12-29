@@ -336,6 +336,7 @@
   "problemBox.importSubgraphRows": "Some subgraph rows do not match the installed nodes. Check the subgraph's connections.",
   "cropWidget.open": "Crop picture",
   "trimWidget.open": "Trim picture",
+  "trimWidget.source": "Source video",
   "shapeWidget.open": "Shape picture",
   "regionsWidget.open": "Boxes picture",
   "inNodeRegions.empty": "Drag to draw a box.",

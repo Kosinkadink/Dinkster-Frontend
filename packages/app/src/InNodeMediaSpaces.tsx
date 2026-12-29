@@ -42,7 +42,7 @@ const number = (value: Json | undefined) => typeof value === 'number' && Number.
 const RECTANGLE = ['x', 'y', 'width', 'height'] as const
 const EDGES = ['left', 'top', 'right', 'bottom'] as const
 
-export function createEditorVideo(props: Pick<MediaSpaceProps, 'source' | 'playback'> & { inspectAt?: () => number | `${number}s` }, range?: () => { start: number; end: number; unit?: 'seconds' | 'frames' },
+export function createEditorVideo(props: Pick<MediaSpaceProps, 'source' | 'playback'> & { inspectAt?: () => number | `${number}s` }, range?: () => { start: number; end: number; unit?: 'seconds' | 'frames' } | undefined,
   previewRange?: () => { start: number; end: number } | undefined) {
   const source = createMemo<VideoTransportSource | undefined>(() => {
     const incoming = props.source
@@ -84,15 +84,12 @@ function EditorVideoControls(props: { transport: VideoTransport; source: MediaPi
   </div>
 }
 
-export function CropSpace(props: MediaSpaceProps) {
+function createCropControls(props: MediaSpaceProps) {
   const message = useAppMessage()
   const preview = props.preview
   const [draft, setDraft] = createSignal<CanvasCropBox>()
   const [released, setReleased] = createSignal<CanvasCropBox>()
-  const [pictureFailed, setFailed] = createSignal(false)
-  const video = createEditorVideo(props)
-  const failed = () => pictureFailed() || video.transport.error() !== undefined
-  createEffect(() => { props.source?.src; props.regions; setFailed(false); setDraft(undefined); setReleased(undefined) })
+  createEffect(() => { props.source?.src; props.regions; setDraft(undefined); setReleased(undefined) })
   const size = () => ({ width: props.source?.media.width ?? number(props.field('last_width')) ?? 0,
     height: props.source?.media.height ?? number(props.field('last_height')) ?? 0 })
   const parts = () => props.choice('set_by') === 'rectangle' ? RECTANGLE : EDGES
@@ -153,6 +150,28 @@ export function CropSpace(props: MediaSpaceProps) {
     const text = message('inNodeCrop.kept', { width: box.width, height: box.height })
     return !known() ? message('inNodeCrop.lastRun', { size: text }) : text
   }
+  const overlay = () => <Show when={draft() ?? released() ?? normalized()}>{(box) =>
+    <CanvasCropOverlay box={box()} label={message('cropWidget.open')} disabled={fixed()}
+      onMove={setDraft} onEnd={(cancelled) => {
+        const moved = draft(), values = draftValues()
+        if (!moved || !values || cancelled || fixed()) { setDraft(undefined); return }
+        setReleased(moved)
+        setDraft(undefined)
+        const accepted = props.commit(values)
+        const settle = () => { if (released() === moved) setReleased(undefined) }
+        void Promise.resolve(accepted).then(settle, settle)
+      }} />}</Show>
+  const summary = () => <CanvasMediaSummary incoming={message('inNodeCrop.incoming', size())} kept={note()} />
+  return { overlay, summary }
+}
+
+export function CropSpace(props: MediaSpaceProps) {
+  const message = useAppMessage()
+  const crop = createCropControls(props)
+  const [pictureFailed, setFailed] = createSignal(false)
+  const video = createEditorVideo(props)
+  const failed = () => pictureFailed() || video.transport.error() !== undefined
+  createEffect(() => { props.source?.src; props.regions; setFailed(false) })
   return <>
     <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
       {...(!props.source || failed() ? { message: message(failed() ? 'inNodeMedia.unavailable' : 'inNodeMedia.noPicture') } : {})}>
@@ -161,29 +180,21 @@ export function CropSpace(props: MediaSpaceProps) {
         picture={video.source() ? video.transport.picture : undefined}
         sourceBox={source().media.box} frames={source().media.frames} sourceFps={source().sourceFps} fps={source().media.fps}
         onError={() => setFailed(true)}>
-        <Show when={draft() ?? released() ?? normalized()}>{(box) => <CanvasCropOverlay box={box()} label={message('cropWidget.open')} disabled={fixed()}
-          onMove={setDraft} onEnd={(cancelled) => {
-            const moved = draft(), values = draftValues()
-            if (!moved || !values || cancelled || fixed()) { setDraft(undefined); return }
-            setReleased(moved)
-            setDraft(undefined)
-            const accepted = props.commit(values)
-            const settle = () => { if (released() === moved) setReleased(undefined) }
-            void Promise.resolve(accepted).then(settle, settle)
-          }} />}</Show>
+        {crop.overlay()}
       </CanvasMediaPicture>}</Show>
     </CanvasEditorPicture>
     <CanvasEditorControls measured={props.measured}>
       <Show when={props.source?.video}><EditorVideoControls transport={video.transport} source={props.source!} scrub /></Show>
-      <Show when={props.source}>
-        <CanvasMediaSummary incoming={message('inNodeCrop.incoming', size())} kept={note()} />
-      </Show>
+      <Show when={props.source}>{crop.summary()}</Show>
     </CanvasEditorControls>
   </>
 }
 
-export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThumbnailCache }) {
+export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThumbnailCache; videoEdits?: boolean }) {
   const message = useAppMessage()
+  const trimming = createMemo(() => !props.videoEdits || props.choice('trim') === 'on')
+  const cropping = createMemo(() => props.videoEdits && props.choice('crop') === 'on')
+  const crop = createMemo(() => cropping() ? createCropControls(props) : undefined)
   const preview = props.preview
   const [draft, setDraft] = createSignal<{ start: number; end: number }>()
   const [released, setReleased] = createSignal<{ start: number; end: number }>()
@@ -215,7 +226,7 @@ export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThum
   // Resolve exact range boundaries once after release, never on each drag tick.
   const range = createMemo(() => ({ start: released()?.start ?? start() ?? 0, end: released()?.end ?? end() ?? 0,
     unit: frames() ? 'frames' as const : 'seconds' as const }))
-  const video = createEditorVideo(props, range, () => {
+  const video = createEditorVideo(props, () => trimming() ? range() : undefined, () => {
     const moved = draft(), scale = frames() ? fps()! : 1
     return moved ? { start: moved.start / scale, end: moved.end / scale } : undefined
   })
@@ -236,7 +247,7 @@ export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThum
   }
   const format = (value: number) => frames() ? message('inNodeTrim.frames', { value: Math.round(value) }) : message('inNodeTrim.seconds', { value: value.toFixed(2) })
   const unit = createMemo(() => props.choice('unit'))
-  createEffect(() => { props.source; unit(); setDraft(undefined); setReleased(undefined); setFailed(false) })
+  createEffect(() => { props.source; unit(); trimming(); setDraft(undefined); setReleased(undefined); setFailed(false) })
   const keptCount = () => video.source()?.inspection?.canSelectFrame ? video.transport.rangeFrameCount()
     : frames() && props.source?.inspection?.frameCountKind === 'exact' ? Math.round(to() - from()) : undefined
   const note = () => {
@@ -257,11 +268,12 @@ export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThum
         picture={video.source() ? video.transport.picture : undefined}
         thumbnailCache={props.thumbnailCache} thumbnailSource={source().thumbnailSource} thumbnailWindow={thumbnailWindow()}
         frames={source().media.frames} sourceFps={source().sourceFps} fps={fps()}
-        onThumbnails={(!source().local || video.transport.ready()) && !video.transport.playing() ? setThumbnails : undefined}
-        onError={() => setFailed(true)} />}</Show>
+        onThumbnails={trimming() && (!source().local || video.transport.ready()) && !video.transport.playing() ? setThumbnails : undefined}
+        inset={cropping() ? CANVAS_EDITOR_INSET : 0}
+        onError={() => setFailed(true)}>{crop()?.overlay()}</CanvasMediaPicture>}</Show>
     </CanvasEditorPicture>
     <CanvasEditorControls measured={props.measured}><Show when={props.source}>
-      <CanvasTrimStrip start={from()} end={to()} total={total() ?? 0}
+      <Show when={trimming()}><CanvasTrimStrip start={from()} end={to()} total={total() ?? 0}
         playhead={frames() ? frameIndex() : video.transport.position()}
         displayPlayhead={video.transport.display()}
         thumbnails={thumbnails()} onWindow={window => { setThumbnails([]); setThumbnailWindow(window) }}
@@ -289,10 +301,11 @@ export function TrimSpace(props: MediaSpaceProps & { thumbnailCache?: CanvasThum
           const accepted = props.commit(draftValues()!)
           const settle = () => { if (released() === moved) setReleased(undefined) }
           void Promise.resolve(accepted).then(settle, settle)
-        }} />
-      <Show when={props.source?.video}><EditorVideoControls transport={video.transport} source={props.source!} /></Show>
-      <CanvasMediaSummary incoming={total() === undefined || frames() && props.source?.inspection?.frameCountKind !== 'exact'
-        ? '' : message('inNodeTrim.incoming', { value: format(total()!) })} kept={note()} />
+        }} /></Show>
+      <Show when={props.source?.video}><EditorVideoControls transport={video.transport} source={props.source!} scrub={!trimming()} /></Show>
+      <Show when={trimming()}><CanvasMediaSummary incoming={total() === undefined || frames() && props.source?.inspection?.frameCountKind !== 'exact'
+        ? '' : message('inNodeTrim.incoming', { value: format(total()!) })} kept={note()} /></Show>
+      {crop()?.summary()}
     </Show></CanvasEditorControls>
   </>
 }

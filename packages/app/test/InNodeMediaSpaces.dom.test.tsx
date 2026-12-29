@@ -157,6 +157,29 @@ it('previews crop numbers during a drag and holds the released box until accepta
   expect(element.textContent).toContain('keeps 602 x 201')
 })
 
+it('edits the cut and crop independently on the same source picture', () => {
+  const [trim, setTrim] = createSignal(false)
+  const [crop, setCrop] = createSignal(false)
+  const values: Record<string, number> = { start_time: 0.5, duration: 2, left: 0, top: 0, right: 0, bottom: 0, multiple_of: 1 }
+  const writes: unknown[] = []
+  const element = root()
+  dispose = render(() => <TrimSpace videoEdits source={source} field={part => values[part]}
+    choice={id => ({ unit: 'time', set_by: 'edges', trim: trim() ? 'on' : 'off', crop: crop() ? 'on' : 'off' })[id]}
+    fixed={() => false} commit={value => { writes.push(value) }} />, element)
+  const end = '[data-handle="end"]', corner = '[data-edge="se"]'
+  expect(element.querySelector(`${end}, ${corner}`)).toBeNull()
+  setCrop(true)
+  setTrim(true)
+  drag(element, corner, [1000, 500], [750, 300])
+  drag(element, end, [417, 10], [750, 10])
+  expect(writes).toEqual([{ left: 0, top: 0, right: 200, bottom: 160 }, { start_time: 0.5, duration: 4 }])
+  setTrim(false)
+  expect(element.querySelector(end)).toBeNull()
+  expect(element.querySelector(corner)).not.toBeNull()
+  setCrop(false)
+  expect(element.querySelector(corner)).toBeNull()
+})
+
 it('writes the visible trim duration even when the end reaches the source end', () => {
   const values = { start_time: 0.5, duration: 2 }
   const video = { ...source, sourceFps: 100, media: { ...source.media, fps: 100 } }
