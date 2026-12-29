@@ -264,7 +264,8 @@ export function videoWindows(url: string, fetchFn: FetchLike | undefined, signal
   }
   const fail = () => { if (!closed) { dispose(); failed() } }
   const append = () => {
-    if (closed || media.readyState === 'closed' || buffer?.updating) return
+    // updating clears before updateend delivers the previous append's coverage check.
+    if (closed || media.readyState === 'closed' || appending !== undefined || buffer?.updating) return
     const first = pending.entries().next().value
     if (!first) return
     const [start, bytes] = first
@@ -314,9 +315,9 @@ export function videoWindows(url: string, fetchFn: FetchLike | undefined, signal
     if (!active || closed || appending !== undefined || buffer?.updating) return
     const current = Math.floor(Math.min(time, end - 1e-6) / span) * span
     const next = current + span
-    // If production cannot keep pace, return once to the playable original
-    // instead of stalling at successive joins. A seek has no current coverage.
-    if (!required && attached && next < end && next - time < 0.4 && covered(current) && !covered(next)) {
+    // Leave time for the original decoder to start and align before the
+    // last window runs out. A seek has no current coverage.
+    if (!required && attached && next < end && next - time < 1.5 && covered(current) && !covered(next)) {
       fail(); return
     }
     // Keep one whole window in reserve before handing off a moving original.
