@@ -72,9 +72,9 @@ function ComparePictures(props: CompareProps) {
     else if ((mask('image_a') || mask('image_b')) && !videos().length) result.push('overlay')
     return result
   }
-  const mode = () => (count() === 2 && modes().includes(choice()) ? choice() : 'wipe')
   const label = (kind: CompareMode) => message(`inNodeCompare.${kind}`)
   const videos = () => IMAGE_COMPARE_SIDES.flatMap((side) => shown(side)?.video ?? [])
+  const mode = createMemo(() => count() === 2 && modes().includes(choice()) ? choice() : 'wipe')
   const limit = () =>
     Math.min(
       ...videos().map((v) =>
@@ -241,12 +241,19 @@ function ComparePictures(props: CompareProps) {
     if (a && b && !mismatch() && ['overlap', 'aOnly', 'bOnly', 'overlay'].includes(mode()))
       return maskOverlay(a, b, mode(), !!mask('image_a'))
   })
-  const imageFor = (side: ImageCompareSide) => shown(side)?.video ? detail()?.[side] ?? pair()?.images[side] : still(side)
+  // Scene updates can publish the same decoded pair many times. Repaint only
+  // when a side's pixels or the presentation change.
+  const imageFor = (side: ImageCompareSide) => createMemo(() => {
+    revision()
+    return shown(side)?.video ? detail()?.[side] ?? pair()?.images[side] : still(side)
+  })
+  const sides = { image_a: imageFor('image_a'), image_b: imageFor('image_b') }
+  const pictureHeight = createMemo(() => props.pictureHeight)
   const extent = (target: HTMLCanvasElement) => {
     const pane = mode() === 'pair' ? target.width / 2 : target.width
     let width = 0, height = 0
     for (const side of IMAGE_COMPARE_SIDES) {
-      const image = imageFor(side)
+      const image = sides[side]()
       if (!image) continue
       const size = compareSize(image, pane, target.height, zoom() / 100)
       width = Math.max(width, size.width)
@@ -257,16 +264,17 @@ function ComparePictures(props: CompareProps) {
   const redraw = (): void => {
     if (canvas === undefined) return
     // Drawn at twice the picture's size, so it stays sharp when the canvas is zoomed in.
-    canvas.width = Math.max(1, Math.round(canvas.clientWidth * 2))
-    canvas.height = Math.max(1, Math.round((props.pictureHeight ?? picture?.clientHeight ?? 0) * 2))
-    revision()
+    const w = Math.max(1, Math.round(canvas.clientWidth * 2))
+    const h = Math.max(1, Math.round((pictureHeight() ?? picture?.clientHeight ?? 0) * 2))
+    if (canvas.width !== w) canvas.width = w
+    if (canvas.height !== h) canvas.height = h
     const images: Partial<Record<ImageCompareSide, ComparePicture>> = {}
     const tint = overlay()
     if (tint) images.image_a = tint
     else
       for (const side of IMAGE_COMPARE_SIDES) {
         if (mode() === 'blink' && alternate() !== (side === 'image_b')) continue
-        const image = imageFor(side)
+        const image = sides[side]()
         if (image) images[side] = image
       }
     const { width, height } = extent(canvas)
@@ -281,6 +289,7 @@ function ComparePictures(props: CompareProps) {
       { pair: mode() === 'pair', zoom: zoom() / 100, x: pan().x * width, y: pan().y * height },
     )
   }
+  createEffect(redraw)
   createEffect(() => {
     for (const side of IMAGE_COMPARE_SIDES) {
       const frame = shown(side)
@@ -304,7 +313,6 @@ function ComparePictures(props: CompareProps) {
         refresh((value) => value + 1)
       })
     }
-    redraw()
   })
   onCleanup(() => {
     for (const side of IMAGE_COMPARE_SIDES) {
