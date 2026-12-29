@@ -32,7 +32,9 @@ export function ConnectedProjects(props: {
     stopInspection = undefined
     setInspection(undefined)
   }
-  const remote = desktopBridge()?.remoteProjects
+  const desktop = desktopBridge()
+  const [openError, setOpenError] = createSignal<string>()
+  const remote = desktop?.remoteProjects
   if (remote?.checkInspection && remote.onInspectionInterrupted) {
     const inspect = (handle: string, project: string) => {
       dismiss()
@@ -99,58 +101,83 @@ export function ConnectedProjects(props: {
     onCleanup(() => { unsubscribe(); dismiss() })
   }
   const [revision, refresh] = createSignal(0)
+  const [hosts, setHosts] = createSignal(new Map<string, string>())
+  const [open, setOpen] = createSignal(false)
   createEffect(() => {
     principal(); revision()
     const projects = props.projects
-    setGroups(new Map())
+    setHosts(new Map())
     if (!projects) return
     const controller = new AbortController()
     const { signal } = controller
     onCleanup(() => controller.abort())
     void currentProjectPerson(props.local).then(personId => {
       if (signal.aborted) return
-      const hosts = new Map<string, string>()
+      const discovered = new Map<string, string>()
       for (const { id: projectId } of projects) {
         for (const { baseUrl, label } of readPersistedBackends({ personId, projectId }) ?? []) {
           if (!URL.canParse(baseUrl)) continue
           const url = new URL(baseUrl)
           if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.origin === location.origin) continue
-          hosts.set(url.origin, label)
+          discovered.set(url.origin, label)
         }
       }
-      for (const [baseUrl, label] of hosts) {
-        const show = (items: Rows) => {
-          if (!signal.aborted) setGroups(previous => new Map(previous).set(baseUrl, [
-            { note: `${label} (${baseUrl})` }, ...items,
-          ]))
-        }
-        show([{ note: message('projects.loading') }])
-        void readHomeStatus(signal, baseUrl).then(async home => {
-          const homeId = home?.homeId
-          if (!homeId || signal.aborted) throw new Error('Home unavailable')
-          const remote = new DinksterConnection({ id: asConnectionId(baseUrl), baseUrl, clientId: 'shell' })
-          const rows = await engineProjectsRead(remote)()
-          const items = rows.flatMap(({ name, id, uid }) => {
-            if (!uid) return []
-            const original = new URL(baseUrl)
-            original.searchParams.set(PROJECT_URL_PARAM, id)
-            original.searchParams.set('dinksterHome', homeId)
-            original.searchParams.set('dinksterUid', uid)
-            return [{ label: message('machines.project', { name, id }), onSelect: () => {
-              window.open(original.href, '_blank', 'noopener,noreferrer')
-            } }]
-          })
-          show(items.length ? items : [{ note: message('projects.empty') }])
-        }).catch(() => show([{ note: message('machines.offline') }]))
-      }
+      setHosts(discovered)
     }).catch(() => {})
+  })
+  createEffect(() => {
+    setGroups(new Map())
+    if (!open()) return
+    const controller = new AbortController()
+    const { signal } = controller
+    onCleanup(() => controller.abort())
+    for (const [baseUrl, label] of hosts()) {
+      const show = (items: Rows) => {
+        if (!signal.aborted) setGroups(previous => new Map(previous).set(baseUrl, [
+          { note: `${label} (${baseUrl})` }, ...items,
+        ]))
+      }
+      show([{ note: message('projects.loading') }])
+      void readHomeStatus(signal, baseUrl).then(async home => {
+        const homeId = home?.homeId
+        if (!homeId || signal.aborted) throw new Error('Home unavailable')
+        const remote = new DinksterConnection({ id: asConnectionId(baseUrl), baseUrl, clientId: 'shell' })
+        const rows = await engineProjectsRead(remote)()
+        const items = rows.flatMap(({ name, id, uid }) => {
+          if (!uid) return []
+          const label = message('machines.project', { name, id })
+          if (desktop) return [{ label, description: message('machines.openOriginal'), onSelect: () => {
+            setOpenError(undefined)
+            if (!desktop.openConnectedOriginal) {
+              setOpenError(message('machines.updateDesktop'))
+              return
+            }
+            void desktop.openConnectedOriginal({ origin: baseUrl, homeId, projectId: id, uid })
+              .catch(() => setOpenError(message('machines.openFailed')))
+          } }]
+          const original = new URL(baseUrl)
+          original.searchParams.set(PROJECT_URL_PARAM, id)
+          original.searchParams.set('dinksterHome', homeId)
+          original.searchParams.set('dinksterUid', uid)
+          return [{ label, onSelect: () => {
+            window.open(original.href, '_blank', 'noopener,noreferrer')
+          } }]
+        })
+        show(items.length ? items : [{ note: message('projects.empty') }])
+      }).catch(() => show([{ note: message('machines.offline') }]))
+    }
   })
   const update = () => refresh(n => n + 1)
   window.addEventListener('focus', update)
   onCleanup(() => window.removeEventListener('focus', update))
   return <>
-    <Show when={groups().size || offers().length}>
+    <Show when={openError()}>
+      <ProductErrorBanner onDismiss={() => setOpenError(undefined)}>{openError()}</ProductErrorBanner>
+    </Show>
+    <Show when={hosts().size || offers().length}>
       <ProductMenu label={message('machines.browse')} triggerTestId="connected-projects"
+        heading={hosts().size ? message('machines.browse') : undefined}
+        onOpen={() => setOpen(true)} onClose={() => setOpen(false)}
         items={[...groups().values()].flat().concat(offers())} />
     </Show>
     <Show when={inspection()}>

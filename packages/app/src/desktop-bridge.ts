@@ -198,6 +198,7 @@ export interface DinksterDesktopBridge {
   switchProject(projectId: string): Promise<void>
   /** Open an additional workspace window bound to a project. */
   openProjectWindow(projectId: string): Promise<void>
+  openConnectedOriginal?(selection: { origin: string; homeId: string; projectId: string; uid: string }): Promise<void>
   /**
    * Store (secret string), replace, or clear (null) the credential for a
    * connection profile. The secret is encrypted in the main process and is
