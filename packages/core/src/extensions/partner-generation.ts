@@ -60,7 +60,8 @@ function validPartner(value: unknown, inputs: Map<string, InputSpec>): value is 
     !record(excludes) || !record(requiresSingle) || !record(overrides)) return false
   for (const id of selectors) {
     const input = inputs.get(id)!
-    if (presence.includes(id) || !acceptsSetting(input, input.widget?.default, true)) return false
+    // Authenticated-only operations can declare text and lists that never enter an estimate.
+    if (presence.includes(id) || (value['generation'] && !acceptsSetting(input, input.widget?.default, true))) return false
   }
   return Object.entries(nativeAssetInputs).every(([id, atom]) => {
     const socket = inputs.get(id)?.type

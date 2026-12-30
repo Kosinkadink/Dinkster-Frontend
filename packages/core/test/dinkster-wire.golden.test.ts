@@ -24,6 +24,7 @@ describe('Dinkster schema wire', () => {
       type: { kind: 'asset', element: concrete(id === 'reference_audios' ? 'AUDIO' : 'IMAGE') },
     }))
     const body = [{ kind: 'section', id: 'references', rows },
+      { kind: 'input', id: 'reference_assets', type: { kind: 'list', element: concrete('STRING') } },
       { kind: 'input', id: 'seed', type: concrete('INT'), default: -1, widget: { type: 'NUMBER', min: -1, max: 100 } },
       { kind: 'input', id: 'prompt', type: concrete('STRING'), default: 'private', widget: { type: 'STRING', multiline: true } }]
     const admission = { first_frame: 'IMAGE', last_frame: 'MASK', reference_images: 'IMAGE', reference_audios: 'AUDIO' }
@@ -38,6 +39,8 @@ describe('Dinkster schema wire', () => {
     expect(typesCompatible(image, guide!.type)).toBe(false)
     expect(typesCompatible(image, read({ guide: 'IMAGE' })[4]!.type)).toBe(true)
     expect(typesCompatible(image, first!.type)).toBe(true)
+    const legacy = { ...partner, generation: false, unit: null, selectors: ['prompt', 'reference_assets'] }
+    expect(typesCompatible(image, read(admission, pack, legacy)[0]!.type)).toBe(true)
     expect(typesCompatible({ kind: 'asset', element: image }, first!.type)).toBe(true)
     expect(typesCompatible({ kind: 'list', element: image }, admittedInputType(images!.type, images!.acceptsList, 'list'))).toBe(true)
     expect(typesCompatible({ kind: 'concrete', name: 'AUDIO' }, audio!.type)).toBe(false)
