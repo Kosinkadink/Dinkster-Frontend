@@ -894,7 +894,7 @@ describe("open-tab persistence", () => {
     restored.dispose();
   });
 
-  it("keeps a newer document stage that arrives during canonical reconciliation", async () => {
+  it.each(["load", "admission"])("keeps a newer document stage that arrives during canonical %s", async (during) => {
     const seed = prepareWorkflowApp(new AppState());
     await vi.advanceTimersByTimeAsync(500);
     const canonical = JSON.parse(g.localStorage!.getItem(TABS_KEY)!) as {
@@ -919,15 +919,19 @@ describe("open-tab persistence", () => {
     const committing = prepareWorkflowApp(new AppState());
     const storage = g.localStorage!;
     const setItem = storage.setItem.bind(storage);
+    const getItem = storage.getItem.bind(storage);
     let injected = false;
+    const inject = () => {
+      injected = true;
+      setItem(candidateKey, candidate("arrived-during-commit", "stage-later"));
+    };
+    storage.getItem = (key) => {
+      const raw = getItem(key);
+      if (during === "load" && key === candidateKey && !injected) inject();
+      return raw;
+    };
     storage.setItem = (key, value) => {
-      if (key === TABS_KEY && !injected) {
-        injected = true;
-        setItem(
-          candidateKey,
-          candidate("arrived-during-commit", "stage-later"),
-        );
-      }
+      if (during === "admission" && key === TABS_KEY && !injected) inject();
       setItem(key, value);
     };
     await vi.advanceTimersByTimeAsync(500);
