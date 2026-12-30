@@ -34,7 +34,7 @@ test('the ruler zooms at the pointer and pans without seeking or editing', async
   await openPage(page, 'in-node-editors')
   const card = page.getByTestId('in-node-editor-trim-long').locator('..')
   const ruler = card.locator('.dinkster-trim-ruler')
-  const overview = card.locator('.dinkster-trim-overview')
+  const overview = card.getByRole('slider', { name: 'Visible window', exact: true })
   const wheel = (deltaX: number, deltaY: number, shiftKey = false) => ruler.evaluate((element, input) => {
     const rect = element.getBoundingClientRect()
     return element.dispatchEvent(new WheelEvent('wheel', {
@@ -66,7 +66,8 @@ test('both grips remain reachable for one frame in a 25-minute video', async ({ 
   for (const preset of ['Full video', 'Fit selection']) {
     await options.click()
     await page.getByRole('menuitem', { name: preset }).click()
-    await expect(options).toHaveText(preset === 'Full video' ? '25:00' : '0:00.050')
+    await expect(options).toHaveText(preset === 'Full video' ? '1\u00d7' : '30000\u00d7')
+    await expect(card.locator('.dinkster-trim-zoom')).toContainText(preset === 'Full video' ? '25:00' : '0:00.050')
     await expect(start).toHaveAttribute('aria-valuetext', '22500 frames')
     await expect(end).toHaveAttribute('aria-valuetext', '22501 frames')
     await start.click()

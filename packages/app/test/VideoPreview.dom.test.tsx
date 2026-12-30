@@ -157,7 +157,8 @@ it.each(['exact', 'header', undefined] as const)('shows the Crop picture and dec
   await vi.waitFor(() => expect(transport.rangeFrameCount()).toBe(5))
   await vi.waitFor(() => expect(transport.picture()?.image).toBeInstanceOf(HTMLImageElement))
   if (frameCountKind === 'exact') {
-    expect(transport.pending()).toBe(true)
+    expect(transport.pending()).toBe(false)
+    expect(transport.ready()).toBe(false)
     native.dispatchEvent(new Event('loadedmetadata'))
   }
   expect(transport.pending()).toBe(false)

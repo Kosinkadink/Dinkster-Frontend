@@ -227,7 +227,8 @@ export function TrimSpace(props: MediaSpaceProps & {
   }
   const fixed = () => start() === undefined || end() === undefined || !(total()! > 0) || !fps()
   const from = createMemo(() => draft()?.start ?? released()?.start ?? start() ?? 0)
-  const to = createMemo(() => draft()?.end ?? released()?.end ?? end() ?? 0)
+  // A rounded time draft can extend a few milliseconds beyond the last visible tick.
+  const to = createMemo(() => Math.min(total() ?? Infinity, draft()?.end ?? released()?.end ?? end() ?? 0))
   // Resolve exact range boundaries once after release, never on each drag tick.
   const range = createMemo(() => ({ start: released()?.start ?? start() ?? 0, end: released()?.end ?? end() ?? 0,
     unit: frames() ? 'frames' as const : 'seconds' as const }))
@@ -292,6 +293,7 @@ export function TrimSpace(props: MediaSpaceProps & {
     </CanvasEditorPicture>
     <CanvasEditorControls measured={props.measured}><Show when={props.source}>
       <Show when={trimming()}><CanvasTrimStrip start={from()} end={to()} total={total() ?? 0} navigation={props.navigation}
+        source={props.source?.thumbnailSource ?? props.source?.src}
         playhead={frames() ? frameIndex() : video.transport.position()}
         displayPlayhead={video.transport.display()}
         thumbnails={thumbnails()} onWindow={window => { setThumbnails([]); setThumbnailWindow(window) }}
