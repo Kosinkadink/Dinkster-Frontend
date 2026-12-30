@@ -1,12 +1,13 @@
 import { createSignal, For, Show } from 'solid-js'
 import CircleArrowUp from 'lucide-solid/icons/circle-arrow-up'
 import { formatByteSize } from '@dinkster/core'
-import { supervisorApi } from '@dinkster/client'
+import { RequestFailure, supervisorApi } from '@dinkster/client'
 import {
   createPageLoad, ProductButton, ProductCheckbox, ProductDialog, ProductInlineProblem, ProductLoading,
   ProductNotice, ProductPath, ProductProjectSection, ProductRetryButton, ProductSegmented, ProductTable,
 } from '@dinkster/ui'
 import { useAppMessage } from '../locale.js'
+import { failureMessage } from '../request-failure.js'
 import { setupJobActive, type SetupJob } from '../setup-job.js'
 import type { createInstallationJobs } from './InstallationRestore.js'
 
@@ -51,7 +52,9 @@ export function InstallationUpdate(props: {
   const message = useAppMessage()
   const page = createPageLoad<UpdateReview>()
   const [selection, setSelection] = createSignal<string[]>()
+  const [channel, setChannel] = createSignal<Channel | undefined>(props.review?.plan.channel)
   const read = (channel?: Channel, selected?: string[]) => {
+    setChannel(channel)
     setSelection(selected)
     if (selected?.length === 0) return
     return page.load(async () => {
@@ -71,6 +74,17 @@ export function InstallationUpdate(props: {
   const downloadBytes = () => plan()?.downloadEstimate ? plan()!.downloadEstimate!.bytes : plan()?.downloadBytes
   const switching = () => plan()?.channel !== plan()?.sourceChannel
   const picked = () => selection() ?? plan()?.choices?.filter((choice) => choice.selected).map((choice) => choice.id)
+  const selectionRefused = () => page.error() instanceof RequestFailure
+    && (page.error() as RequestFailure).status === 409 && (page.error() as RequestFailure).code === 'update-failed'
+  const refusalMessage = () => {
+    // Only extract bounded package/version tokens from the known dependency refusal, never arbitrary remote diagnostics.
+    const dependency = (page.error() as RequestFailure | undefined)?.serverMessage?.match(
+      /^Engine ([0-9][A-Za-z0-9.+-]{0,63}) requires ([a-z0-9][a-z0-9-]{0,127}) >= ([0-9][A-Za-z0-9.+-]{0,63}) \(selected: ([A-Za-z0-9.+-]{1,64})\)\. Check the registry and retry with the required pack update\.$/,
+    )
+    return dependency ? message('installations.update.requiredPack', {
+      engine: dependency[1]!, pack: dependency[2]!, minimum: dependency[3]!, selected: dependency[4]!,
+    }) : message('installations.update.selectionRefused')
+  }
   const changed = () => switching() || Boolean(plan() && availableUpdates(plan()!))
   const blocked = () => page.pending() || page.error() || props.jobs.blocked() || setupJobActive(page.value()?.activeJob)
     || (!switching() && picked()?.length === 0) || !changed() || plan()?.root !== props.root || plan()?.stale !== false || plan()?.refusal !== null
@@ -91,16 +105,19 @@ export function InstallationUpdate(props: {
     </ProductButton>}>
     <ProductPath value={props.root} />
     <Show when={page.pending()}><ProductLoading label={message('setup.checking')} /></Show>
-    <Show when={!page.pending() && (page.error() || !plan()?.components)}>
-      <ProductInlineProblem message={plan()?.refusal?.message ?? message('installations.update.failed')} onRetry={() => read(plan()?.channel, selection())} />
+    <Show when={!page.pending() && selectionRefused()}>
+      <ProductNotice tone="warning">{refusalMessage()}</ProductNotice>
     </Show>
-    <Show when={!page.pending() && !page.error() && plan()?.components && plan()}>{(offer) => <>
+    <Show when={!page.pending() && !selectionRefused() && (page.error() || !plan()?.components)}>
+      <ProductInlineProblem message={failureMessage(page.error(), message('installations.update.failed'))} onRetry={() => read(channel(), selection())} />
+    </Show>
+    <Show when={plan()?.components && plan()}>{(offer) => <>
       <ProductProjectSection title={message('installations.update.current', { channel: message(`setup.channel.${offer().sourceChannel}`) })}>
-        <ProductSegmented label={message('setup.channel')} value={offer().channel} options={[
+        <ProductSegmented label={message('setup.channel')} value={channel() ?? offer().channel} options={[
           { value: 'stable', label: message('setup.channel.stable') },
           { value: 'nightly', label: message('setup.channel.nightly') },
         ]} onChange={(channel) => {
-          if (!props.jobs.changing() && (channel === 'stable' || channel === 'nightly')) void read(channel)
+          if (!page.pending() && !props.jobs.changing() && (channel === 'stable' || channel === 'nightly')) void read(channel)
         }} />
       </ProductProjectSection>
       <Show when={offer().refusal}>{(problem) => <ProductNotice tone="warning">{problem().message}</ProductNotice>}</Show>
@@ -113,7 +130,7 @@ export function InstallationUpdate(props: {
         <ProductProjectSection title={message('installations.update.choose')}>
           <For each={offer().choices}>{(choice) => <ProductCheckbox
             label={choice.kind === 'runtime' ? message('installations.update.runtime') : message('installations.update.pack', { name: choice.name })}
-            checked={picked()?.includes(choice.id) ?? false} disabled={props.jobs.changing() || offer().stale || Boolean(offer().refusal)}
+            checked={picked()?.includes(choice.id) ?? false} disabled={page.pending() || props.jobs.changing() || offer().stale || Boolean(offer().refusal)}
             onChange={(event) => {
               const ids = picked() ?? []
               void read(offer().channel, event.currentTarget.checked ? [...ids, choice.id] : ids.filter((id) => id !== choice.id))
@@ -121,7 +138,7 @@ export function InstallationUpdate(props: {
           <Show when={!picked()?.length}><p>{message('installations.update.select')}</p></Show>
         </ProductProjectSection>
       </Show>
-      <Show when={switching() || picked()?.length !== 0}>
+      <Show when={!page.pending() && !page.error() && (switching() || picked()?.length !== 0)}>
       <ProductTable variant="quiet" label={message('installations.update.changes')} rows={offer().components.filter((row) => installationComponent(row)
         && (!offer().choices || switching() || row.choiceId && picked()?.includes(row.choiceId)))} columns={[
         { label: message('installations.restore.software'), cell: (row) => message(`installations.update.${row.kind}`, { name: row.name }) },

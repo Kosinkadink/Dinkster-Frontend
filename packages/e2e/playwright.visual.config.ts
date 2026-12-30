@@ -23,6 +23,7 @@ export default defineConfig({
         'canvas-work-counts.spec.ts',
         'node-preview-info.spec.ts',
         'settings-keybindings.spec.ts',
+        'installation-history.spec.ts',
         'video-timeline-playback.spec.ts',
       ].map((name) => `tests/${name}`),
     },

@@ -3941,6 +3941,8 @@
   "installations.update.channel": "通道",
   "installations.restore.channel": "恢复后仍将从{channel}通道获取更新。",
   "installations.update.failed": "无法检查更新。",
+  "installations.update.selectionRefused": "无法审核此更新选择。请更改所选更新或通道，然后重新审核再安装。",
+  "installations.update.requiredPack": "引擎 {engine} 需要 {pack} {minimum} 或更高版本；当前选择为 {selected}。请选择所需的节点包更新，重新审核后再安装。",
   "installations.update.cached": "显示已保存的版本。请联网重新检查后再更新。",
   "installations.update.same": "此安装已是最新版本。",
   "installations.update.older": "此次更新将安装旧版软件。请确认版本后再继续。",
