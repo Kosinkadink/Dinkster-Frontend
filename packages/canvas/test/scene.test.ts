@@ -694,7 +694,7 @@ it('uses occurrence output types for Repeat choices, pins and outgoing wires, re
       expect(wire.fromType).toEqual(pin.type)
       expect(presentedType(defaultTokens, pin.type).color).toBe(known
         ? presentedType(defaultTokens, integer).color : defaultTokens.colors.linkDefault)
-      expect(pin.repeatChoice).toEqual({ value: role, choices: [
+      expect(pin.repeatChoice).toEqual({ list, value: role, choices: [
         { value: 'gather', label: 'collect into a list' },
         { value: 'compact', label: 'collect, skipping empty rounds' },
         ...(list ? [{ value: 'flatten', label: "join the rounds' lists" }] : []),

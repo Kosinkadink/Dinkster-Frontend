@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { expect, nativeTest as base, mockProjectPacks, unfoldNodeEditor, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as base, holdDisplayedScene, mockProjectPacks, unfoldNodeEditor, waitForWorkspaceReady, type Page } from './fixtures.js'
 import { waitForProductFonts } from '../visual.js'
 
 const test = base.extend<{ widgetDocument: boolean }>({ widgetDocument: [true, { option: true }] })
@@ -1474,12 +1474,24 @@ test('Repeat menu keyboard navigation selects a role and supports cancel and und
   await page.keyboard.press('Enter')
   await expect(picker).not.toBeVisible()
   await expect.poll(elements).toEqual(['value'])
+  const beforeUndo = await holdDisplayedScene(page)
   await page.keyboard.press('Control+z')
   await expect.poll(elements).toEqual([])
+  await open()
+  await expect(broadcast).toHaveAttribute('data-checked', '')
+  await expect(element).not.toHaveAttribute('data-checked')
+  await beforeUndo.evaluate(release => release())
+  await page.screenshot({ path: testInfo.outputPath('repeat-undo.png'), animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  await expect(picker).not.toBeVisible()
+  const beforeRedo = await holdDisplayedScene(page)
   await page.keyboard.press('Control+Shift+z')
   await expect.poll(elements).toEqual(['value'])
   await open()
   await expect(element).toHaveAttribute('data-checked', '')
+  await expect(broadcast).not.toHaveAttribute('data-checked')
+  await beforeRedo.evaluate(release => release())
+  await page.screenshot({ path: testInfo.outputPath('repeat-redo.png'), animations: 'disabled' })
   await page.keyboard.press('Escape')
   const textPoint = await nodeRowPoint(page, 'texts', 'texts')
   await page.mouse.click(textPoint.x, textPoint.y)

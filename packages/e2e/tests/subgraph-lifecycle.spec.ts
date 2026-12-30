@@ -1,6 +1,6 @@
 
 import { materializeBlueprint, type WorkflowDocument } from '@dinkster/core'
-import { expect, nativeTest, openRailPanel, settleWorkflow, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
+import { expect, holdDisplayedScene, nativeTest, openRailPanel, settleWorkflow, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
 nativeTest('title controls open repeated and nested subgraphs in place without selecting or entering them', async ({ page }, testInfo) => {
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
@@ -399,8 +399,16 @@ nativeTest('entered Repeat input choices edit only the enclosing use and undo in
   await expect.poll(elements).toEqual([[], ['items', 'grouped.item0.value']])
   await page.keyboard.press('Control+z')
   await expect.poll(elements).toEqual([['items'], ['items', 'grouped.item0.value']])
+  const held = await holdDisplayedScene(page)
+  const beforeRedo = await mark()
   await page.keyboard.press('Control+Shift+z')
   await expect.poll(elements).toEqual([[], ['items', 'grouped.item0.value']])
+  await page.mouse.click(beforeRedo.x, beforeRedo.y)
+  await expect(picker.locator('[data-item-id="core.repeat.broadcast"]')).toHaveAttribute('data-checked', '')
+  await expect(picker.locator('[data-item-id="core.repeat.element"]')).not.toHaveAttribute('data-checked')
+  await held.evaluate(release => release())
+  await page.screenshot({ path: testInfo.outputPath('entered-input-redo.png'), animations: 'disabled' })
+  await page.keyboard.press('Escape')
   const updated = await mark('items', 'broadcast')
   await page.screenshot({ path: testInfo.outputPath('entered-input-same-every-time.png') })
   await page.mouse.click(updated.x, updated.y, { button: 'right' })

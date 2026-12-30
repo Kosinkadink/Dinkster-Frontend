@@ -2,7 +2,7 @@ import { formatMediaDimensions } from './media-dimensions.js'
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Switch, Match, untrack } from "solid-js"
 import { productGeometry } from '@dinkster/ui'
 import { buildGraphConnectivity, currentViewMenuItem, type MenuContext, type NodeViewState } from "@dinkster/core"
-import { planPresetInsertion } from "@dinkster/core"
+import { planPresetInsertion, repeatPinChoices } from "@dinkster/core"
 import { ModelProfileSuggestions } from "./ModelProfileSuggestions.js"
 import { applyNodePreset, presetMenu } from "./node-presets.js"
 import { editorUnfoldedByDefault, memberSpans, previewFoldedOf, type WireStyle } from "@dinkster/canvas"
@@ -5906,17 +5906,18 @@ export function CanvasHost(props: {
             });
             if (group !== undefined) loopItems.push(...group.items);
           }
-          if (
-            repeatPin?.repeatChoice !== undefined &&
-            carryTarget !== undefined &&
-            repeatPin.repeatChoice.choices.length > 0
-          ) {
+          // The hit can predate undo or redo. Keep the projected list cardinality,
+          // but read the role from the same target the menu commands will edit.
+          const region = carryTarget && tab.store.doc.graphs[carryTarget.graphId]?.nodes[carryTarget.nodeId]?.region;
+          const repeat = region && carryTarget && repeatPin?.repeatChoice &&
+            repeatPinChoices(region, carryTarget.side, carryTarget.port, repeatPin.repeatChoice.list, loopItems.length > 0);
+          if (repeatPin && carryTarget && repeat && repeat.choices.length > 0) {
             additionalGroups.push({
               group: "40-repeat-choice",
-              items: [...repeatPin.repeatChoice.choices.filter((choice) => choice.value !== "state").map((choice) => ({
+              items: [...repeat.choices.filter((choice) => choice.value !== "state").map((choice) => ({
                 id: `core.repeat.${choice.value}`,
                 label: choice.label,
-                checked: choice.value === repeatPin.repeatChoice!.value,
+                checked: choice.value === repeat.value,
                 disabled: isReadOnlyTab(tab),
                 repeatChoice: { value: choice.value, type: repeatPin.wallType ?? repeatPin.innerType ?? repeatPin.type },
                 action: {

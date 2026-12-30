@@ -40,6 +40,7 @@ import {
   normalizedComboOptions,
   numericStepConstraints,
   partnerGenerationTypes,
+  type repeatPinChoices,
   resettableWidgetsOf,
   widgetLooksOf,
   resolveWidgetRepresentation,
@@ -640,10 +641,7 @@ export interface PinLayout extends DynamicAnnotations {
   readonly innerType?: TypeExpr
   /** The known type of one round's value through the wall, from whichever side knows it. */
   readonly wallType?: TypeExpr
-  readonly repeatChoice?: {
-    readonly value: string
-    readonly choices: readonly { readonly value: string; readonly label: string }[]
-  }
+  readonly repeatChoice?: ReturnType<typeof repeatPinChoices>
   /** Human-readable port label retained when rows are hidden. */
   readonly label?: string
   readonly direction: 'in' | 'out'
