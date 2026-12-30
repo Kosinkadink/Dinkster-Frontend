@@ -648,11 +648,11 @@ export function loadPersistedTabStates(
     readonly key: string;
     readonly raw: string;
   }[];
-  readonly documentCandidates: readonly PersistedDocumentCandidate[];
+  readonly documentCandidates: readonly (PersistedDocumentCandidate & { key: string; raw: string })[];
 } {
   const states: PersistedTabs[] = [];
   const candidates: { key: string; raw: string }[] = [];
-  const documentCandidates: PersistedDocumentCandidate[] = [];
+  const documentCandidates: (PersistedDocumentCandidate & { key: string; raw: string })[] = [];
   try {
     const storage = explicitStorage ?? recoveryStorage(storageKey(TABS_KEY));
     if (!storage) return { states, candidates, documentCandidates };
@@ -661,13 +661,15 @@ export function loadPersistedTabStates(
     for (let index = 0; index < storage.length; index += 1) {
       const key = storage.key(index);
       if (key?.startsWith(storageKey(DOCUMENT_CANDIDATE_PREFIX))) {
-        const candidate = parsePersistedDocumentCandidate(storage.getItem(key));
+        const raw = storage.getItem(key);
+        const candidate = parsePersistedDocumentCandidate(raw);
         if (
+          raw &&
           candidate &&
           key ===
             `${storageKey(DOCUMENT_CANDIDATE_PREFIX)}${encodeURIComponent(persistedTabId(candidate.tab)!)}`
         ) {
-          documentCandidates.push(candidate);
+          documentCandidates.push({ ...candidate, key, raw });
         }
         continue;
       }
@@ -870,6 +872,10 @@ export function commitPersistedTabs(
           opId,
           raw: storage.getItem(`${workspaceOperationPrefix()}${opId}`),
         }));
+      const documentStages = loaded.documentCandidates.map((candidate) => {
+        const id = persistedTabId(candidate.tab)!;
+        return { id, key: candidate.key, stageId: candidate.stageId, raw: candidate.raw };
+      });
       const admission = stage(tabsKey(), merged, documents);
       await admission
         .then(async (admitted) => {
@@ -898,6 +904,13 @@ export function commitPersistedTabs(
               if (current === candidate.raw) {
                 storage.removeItem(candidate.key);
               }
+            }
+            for (const { id, key, stageId, raw } of documentStages) {
+              if (
+                merged.documentCandidateStages?.[id] === stageId &&
+                storage.getItem(key) === raw
+              )
+                storage.removeItem(key);
             }
             onRetired(retired, merged);
           };

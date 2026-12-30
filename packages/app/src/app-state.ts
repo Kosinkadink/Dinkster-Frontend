@@ -10571,7 +10571,8 @@ export class AppState {
             (candidate) =>
               !isFrozenTab(candidate) && candidate.id === document.lineage,
           );
-        if (replacesExisting) {
+        // A closed lineage can still have an older canonical recovery document.
+        if (replacesExisting || this.documentPersistenceRevisions.has(document.lineage)) {
           this.markDocumentPersistenceDirty(document.lineage);
         }
         const created = this.makeTab(
