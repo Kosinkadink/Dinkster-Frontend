@@ -13,7 +13,7 @@ import { createVideoOverlay, VideoControls } from './VideoControls.js'
 import { createFrameSteps } from './frame-steps.js'
 import { createPreviewMenu, menuKey, PlayerMenu, type ShowAsset } from './PreviewMenu.js'
 import { useAppMessage } from './locale.js'
-import { createVideoTransport, DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, watchVideoDisplay, type VideoInspection, type VideoNodePreview, type VideoPlaybackState, type VideoPreferences, type VideoTransportPicture, type VideoTransportSource } from './video-preview.js'
+import { createVideoTransport, DEFAULT_VIDEO_PREFERENCES, fitsVideoRendition, videoInspectionOf, watchVideoDisplay, type VideoInspection, type VideoNodePreview, type VideoPlaybackState, type VideoPreferences, type VideoTransportPicture, type VideoTransportSource } from './video-preview.js'
 import type { MediaAudioPreferences } from './media-audio-preferences.js'
 
 function StillFrameNotice() {
@@ -203,7 +203,7 @@ export function VideoPreview(props: {
       setIncoming(undefined)
       windows = undefined
       if (original && windowed) offerStream(original)
-      else if (!original) { setBuffering(false); setPlaying(false); setDecodeFailed(true) }
+      else if (!original && !useFallback(true)) { setBuffering(false); setPlaying(false); setDecodeFailed(true) }
     })
     if (required) windows.require()
     windows.update(position(), playing())
@@ -291,22 +291,20 @@ export function VideoPreview(props: {
       })
     }, { once: true })
   }
-  const useFallback = (): boolean => {
+  const useFallback = (windowsFailed = false): boolean => {
     const fallback = props.fallbackSrc
     const saved = playbackSource()
     if (windowed) {
       setIncoming(undefined)
       windows?.dispose(); windows = undefined; windowed = false
-      if (!original) return false
-      changeStream(original)
-      return true
+      if (original) { changeStream(original); return true }
+      windowsFailed = true
     }
     if ((fallback === undefined && saved === undefined) || fallbackRequest !== undefined) return false
+    if (!windowsFailed && !smaller && !edited() && startWindows(true)) return true
+    if (saved && !smaller && total() && !fitsVideoRendition(total())) return false
     const controller = new AbortController()
     fallbackRequest = controller
-    if (!smaller && !edited() && startWindows(true)) return true
-    // A bounded file cannot stand in for a longer playback clock.
-    if (saved && !smaller && total() > 120) return false
     if (edited()) {
       if (video && !buffering() && !inspecting()) setPosition(video.currentTime)
       setBuffering(true)
@@ -518,18 +516,18 @@ export function VideoPreview(props: {
     const height = image instanceof HTMLVideoElement ? image.videoHeight : image.naturalHeight
     playback?.rememberPicture?.(pictureSource ?? '', { image, sourceBox: { x: 0, y: 0, width, height }, revision: 0 })
   }
-  const loadVideo = (allowLocal = true): void => {
+  const loadVideo = (): void => {
     const saved = playbackSource()!
     const controller = new AbortController()
     sourceRequest = controller
-    const clip = allowLocal && saved.local, known = inspection()
+    const clip = saved.local, known = inspection()
     if (clip && known?.fps) {
       const fps = known.fps
-      setMotion({ src: props.media.src!, file: clip.original, local: clip.window, sourceBox: clip.window.box,
+      setMotion({ src: props.media.src!, file: { ...clip.original, fallback: saved.fallback }, local: clip.window, sourceBox: clip.window.box,
         fps, sourceFps: fps, inspection: { ...known, canSelectFrame: false } })
       return
     }
-    if (edited() && (known?.duration ?? 0) > 120) {
+    if (edited() && known?.duration && !fitsVideoRendition(known.duration)) {
       if (!startWindows(true)) { setBuffering(false); setPlaying(false); setDecodeFailed(true) }
       return
     }
@@ -538,7 +536,7 @@ export function VideoPreview(props: {
     const small = (document.fullscreenElement !== pictureArea && fits(props.previewBounds)) || fits(pictureArea?.getBoundingClientRect())
     void saved.load(controller.signal, settle, () => {
       if (!controller.signal.aborted && !fallbackRequest) useFallback()
-    }, small && (known?.duration ?? 0) <= 120).then((resolved) => {
+    }, small && fitsVideoRendition(known?.duration)).then((resolved) => {
       if (controller.signal.aborted) { resolved.dispose(); return }
       sourceDispose = resolved.dispose
       nativeSeek = resolved.nativeSeek === true
@@ -553,14 +551,7 @@ export function VideoPreview(props: {
   }
   createEffect(on(local.error, cause => {
     if (!motion() || !cause || closing) return
-    if ((inspection()?.duration ?? 0) > 120) {
-      setBuffering(false); setPlaying(false); setDecodeFailed(true)
-      return
-    }
-    setMotion(undefined)
-    sourceRequest?.abort(); sourceDispose?.(); sourceDispose = undefined
-    setBuffering(true)
-    loadVideo(false)
+    setBuffering(false); setPlaying(false); setDecodeFailed(true)
   }))
   createEffect(on([local.ready, level, muted, () => preferences().loop], ([ready, volume, silent, loop]) => {
     if (!motion() || !ready) return

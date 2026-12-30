@@ -14,7 +14,7 @@ import { executionAtIterations } from "./region-iteration.js"
 import { buttonKey, type ButtonPlace, type ButtonState } from "./button-presses.js"
 import { canvasMeasures } from "./canvas-measures.js"
 import { inspectMediaMetadata } from "./media-metadata.js"
-import { fileVideoInspection, fileVideoSource } from "./video-preview.js"
+import { editedVideoSource, fileVideoInspection, fileVideoSource } from "./video-preview.js"
 import { placeFloatingSurface } from "@dinkster/core/floating-surface"
 import { isCurveValue, isProjectDefaultTarget, isSaveTarget, saveTargetDraft, type CurveValue } from "@dinkster/widgets"
 import { copyText, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, createProductMenuPresence, retainedPageValue, retainPageValue, ProductConfirmationDialog, ProductImage, ProductLoading, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductTooltip, type CanvasCropBox } from "@dinkster/ui"
@@ -15989,7 +15989,10 @@ export function CanvasHost(props: {
                         ? { ticks: facts.tickRate, duration: facts.duration, width: facts.width, height: facts.height }
                         : undefined,
                       // Native windows seek the original. Mapped windows seek the edited timeline.
-                      file: fileVideoSource(local ? url : renditionUrl, source.asset.mediaType, file.transport, file.signal),
+                      file: {
+                        ...fileVideoSource(local ? url : renditionUrl, source.asset.mediaType, file.transport, file.signal),
+                        fallback: editedVideoSource(renditionUrl, file.transport).fallback,
+                      },
                       inspection: fileVideoInspection(
                         {
                           ...facts,

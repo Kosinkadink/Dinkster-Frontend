@@ -51,7 +51,6 @@ export function createEditorVideo(props: Pick<MediaSpaceProps, 'source' | 'playb
     return { src: incoming.src, sourceBox: incoming.media.box, sourceFps: incoming.sourceFps, fps: incoming.media.fps,
       local: incoming.local, file: incoming.file, editorClock: incoming.editorClock,
       ...(incoming.inspection === undefined ? {} : { inspection: incoming.inspection }),
-      ...(incoming.fallbackSrc === undefined ? {} : { fallbackSrc: incoming.fallbackSrc }),
       ...(incoming.media.frames === undefined ? {} : { frames: incoming.media.frames }) }
   })
   const transport = createVideoTransport({ source, playback: () => props.playback, ...(range ? { range } : {}),

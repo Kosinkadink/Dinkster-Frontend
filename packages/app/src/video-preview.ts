@@ -10,6 +10,11 @@ import type { LocalVideoWindow } from './media-before-run.js'
 export type VideoPreferences = NonNullable<NodeViewState['video']>
 export const DEFAULT_VIDEO_PREFERENCES: VideoPreferences = { loop: true, muted: true, autoplay: false }
 
+// A whole preview must cover the incoming clock, not just the visible selection.
+export function fitsVideoRendition(duration: number | undefined): boolean {
+  return duration !== undefined && duration > 0 && duration <= 120
+}
+
 /** Sample only the moving bar. Decoded pictures, seeks and playback memory keep their own cadence. */
 export function watchVideoDisplay(active: Accessor<HTMLVideoElement | undefined>, update: (time: number | undefined) => void) {
   createEffect(on(active, (element) => {
@@ -194,7 +199,6 @@ export interface VideoTransportSource {
   readonly local?: LocalVideoWindow | undefined
   readonly editorClock?: { ticks: number; duration: number; width: number; height: number } | undefined
   readonly file?: VideoNodePreview['videoSource']
-  readonly fallbackSrc?: string
   readonly sourceBox: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
   readonly sourceFps: number
   readonly fps: number
@@ -338,7 +342,8 @@ export function createVideoTransport(options: {
     let rangeRead: AbortController | undefined
     const frameTimes = new Map<string, { index: number | undefined; time: number }>()
     let earliest = Infinity
-    let loading = true, closed = false, initialized = false, revision = 0, request: number | undefined, fallback: string | undefined
+    let loading = true, closed = false, initialized = false, revision = 0, request: number | undefined
+    let recovery: 'pending' | 'rendition' | undefined
     let boundaryTimer: ReturnType<typeof setTimeout> | undefined
     const clearBoundary = () => { clearTimeout(boundaryTimer); boundaryTimer = undefined }
     const readFrame = async (options: RenditionOptions) => {
@@ -814,9 +819,26 @@ export function createVideoTransport(options: {
       sourceBox = source.sourceBox
       element.src = url; element.load()
     }
+    const recover = (cause: unknown) => {
+      if (closed || recovery) return
+      if (!source.file || !fitsVideoRendition(source.inspection?.duration ?? local?.duration)) { failed(cause); return }
+      // The caller supplies the complete incoming edit. Its clock starts at zero
+      // and its pixels already include the upstream crop, unlike source windows.
+      recovery = 'pending'; loading = true; intent++; clearBoundary()
+      setSampling(undefined); setPending(true); setReady(false)
+      element.pause()
+      void source.file.fallback(controller.signal).then(file => {
+        if (closed) { file.dispose(); return }
+        resolved?.dispose(); resolved = file
+        local = undefined; cropOffset = undefined; nativeFailed = false; windowed = false
+        recovery = 'rendition'
+        resumeAt = position()
+        element.src = file.src; element.load()
+      }).catch(failed)
+    }
     const abandonWindows = () => {
       windows?.dispose()
-      if (nativeFailed) failed(new Error('Video window unavailable'))
+      if (nativeFailed) recover(new Error('Video window unavailable'))
       else if (windowed && resolved) switchStream(resolved.src, false)
     }
     const demand = () => {
@@ -828,7 +850,8 @@ export function createVideoTransport(options: {
       windows.update(nativeFailed && !windowed ? offset() + position() : element.currentTime, true, offset() + (timedRange?.end ?? local?.duration ?? duration))
     }
     const unavailableFile = (cause: unknown) => {
-      if (!source.file?.windows || !(local?.sourceDuration ?? source.inspection?.duration) || nativeFailed) { failed(cause); return }
+      if (recovery === 'rendition') { failed(cause); return }
+      if (!source.file?.windows || !(local?.sourceDuration ?? source.inspection?.duration) || nativeFailed) { recover(cause); return }
       nativeFailed = true; loading = false
       setSampling(undefined)
       applyRange(); setReady(true)
@@ -856,7 +879,7 @@ export function createVideoTransport(options: {
       // Crop already has the original stream. Play a contiguous Trim in place rather
       // than waiting for a second, fully encoded file. Keep exact paused reads.
       const frames = source.frames
-      if (mapped() && editor && frames?.length && timedRange && !options.range && !loading && fallback === undefined
+      if (mapped() && editor && frames?.length && timedRange && !options.range && !loading
         && element.videoWidth === editor.width && element.videoHeight === editor.height
         && coversVideoTimeline(element.duration, editor.duration, source.fps)
         && frames.every((index, i) => index === frames[0]! + i)) {
@@ -866,7 +889,8 @@ export function createVideoTransport(options: {
         timedRange.end = stamp(frames[0]! + frames.length) - cropOffset
       }
       // A complete edited rendition stops at the engine's preview limit.
-      if (mapped() && source.file?.windows && (source.inspection?.duration ?? 0) > 120) {
+      if (mapped() && source.file && !fitsVideoRendition(source.inspection?.duration)) {
+        if (!source.file.windows) { failed(new Error('Video windows unavailable')); return }
         if (loading) { setPending(true); return }
         nativeFailed = true
       }
@@ -928,13 +952,13 @@ export function createVideoTransport(options: {
     element.onloadedmetadata = () => {
       // Chromium can accept the audio track without a video decoder. Its clock
       // then advances normally but no picture callback will ever arrive.
-      if (source.file?.windows && (!element.videoWidth || !element.videoHeight)) {
+      if (source.file && (!element.videoWidth || !element.videoHeight)) {
         if (windowed) abandonWindows()
         else if (resolved?.smaller) void openFile(false)
         else unavailableFile(new Error('No decodable video track'))
         return
       }
-      if (windowed && !local) {
+      if (recovery === 'rendition' || windowed && !local) {
         // The engine already applied the crop, frame selection and retiming.
         playable = { src: element.src, sourceBox: { x: 0, y: 0, width: element.videoWidth, height: element.videoHeight } }
         configure()
@@ -950,16 +974,19 @@ export function createVideoTransport(options: {
         sourceBox = { x: x * sx, y: y * sy, width: width * sx, height: height * sy }
       } else if (local && (!coversVideoTimeline(element.duration, local.sourceDuration, source.fps)
         || element.videoWidth !== local.width || element.videoHeight !== local.height)) {
-        if (!source.fallbackSrc) { failed(new Error('Source does not match the preview clock')); return }
-        local = undefined; boundsKey = ''; timedRange = undefined
+        recover(new Error('Source does not match the preview clock')); return
       }
       if (playable !== undefined) {
         const count = source.frames?.length
         const box = playable.sourceBox
         // Audio padding may outlast the picture, but a short video is not a complete timeline.
-        const expected = windowed ? source.inspection?.duration : count === undefined ? undefined : count / source.fps
+        const expected = windowed || recovery ? source.inspection?.duration ?? source.local?.duration : count === undefined ? undefined : count / source.fps
         if (expected !== undefined && !coversVideoTimeline(element.duration, expected, source.fps)) {
-          playbackFailed(new Error('Video rendition does not cover the incoming timeline')); return
+          const cause = new Error('Video rendition does not cover the incoming timeline')
+          if (windowed) abandonWindows()
+          else if (recovery) failed(cause)
+          else playbackFailed(cause)
+          return
         }
         if (![box.x, box.y, box.width, box.height].every(Number.isFinite) || box.x < 0 || box.y < 0
           || box.width <= 0 || box.height <= 0 || box.x + box.width > element.videoWidth || box.y + box.height > element.videoHeight) {
@@ -1023,27 +1050,19 @@ export function createVideoTransport(options: {
     }
     element.onended = () => sync()
     element.onerror = () => {
+      if (recovery === 'pending') return
+      if (recovery === 'rendition') { failed(element.error); return }
       if (windowed) { abandonWindows(); return }
       if (resolved?.smaller) { void openFile(false); return }
       if (playable && loading) { playbackFailed(element.error); return }
-      if (source.file?.windows && (local || source.inspection?.duration)) { unavailableFile(element.error); return }
-      local = undefined; cropOffset = undefined; boundsKey = ''; timedRange = undefined
-      if (source.fallbackSrc === undefined || fallback !== undefined || playable !== undefined) { failed(element.error); return }
-      fallback = ''
-      void fetchMediaBlob(source.fallbackSrc, {
-        signal: controller.signal,
-        errorMessage: 'Video rendition unavailable',
-      }).then(({ blob }) => {
-        if (closed || playable !== undefined) return
-        fallback = URL.createObjectURL(blob); loading = true; element.src = fallback; element.load()
-      }).catch((cause: unknown) => { if (playable === undefined) failed(cause) })
+      unavailableFile(element.error)
     }
     if (initialSelector !== undefined) {
       loading = false
       void inspect(initialSelector)
     } else if (local && source.file) {
       request = element.requestVideoFrameCallback?.(present)
-      void openFile(local.sourceDuration <= 120)
+      void openFile(fitsVideoRendition(local.sourceDuration))
     } else {
       request = element.requestVideoFrameCallback?.(present)
       element.src = source.src
@@ -1086,7 +1105,6 @@ export function createVideoTransport(options: {
       element.onloadedmetadata = null; element.onloadeddata = null; element.onseeked = null; element.onratechange = null
       element.ontimeupdate = null; element.onplay = null; element.onpause = null; element.onended = null; element.onerror = null
       element.pause(); element.removeAttribute('src'); element.load()
-      if (fallback) URL.revokeObjectURL(fallback)
       video = undefined
       pause = () => {}; applyRange = () => {}; remember = () => {}
       inspect = async () => {}; step = () => {}; seekTime = () => {}; scrubTime = () => {}
