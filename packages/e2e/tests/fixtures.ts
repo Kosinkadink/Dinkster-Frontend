@@ -66,6 +66,21 @@ export async function settleWorkflow(page: Page): Promise<void> {
   })
 }
 
+/** Keep the last hit targets on screen while the document changes. */
+export async function holdDisplayedScene(page: Page) {
+  await settleWorkflow(page)
+  return page.evaluateHandle(() => {
+    const renderer = window.__dinksterTest!.renderer! as unknown as { setScene(...args: unknown[]): void }
+    const original = renderer.setScene
+    let latest: unknown[] | undefined
+    renderer.setScene = (...args) => { latest = args }
+    return () => {
+      renderer.setScene = original
+      if (latest) renderer.setScene(...latest)
+    }
+  })
+}
+
 export async function skipWithoutNativeCatalog(request: APIRequestContext, testInfo: TestInfo): Promise<void> {
   nativeCatalogAvailable ??= request.get(`${nativeCatalogBackend}/api/nodes`, { timeout: 3000 })
     .then(async (response) => {

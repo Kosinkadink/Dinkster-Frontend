@@ -3570,9 +3570,8 @@ function buildSceneWithPrimitives(
       if (ownerNode?.region === undefined) return undefined
       const incoming = ownerGraph === undefined || input.occurrence === undefined ? undefined
         : projectionSolver.incomingCardinalityOf(ownerGraph.id, input.occurrence.owner.instancePath, ownerNode.id, port)
-      const repeatType: TypeExpr | undefined = incoming === 'list'
-        ? { kind: 'list', element: type ?? { kind: 'wildcard' } } : incoming === 'scalar' ? undefined : type
-      return repeatPinChoices(ownerNode.region, 'in', port, repeatType, carryPairs.some((pair) => pair.inputId === port))
+      const list = incoming === 'list' || (incoming !== 'scalar' && type?.kind === 'list')
+      return repeatPinChoices(ownerNode.region, 'in', port, list, carryPairs.some((pair) => pair.inputId === port))
     }
 
     // Field rows: each input the subgraph node outside shows as a field
@@ -3973,7 +3972,7 @@ function buildSceneWithPrimitives(
           ...(type === undefined ? {} : { type }),
           ...(ownerNode?.region !== undefined
             ? { repeatChoice: side === 'inputs' ? enteringChoice(item.id, type)
-              : repeatPinChoices(ownerNode.region, 'out', item.id, type) } : {}),
+              : repeatPinChoices(ownerNode.region, 'out', item.id, type?.kind === 'list') } : {}),
           ...(spec?.kind === 'input' && spec.acceptsList ? { acceptsList: spec.acceptsList } : {}),
           ...(fields !== undefined ? { fields: pinless ? fields.map((field, index) => index === 0 ? { ...field, subgraphMark: { item: item.id, label } } : field) : fields } : {}),
           ...(tree !== undefined ? { tree: { ...tree, rows: tree.rows.map((row) =>
@@ -4452,7 +4451,7 @@ function projectSubgraphFrames(
         link.to.node === node.id && link.to.port === pin.portId)?.fromType
       const type = pin.direction === 'in' ? entering ?? pin.type
         : (role === 'gather' || role === 'compact') && pin.type.kind === 'list' ? pin.type.element : pin.type
-      return { ...pin, repeatChoice: repeatPinChoices(region, pin.direction, pin.portId, type,
+      return { ...pin, repeatChoice: repeatPinChoices(region, pin.direction, pin.portId, type.kind === 'list',
         carryPairs.some((pair) => pin.direction === 'in' ? pair.inputId === pin.portId : pair.outputId === pin.portId)) }
     }) } }
   }) }
