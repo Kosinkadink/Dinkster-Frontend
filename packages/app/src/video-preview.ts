@@ -1211,7 +1211,7 @@ const fileReads = new WeakMap<AbortSignal, { active: number; waiting: Set<() => 
 const pendingFrames = new WeakMap<AbortSignal, Map<FetchLike | undefined, Map<string, { controller: AbortController; readers: number; result: Promise<RenditionResult> }>>>()
 
 function joinGrantedFrame(grant: AbortSignal, transport: FetchLike | undefined, key: string, reader: AbortSignal | undefined,
-  read: () => Promise<RenditionResult>): Promise<RenditionResult> {
+  read: (signal: AbortSignal) => Promise<RenditionResult>): Promise<RenditionResult> {
   const signal = reader ? AbortSignal.any([grant, reader]) : grant
   signal.throwIfAborted()
   let transports = pendingFrames.get(grant)
@@ -1247,8 +1247,8 @@ function joinGrantedFrame(grant: AbortSignal, transport: FetchLike | undefined, 
   })
 }
 
-async function readGrantedFrame(grant: AbortSignal, reader: AbortSignal | undefined, read: () => Promise<RenditionResult>) {
-  const signal = reader ? AbortSignal.any([grant, reader]) : grant
+async function readGrantedFrame(grant: AbortSignal, reader: AbortSignal, read: (signal: AbortSignal) => Promise<RenditionResult>) {
+  const signal = AbortSignal.any([grant, reader])
   signal.throwIfAborted()
   let pool = fileReads.get(grant)
   if (!pool) { pool = { active: 0, waiting: new Set() }; fileReads.set(grant, pool) }
@@ -1267,7 +1267,7 @@ async function readGrantedFrame(grant: AbortSignal, reader: AbortSignal | undefi
   })
   try {
     signal.throwIfAborted()
-    const result = await read()
+    const result = await read(signal)
     signal.throwIfAborted()
     return result
   } finally {
@@ -1291,10 +1291,11 @@ export function fileVideoInspection(
     if (kind !== 'frame' || source === undefined) return {
       available: false, status: 406, reason: 'unadvertised-rendition', error: 'This saved-file rendition is not available',
     }
-    const read = () => fetchVideoFrameRendition(source.url, options.frame ?? 0, {
+    const read = (retrySignal?: AbortSignal) => fetchVideoFrameRendition(source.url, options.frame ?? 0, {
       sourceQuality,
       offset: options.offset,
       signal: source.signal ?? options.signal,
+      retrySignal,
       fetchFn: source.fetch,
     })
     return source.signal

@@ -536,6 +536,8 @@ export async function fetchVideoFrameRendition(
     readonly sourceQuality?: boolean
     readonly offset?: number | undefined
     readonly signal?: AbortSignal | undefined
+    /** Shared readers can abandon retries while an issued request drains under its grant. */
+    readonly retrySignal?: AbortSignal | undefined
     readonly fetchFn?: FetchLike | undefined
   },
 ): Promise<VideoFrameRenditionOutcome> {
@@ -543,10 +545,27 @@ export async function fetchVideoFrameRendition(
   const offset = options?.offset ? `&offset=${options.offset}` : ''
   const url = baseUrl.replace(/(?=#|$)/u, `${baseUrl.includes('?') ? '&' : '?'}frame=${encodeURIComponent(frame)}${quality}${offset}`)
   const transport = resolveTransport(options?.fetchFn)
-  const response = await transport(
-    url,
-    options?.signal === undefined ? undefined : { signal: options.signal },
-  )
+  const signal = options?.retrySignal ?? options?.signal
+  let response: Response
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted()
+    response = await transport(url, options?.signal === undefined ? undefined : { signal: options.signal })
+    if (response.status !== 503 || attempt >= 3) break
+    const retry = response.headers.get('Retry-After')
+    if (!retry || !/^\d+$/.test(retry) || Number(retry) > 5) break
+    const body = await response.json().catch(() => null)
+    if (body?.error !== 'frame-inspection-busy') break
+    // Spread simultaneous views out after the server's minimum delay.
+    signal?.throwIfAborted()
+    await new Promise<void>((resolve, reject) => {
+      const cancel = () => { clearTimeout(timer); reject(signal!.reason) }
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', cancel)
+        resolve()
+      }, Number(retry) * 1000 + Math.random() * 250 * 2 ** attempt)
+      signal?.addEventListener('abort', cancel, { once: true })
+    })
+  }
   if (!response.ok) {
     return {
       available: false,

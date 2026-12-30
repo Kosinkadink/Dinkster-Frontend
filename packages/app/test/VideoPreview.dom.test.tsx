@@ -33,6 +33,35 @@ function mount(inspection: VideoInspection) {
   return { root, dispose, setMedia }
 }
 
+it('retries only busy pictures that still have a reader, including shared views', async () => {
+  vi.useFakeTimers()
+  try {
+    const reads: string[] = []
+    const inspection = fileVideoInspection(undefined, { url: '/video', signal: new AbortController().signal,
+      fetch: async url => {
+        const frame = new URL(url, 'http://localhost').searchParams.get('frame')!
+        reads.push(frame)
+        if (frame === '3') return new Response(null, { status: 422 })
+        if (frame !== '2' || reads.filter(value => value === frame).length === 1)
+          return Response.json({ error: 'frame-inspection-busy' }, { status: 503, headers: { 'Retry-After': '1' } })
+        return new Response(new Uint8Array([1]), { headers: { 'Content-Type': 'image/png', 'X-Dinkster-Frame-Time': '0.1' } })
+      } })!
+    const obsolete = new AbortController()
+    const read = (frame: number, signal?: AbortSignal) => inspection.request('frame', { frame, ...(signal && { signal }) })
+    const abandoned = Promise.allSettled([read(1, obsolete.signal), read(2, obsolete.signal)])
+    const kept = read(2), failed = read(3), busy = read(4)
+    await vi.advanceTimersByTimeAsync(999)
+    expect(reads).toEqual(['1', '2', '3', '4'])
+    obsolete.abort()
+    await vi.runAllTimersAsync()
+    expect((await abandoned).map(result => result.status)).toEqual(['rejected', 'rejected'])
+    expect(await kept).toMatchObject({ available: true, frameTime: 0.1 })
+    expect(await failed).toMatchObject({ available: false, status: 422 })
+    expect(await busy).toMatchObject({ available: false, status: 503 })
+    expect(reads.sort()).toEqual(['1', '2', '2', '3', '4', '4', '4', '4'])
+  } finally { vi.useRealTimers() }
+})
+
 it('shares opening reads and kept count-edit samples without sharing changed targets or revoked access', async () => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage() {} } as unknown as CanvasRenderingContext2D)
   vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(async function (this: HTMLImageElement) {
