@@ -870,6 +870,11 @@ export function commitPersistedTabs(
           opId,
           raw: storage.getItem(`${workspaceOperationPrefix()}${opId}`),
         }));
+      const documentStages = loaded.documentCandidates.map((candidate) => {
+        const id = persistedTabId(candidate.tab)!;
+        const key = `${documentCandidatePrefix()}${encodeURIComponent(id)}`;
+        return { id, key, stageId: candidate.stageId, raw: storage.getItem(key) };
+      });
       const admission = stage(tabsKey(), merged, documents);
       await admission
         .then(async (admitted) => {
@@ -898,6 +903,13 @@ export function commitPersistedTabs(
               if (current === candidate.raw) {
                 storage.removeItem(candidate.key);
               }
+            }
+            for (const { id, key, stageId, raw } of documentStages) {
+              if (
+                merged.documentCandidateStages?.[id] === stageId &&
+                storage.getItem(key) === raw
+              )
+                storage.removeItem(key);
             }
             onRetired(retired, merged);
           };

@@ -609,6 +609,7 @@ describe("saveWorkflow", () => {
     expect(await app.saveWorkflowAs(tab.id, other.title)).toBe(
       "A workflow with this name already exists.",
     );
+    await app.prepareForReload();
     expect(await app.saveWorkflowAs(tab.id, " Chain copy ")).toBeUndefined();
 
     expect(patch).not.toHaveBeenCalled();
@@ -653,7 +654,74 @@ describe("saveWorkflow", () => {
       expect.objectContaining({ revision: 1 }),
     );
     expect(create).toHaveBeenCalledTimes(2);
+    await app.prepareForReload();
+    vi.spyOn(backend.connection, "getLibraryRecord").mockResolvedValue(
+      records[0],
+    );
+    vi.spyOn(backend.connection, "fetchAssetText").mockResolvedValue(
+      upload.mock.calls[0]![0] as string,
+    );
+    expect(await app.openFromLibrary("r1", backend.id)).toBe(true);
+    expect(
+      app.activeTab()!.store.doc.view.graphs["g0"]!.nodes["n0"]!.position,
+    ).toEqual({ x: 0, y: 0 });
+    expect(app.isTabDirty(tab.id)).toBe(false);
+    await app.prepareForReload();
+    app.dispose();
+    app = new AppState();
+    const original = app.tabs.get().find((open) => open.id === tab.id)!;
+    expect(original.store.doc.view.graphs["g0"]!.nodes["n0"]!.position).toEqual(
+      { x: 0, y: 0 },
+    );
+    expect(app.isTabDirty(original.id)).toBe(false);
   });
+
+  it.each(["cancelled", "failed"])(
+    "keeps unsaved work after a %s Save As and restart",
+    async (outcome) => {
+      const { backend, tab } = await nativeSetup();
+      vi.spyOn(backend.connection, "createLibraryRecord").mockResolvedValue(
+        record({ name: "Chain" }),
+      );
+      const upload = vi
+        .spyOn(backend.connection, "uploadAsset")
+        .mockResolvedValue(DIGEST);
+      expect(await app.saveWorkflow(tab.id)).toBe(true);
+      expect(
+        (
+          await app.dispatchTo(tab, {
+            command: "node.move",
+            params: { graphId: "g0", positions: { n0: { x: 73, y: 19 } } },
+          })
+        ).ok,
+      ).toBe(true);
+      await app.prepareForReload();
+      if (outcome === "failed") {
+        upload.mockRejectedValue(new Error("save failed"));
+        await app.saveWorkflowAs(tab.id, "Truck copy");
+        expect(
+          app.problems
+            .get()
+            .some((problem) => problem.code === "library.saveFailed"),
+        ).toBe(true);
+      } else {
+        // The name field is cancelled before submitting a Save As.
+        app.saveAsRequest.set(tab.id);
+        app.saveAsRequest.set(undefined);
+      }
+      const draftId = app.activeTab()!.id;
+      expect(app.isTabDirty(draftId)).toBe(true);
+      await app.prepareForReload();
+      app.dispose();
+      app = new AppState();
+      const draft = app.tabs.get().find((open) => open.id === draftId)!;
+      expect(draft.store.doc.view.graphs["g0"]!.nodes["n0"]!.position).toEqual({
+        x: 73,
+        y: 19,
+      });
+      expect(app.isTabDirty(draft.id)).toBe(true);
+    },
+  );
 
   it("failures land in Problems and return false", async () => {
     const { backend, tab } = await nativeSetup();
