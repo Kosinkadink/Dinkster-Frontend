@@ -562,7 +562,13 @@ describe("saveWorkflow", () => {
     expect(create).toHaveBeenCalledTimes(2);
   });
 
-  it("Save As keeps the saved original, saves unsaved edits as a new workflow, and shows it in the same tab", async () => {
+  it.each([false, true])("Save As keeps the saved original across restart with delayed draft cleanup: %s", async (delayedCleanup) => {
+    if (delayedCleanup) {
+      const removeItem = localStorage.removeItem.bind(localStorage);
+      vi.spyOn(localStorage, "removeItem").mockImplementation((key) => {
+        if (!key.includes("openTabsDocumentCandidate.")) removeItem(key);
+      });
+    }
     const { backend, tab } = await nativeSetup();
     const other = await app.createWorkflow();
     app.activeTabId.set(tab.id);
