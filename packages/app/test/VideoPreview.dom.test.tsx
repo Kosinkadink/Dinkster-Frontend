@@ -712,9 +712,14 @@ it.each([true, false, 'partial'])('keeps the original download and requires a co
   document.body.append(root)
   let download: VideoNodePreview['download']
   const original = { src: '/saved.mkv', name: 'saved.mkv' }
+  let rejectWindow!: () => void
   const media: VideoNodePreview = { kind: 'video', src: original.src, mime: 'video/x-matroska', download: original,
     videoInspection: fileVideoInspection({ duration: playable === 'partial' ? 130 : 120, fps: 1 })!,
     videoSource: {
+      ...(playable === true && { windows: (_, __, ready, fail) => {
+        rejectWindow = fail
+        return { require() { ready('blob:window') }, update() {}, dispose() {} }
+      } }),
       load: async () => ({ src: '/saved.mkv', mime: 'video/x-matroska', dispose() {} }),
       fallback: async () => ({ src: 'blob:short-preview', mime: 'video/mp4', dispose() {} }),
     } }
@@ -722,6 +727,16 @@ it.each([true, false, 'partial'])('keeps the original download and requires a co
     onDownload={(next) => { download = next }} />, root))
   await vi.waitFor(() => expect(root.querySelector('video')?.getAttribute('src')).toBe('/saved.mkv'))
   root.querySelector('video')!.dispatchEvent(new Event('error'))
+  if (playable === true) {
+    const window = root.querySelector('video')!
+    Object.defineProperties(window, { duration: { configurable: true, value: 120 }, videoWidth: { configurable: true, value: 320 } })
+    window.dispatchEvent(new Event('loadedmetadata'))
+    await window.play()
+    window.currentTime = 4.25
+    window.dispatchEvent(new Event('timeupdate'))
+    rejectWindow()
+    window.pause()
+  }
   if (playable === 'partial') {
     await vi.waitFor(() => expect(root.textContent).toContain('The preview cannot play this video.'))
     expect(root.querySelector('video, [aria-label="Video position"]')).toBeNull()
@@ -736,6 +751,8 @@ it.each([true, false, 'partial'])('keeps the original download and requires a co
   })
   video.dispatchEvent(new Event('loadedmetadata'))
   if (playable) {
+    expect(video.currentTime).toBe(4.25)
+    expect(video.paused).toBe(false)
     expect(root.querySelector('[aria-label="Video position"]')?.getAttribute('aria-valuemax')).toBe('120')
     expect(root.textContent).toContain('Browser preview only; playback may be shorter than the saved video.')
   } else {

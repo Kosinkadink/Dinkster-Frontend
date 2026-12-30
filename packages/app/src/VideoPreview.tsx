@@ -315,6 +315,8 @@ export function VideoPreview(props: {
       sourceDispose = undefined
     } else {
       fallbackTime = position()
+      // A replacement decoder starts paused. Keep the user's play intent until metadata arrives.
+      if (windowsFailed) setBuffering(true)
       setBusy(true)
     }
     void (async () => {
