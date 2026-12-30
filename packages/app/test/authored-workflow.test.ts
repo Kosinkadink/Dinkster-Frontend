@@ -80,6 +80,36 @@ it.each(['workflow', 'api'])('prepares the same linked ComfyUI %s in the editor 
   expect(cli.artifact.prompt.n3?.inputs).toMatchObject({ width: 83, height: 47 })
 })
 
+it('round-trips both Generate modes through the editor and saved workflow compiler for a new partner node', async () => {
+  const type = 'dinkster.remote.prism.image'
+  const pack = 'dinkster-nodes-remote'
+  const backend = app.backends.get()[0]!
+  const registry = buildDinksterRegistry(backend.id, { ...nativePayload, packs: { [pack]: { displayName: 'Partner' } },
+    nodes: { [type]: { nodeType: type, pack, outputNode: true,
+      partner: { version: 1, generation: true, selectors: ['quality'], presence: [], nativeAssetInputs: {}, unit: 'image' },
+      body: [{ kind: 'input', id: 'quality', type: { kind: 'concrete', types: ['COMBO'] },
+        default: 'draft', widget: { type: 'COMBO', options: ['draft', 'fine'] } }],
+    } } })
+  backend.registry.set(registry)
+  vi.spyOn(app.connection, 'fetchSchemas').mockResolvedValue(registry)
+  await app.openDocument({ 1: { class_type: type, inputs: { quality: 'fine' } } }, 'Prism')
+  for (const policy of ['everyRun', null]) {
+    const tab = app.activeTab()!
+    expect(tab.store.dispatch({ command: 'node.setGeneratePolicy', params: {
+      graphId: tab.store.doc.root, nodeId: 'n1', policy,
+    } }).ok).toBe(true)
+    const saved = JSON.parse(JSON.stringify(app.exportDocument(tab.id)))
+    app.closeTab(tab.id)
+    expect(await app.openDocument(saved, 'Reopened Prism')).toEqual([])
+    const gui = app.compileTab(app.activeTab()!)
+    const cli = await prepareSavedWorkflow(app.connection, saved, { kind: 'full' })
+    if (!cli.ok || !gui?.ok) throw new Error(JSON.stringify([cli, gui]))
+    expect(cli.artifact.prompt).toEqual(gui.artifact.prompt)
+    expect(cli.artifact.prompt.n1?.inputs).toEqual({ quality: 'fine' })
+    expect(cli.artifact.prompt.n1?.generatePolicy).toBe(policy ?? undefined)
+  }
+})
+
 it('embeds the same editable blueprint on import and headless run and keeps its links on undo', async () => {
   const backend = app.backends.get()[0]!
   const descriptor = { id: 'create', name: 'Create', digest: 'sha256:' + 'a'.repeat(64), replaces: 'Creator' }

@@ -7,7 +7,7 @@
  */
 
 import { diag, type Diagnostic } from '../diagnostics.js'
-import { admitNativeReferences } from '../extensions/partner-generation.js'
+import { withPartnerDeclaration, type PartnerWireFields } from '../extensions/partner-generation.js'
 import type { Json } from '../format/document.js'
 import { isReplacementRule, type ReplacementRule } from '../replace/model.js'
 import { isImportRule, type ImportRule } from '../replace/import-model.js'
@@ -196,7 +196,7 @@ function mediaPolicyOf(
   }
 }
 
-export interface DinksterWireSchema {
+export interface DinksterWireSchema extends PartnerWireFields {
   readonly schemaVersion?: unknown
   readonly nodeType?: unknown
   readonly version?: unknown
@@ -226,9 +226,8 @@ export interface DinksterWireSchema {
   readonly searchTerms?: unknown
   /** Optional document-time branch selector. */
   readonly selector?: unknown
-  /** Host metadata outside the signed schema: pack, encoder admissions, signature and execution capabilities. */
+  /** Host attribution and execution metadata. Partner admissions require the full catalog. */
   readonly pack?: unknown
-  readonly nativeAssetInputs?: unknown
   readonly signature?: unknown
   readonly executionArms?: unknown
   readonly residentAffinity?: unknown
@@ -2405,7 +2404,7 @@ function decodeBodySchema(nodeType: string, wire: DinksterWireSchema, diags: Dia
     ...(mirrorBindings === undefined ? {} : { mirrorBindings }),
   })
   return {
-    body: wire.pack === 'dinkster-nodes-remote' ? admitNativeReferences(nodeType, body, wire.nativeAssetInputs) : body,
+    body,
     ...(Object.keys(tables).length > 0 ? { tables } : {}),
     ...(Object.keys(derived).length > 0 ? { derived } : {}),
     ...(validate.length > 0 ? { validate } : {}),
@@ -3105,7 +3104,7 @@ export function parseDinksterNodes(payload: DinksterNodesPayload): {
       }
       const { schema, diagnostics: d } = parseDinksterSchema(type, wire)
       diagnostics.push(...d.map((diagnostic) => ({ ...diagnostic, data: { ...diagnostic.data, nodeType: type } })))
-      if (schema) schemas.set(type, schema)
+      if (schema) schemas.set(type, withPartnerDeclaration(schema, wire))
     } catch (e) {
       diagnostics.push(diag('error', 'schema', 'schema.parse.threw', `${type}: schema parse threw: ${e instanceof Error ? e.message : String(e)}`, {
         data: { nodeType: type },

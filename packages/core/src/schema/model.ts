@@ -12,6 +12,7 @@
  */
 
 import type { ReplacementRule } from '../replace/model.js'
+import type { PartnerDeclaration } from '../extensions/partner-generation.js'
 import type { ImportRule } from '../replace/import-model.js'
 import type { GraphDef, Json, NodeData } from '../format/document.js'
 import { t } from '../i18n/index.js'
@@ -1334,6 +1335,8 @@ export interface MirrorSpec {
 }
 
 export interface NodeSchema {
+  /** Validated host capabilities from the installed catalog only. */
+  readonly partner?: PartnerDeclaration
   /** Node type id ('KSampler') or subgraph-derived id ('#<GraphDefId>'). */
   readonly type: string
   /** Frontend-owned node kind that is never sent to an execution backend. */

@@ -91,15 +91,19 @@ export class CatalogRoutes implements RouteMethods<'catalog'> {
     })
   }
 
-  async estimate(nodeType: string, schemaVersion: number, resolution: string, duration?: number): Promise<string | null> {
+  async estimate(nodeType: string, schemaVersion: number, settings: Record<string, string | number | boolean>, providedInputs: Record<string, boolean>): Promise<string | null> {
     const response = await callRoute(this.transport, 'catalog', 'estimate', {
-      query: { nodeType, schemaVersion: String(schemaVersion), resolution, ...(duration === undefined ? {} : { duration: String(duration) }) },
+      query: { nodeType, schemaVersion: String(schemaVersion), settings: JSON.stringify(settings), providedInputs: JSON.stringify(providedInputs) },
       cache: 'no-store', redirect: 'error', ignoreFailure: true,
     })
     if (!response.ok) return null
     const body = await response.json()
+    const echoes = (actual: unknown, expected: Record<string, unknown>) =>
+      actual !== null && typeof actual === 'object' && !Array.isArray(actual) &&
+      Object.keys(actual).length === Object.keys(expected).length &&
+      Object.entries(actual).every(([key, value]) => Object.hasOwn(expected, key) && expected[key] === value)
     return body?.nodeType === nodeType && body.schemaVersion === schemaVersion &&
-      body.settings?.resolution === resolution && body.settings.duration === duration && body.unavailableReason === null &&
+      echoes(body.settings, settings) && echoes(body.providedInputs, providedInputs) && body.unavailableReason === null &&
       typeof body.amountUc === 'string' && /^[1-9]\d{0,29}$/.test(body.amountUc) ? body.amountUc : null
   }
 
