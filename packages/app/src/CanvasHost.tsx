@@ -15965,10 +15965,11 @@ export function CanvasHost(props: {
               );
               if (typeof media === "string") return;
               const count = media.frames?.length ?? facts.frames;
+              const local = localVideoWindow(facts, media, source.edits);
               const duration =
-                media.frames !== undefined && media.fps
+                media.sourceTrim?.duration ?? (media.frames !== undefined && media.fps
                   ? media.frames.length / media.fps
-                  : facts.duration;
+                  : facts.duration);
               const url = file.url;
               const renditionUrl = editedMediaUrl(url, media);
               const picture: MediaPictureSource & { owner: string } = {
@@ -15980,13 +15981,14 @@ export function CanvasHost(props: {
                 ...(source.rendition === "video"
                   ? {
                       fallbackSrc: assetRenditionUrl(url, "video"),
-                      local: localVideoWindow(facts, media, source.edits),
+                      local,
                       // Only the editor can trade sub-frame audio alignment for immediate playback.
                       editorClock: facts.unevenFrames === 0 && facts.startTime === 0 && facts.tickRate && facts.duration
                         && source.edits.every(edit => edit.kind === "trim" || edit.kind === "crop")
                         ? { ticks: facts.tickRate, duration: facts.duration, width: facts.width, height: facts.height }
                         : undefined,
-                      file: fileVideoSource(url, source.asset.mediaType, file.transport, file.signal),
+                      // Native windows seek the original. Mapped windows seek the edited timeline.
+                      file: fileVideoSource(local ? url : renditionUrl, source.asset.mediaType, file.transport, file.signal),
                       inspection: fileVideoInspection(
                         {
                           ...facts,
