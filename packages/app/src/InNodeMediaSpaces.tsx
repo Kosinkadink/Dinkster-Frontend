@@ -243,8 +243,12 @@ export function TrimSpace(props: MediaSpaceProps & {
   const failed = () => pictureFailed() || video.transport.error() !== undefined
   const draftValues = createMemo(() => {
     const moved = draft() ?? released()
-    return moved && !fixed() ? { ...(!props.fixed(startPart()) ? { [startPart()]: moved.start } : {}),
-      ...(!props.fixed(lengthPart()) ? { [lengthPart()]: Number((moved.end - moved.start).toFixed(2)) } : {}) } : undefined
+    if (!moved || fixed()) return undefined
+    const length = moved.end - moved.start
+    // Suppress subtraction noise only if the saved duration reconstructs the exact end.
+    const rounded = Number(length.toFixed(9))
+    return { ...(!props.fixed(startPart()) ? { [startPart()]: moved.start } : {}),
+      ...(!props.fixed(lengthPart()) ? { [lengthPart()]: moved.start + rounded === moved.end ? rounded : length } : {}) }
   })
   createEffect(() => preview?.(draftValues()))
   onCleanup(() => preview?.(undefined))
@@ -303,12 +307,12 @@ export function TrimSpace(props: MediaSpaceProps & {
         minimumSpan={frames() ? 1 : 1 / (fps() ?? 100)} secondSpan={frames() ? fps() ?? 1 : 1}
         onSeek={!fixed() && !failed() ? scrub : undefined} onSeekEnd={() => seek(scrubbed)}
         disabled={fixed()} label={message('trimWidget.open')} format={format}
-        onMove={(from, to, preview) => {
+        onMove={(from, to, preview, handle) => {
           const step = frames() ? 1 : 0.01
           const places = frames() ? 0 : 2
-          setDraft({ start: Number((roundHalfUp(from / step) * step).toFixed(places)),
-            end: Number((roundHalfUp(to / step) * step).toFixed(places)) })
-          video.transport.scrubTime(frames() ? preview / fps()! : preview, preview === from ? 'first' : 'last')
+          const snap = (value: number) => Number((roundHalfUp(value / step) * step).toFixed(places))
+          setDraft({ start: handle === 'end' ? from : snap(from), end: handle === 'start' ? to : snap(to) })
+          video.transport.scrubTime(frames() ? preview / fps()! : preview, handle === 'end' ? 'last' : 'first')
         }} onEnd={(cancelled) => {
           const moved = draft()
           if (!moved || cancelled || fixed()) {

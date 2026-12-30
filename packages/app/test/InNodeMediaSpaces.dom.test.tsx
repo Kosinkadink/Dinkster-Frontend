@@ -214,6 +214,18 @@ it('writes the visible trim duration even when the end reaches the source end', 
   expect(written).toEqual({ start_time: 0.35, duration: 5.65 })
 })
 
+it.each(['start', 'end'])('preserves the opposite fractional time when dragging the %s grip', handle => {
+  const element = root()
+  const video = { ...source, duration: 1500, media: { ...source.media, fps: 30 } }
+  const commit = vi.fn()
+  dispose = render(() => <TrimSpace source={video} choice={() => 'time'} fixed={() => false}
+    field={part => part === 'start_time' ? 750.034 : 10} commit={commit} />, element)
+  drag(element, `[data-handle="${handle}"]`, [500, 10], [handle === 'start' ? 502 : 498, 10])
+  const { start_time, duration } = commit.mock.calls[0]![0]
+  expect(start_time).toBe(handle === 'start' ? 753.03 : 750.034)
+  expect(start_time + duration).toBe(handle === 'start' ? 760.034 : 757.03)
+})
+
 it('keeps the right grip on the source boundary while moving a time cut', () => {
   const element = root()
   dispose = render(() => <TrimSpace source={{ ...source, duration: 6.007 }} choice={() => 'time'}

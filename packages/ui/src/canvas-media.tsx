@@ -167,7 +167,7 @@ export function CanvasTrimStrip(props: {
   format: (value: number) => string
   onSeek?: ((value: number) => void) | undefined
   onSeekEnd?: (() => void) | undefined
-  onMove: (start: number, end: number, preview: number) => void
+  onMove: (start: number, end: number, preview: number, handle: 'start' | 'end' | 'move') => void
   onEnd: (cancelled: boolean) => void
 }) {
   const strings = useProductStrings()
@@ -211,13 +211,13 @@ export function CanvasTrimStrip(props: {
     if (handle === 'seek') seek(value)
     else if (handle === 'move' || (handle === 'start' && props.endFixed)) {
       const start = clamp(snap(value), 0, props.total - (to - from))
-      props.onMove(start, start + to - from, start)
+      props.onMove(start, start + to - from, start, 'move')
     } else if (handle === 'end') {
       const end = clamp(snap(value), from + gap(), props.total)
-      props.onMove(from, end, Math.max(from, end - gap()))
+      props.onMove(from, end, Math.max(from, end - gap()), 'end')
     } else {
       const start = clamp(snap(value), 0, to - gap())
-      props.onMove(start, to, start)
+      props.onMove(start, to, start, 'start')
     }
   }
   const move = (event: PointerEvent) => {
