@@ -74,6 +74,7 @@ export function InstallationUpdate(props: {
   const downloadBytes = () => plan()?.downloadEstimate ? plan()!.downloadEstimate!.bytes : plan()?.downloadBytes
   const switching = () => plan()?.channel !== plan()?.sourceChannel
   const picked = () => selection() ?? plan()?.choices?.filter((choice) => choice.selected).map((choice) => choice.id)
+  const reviewed = () => !page.pending() && !page.error()
   const selectionRefused = () => page.error() instanceof RequestFailure
     && (page.error() as RequestFailure).status === 409 && (page.error() as RequestFailure).code === 'update-failed'
   const refusalMessage = () => {
@@ -120,12 +121,14 @@ export function InstallationUpdate(props: {
           if (!page.pending() && !props.jobs.changing() && (channel === 'stable' || channel === 'nightly')) void read(channel)
         }} />
       </ProductProjectSection>
+      <Show when={reviewed()}>
       <Show when={offer().refusal}>{(problem) => <ProductNotice tone="warning">{problem().message}</ProductNotice>}</Show>
       <Show when={offer().stale}><ProductNotice tone="warning" action={
         <ProductRetryButton pending={page.pending()} onClick={() => read(offer().channel, selection())} />
       }>{message('installations.update.cached')}</ProductNotice></Show>
       <Show when={!offer().stale && !offer().refusal && !changed()}><p>{message('installations.update.same')}</p></Show>
-      <Show when={offer().downgrade}><ProductNotice tone="warning">{message('installations.update.older')}</ProductNotice></Show>
+      <Show when={offer().downgrade && (switching() || picked()?.length !== 0)}><ProductNotice tone="warning">{message('installations.update.older')}</ProductNotice></Show>
+      </Show>
       <Show when={!switching() && offer().choices?.length}>
         <ProductProjectSection title={message('installations.update.choose')}>
           <For each={offer().choices}>{(choice) => <ProductCheckbox
@@ -138,7 +141,7 @@ export function InstallationUpdate(props: {
           <Show when={!picked()?.length}><p>{message('installations.update.select')}</p></Show>
         </ProductProjectSection>
       </Show>
-      <Show when={!page.pending() && !page.error() && (switching() || picked()?.length !== 0)}>
+      <Show when={reviewed() && (switching() || picked()?.length !== 0)}>
       <ProductTable variant="quiet" label={message('installations.update.changes')} rows={offer().components.filter((row) => installationComponent(row)
         && (!offer().choices || switching() || row.choiceId && picked()?.includes(row.choiceId)))} columns={[
         { label: message('installations.restore.software'), cell: (row) => message(`installations.update.${row.kind}`, { name: row.name }) },

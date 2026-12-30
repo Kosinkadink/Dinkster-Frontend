@@ -30,11 +30,12 @@ test('a refused update selection stays editable and only a fresh matching review
       if (selected.length && mode === 'valid') await gate
       return route.fulfill({ json: { activeJob: null, plan: {
         id: selected.length ? 'fresh-corrected-review' : 'initial-review', root, version: '0.0.28.dev2028', sourceChannel: 'nightly', channel: 'nightly',
-        stale: false, refusal: null, impact: { projects: [{ name: 'Orbit study', fallback: false }] }, downloadBytes: 12000000,
+        stale: false, refusal: null, downgrade: true, impact: { projects: [{ name: 'Orbit study', fallback: false }] }, downloadBytes: 12000000,
         choices: ['runtime', 'pack:dinkster-sampling'].map(id => ({ id, kind: id === 'runtime' ? 'runtime' : 'pack', name: 'dinkster-sampling',
           selected: mode === 'mismatch' ? id === 'runtime' : !selected.length || selected.includes(id) })),
         components: [
           { kind: 'engine', choiceId: 'runtime', name: 'Engine', current: { version: '0.0.28.dev2024' }, target: { version: '0.0.28.dev2028' }, changed: true },
+          { kind: 'editor', choiceId: 'runtime', name: 'Editor', current: { version: '0.1.5.dev3103' }, target: { version: '0.1.5.dev3102' }, changed: true },
           { kind: 'pack', choiceId: 'pack:dinkster-sampling', name: 'dinkster-sampling', current: { version: '0.0.33' }, target: { version: '0.0.36' }, changed: true },
         ],
       } } })
@@ -50,7 +51,9 @@ test('a refused update selection stays editable and only a fresh matching review
   const togglePack = () => dialog.getByLabel('Choose updates', { exact: true }).getByText('dinkster-sampling pack', { exact: true }).click()
   const runtime = dialog.getByRole('checkbox', { name: 'Installation software and required packs', exact: true })
   const apply = dialog.getByRole('button', { name: 'Download and install', exact: true })
+  const downgrade = 'This update installs older software. Review the versions before continuing.'
   await expect(pack).toBeChecked()
+  await expect(dialog).toContainText(downgrade)
   await togglePack()
   await expect(dialog).toContainText('Engine 0.0.28.dev2028 requires dinkster-sampling 0.0.36 or later; 0.0.33 is selected.')
   await expect(pack).toBeEnabled()
@@ -59,6 +62,7 @@ test('a refused update selection stays editable and only a fresh matching review
   await expect(apply).toBeDisabled()
   await expect(dialog.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0)
   await expect(dialog.getByRole('table')).toHaveCount(0)
+  await expect(dialog).not.toContainText(downgrade)
   await page.screenshot({ path: testInfo.outputPath('selection-refused.png') })
   expect(applied).toEqual([])
 
@@ -71,6 +75,7 @@ test('a refused update selection stays editable and only a fresh matching review
   mode = 'offline'
   await togglePack()
   await expect(dialog).toContainText('The engine did not answer.')
+  await expect(dialog).not.toContainText(downgrade)
   await expect(pack).toBeEnabled()
   await expect(apply).toBeDisabled()
   await page.screenshot({ path: testInfo.outputPath('selection-network-failure.png') })
@@ -85,6 +90,7 @@ test('a refused update selection stays editable and only a fresh matching review
   mode = 'valid'
   await dialog.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(dialog).toContainText('Checking...')
+  await expect(dialog).not.toContainText(downgrade)
   await expect(apply).toBeDisabled()
   expect(applied).toEqual([])
   releaseReview!()
@@ -92,6 +98,8 @@ test('a refused update selection stays editable and only a fresh matching review
   await expect(pack).toBeChecked()
   await expect(runtime).toBeChecked()
   await expect(dialog.getByRole('table')).toContainText('0.0.36')
+  await expect(dialog.getByRole('table')).toContainText('0.1.5.dev3102')
+  await expect(dialog).toContainText(downgrade)
   await expect(dialog).not.toContainText('Could not check for updates.')
   await page.screenshot({ path: testInfo.outputPath('selection-corrected.png') })
   expect(applied).toEqual([])
