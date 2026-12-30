@@ -404,7 +404,7 @@ export function createVideoTransport(options: {
         playing: wanted, level, preferences: { ...preferences } }
     }
     const paint = () => {
-      if (closed || (inspected === undefined && (loading || element.seeking || element.readyState < 2 || inspectionRequest !== undefined
+      if (closed || (inspected === undefined && (loading || nativeFailed && !windowed || element.seeking || element.readyState < 2 || inspectionRequest !== undefined
         || source.inspection?.canSelectFrame && timedRange === undefined))) return
       // A seek to the audio cut can still expose the preceding, excluded picture.
       if (local?.firstPicture !== undefined && clock() < local.firstPicture - 1e-6) return
@@ -648,6 +648,8 @@ export function createVideoTransport(options: {
           setRangeFrameCount(lastIndex - firstIndex + 1)
           setPending(false)
           if (keep) { setAtFirst(at <= firstIndex); setAtLast(at >= lastIndex) }
+          // A paused window cannot seek outside its buffer. Read the new edge by time.
+          else if (changed && nativeFailed) void inspect(`${useLast ? timedRange.last : timedRange.start}s`)
           else if (!loading) seek(changed ? useLast ? lastIndex : firstIndex : at)
           return
         }
@@ -783,7 +785,7 @@ export function createVideoTransport(options: {
       element.loop = false
       element.playbackRate = playable === undefined ? source.fps / source.sourceFps : 1
     }
-    const failed = (cause: unknown) => { if (!closed) { setError(cause); pause(); setReady(false) } }
+    const failed = (cause: unknown) => { if (!closed) { setError(cause); pause(); setPending(false); setReady(false) } }
     const playbackFailed = (cause: unknown) => {
       // A failed Play does not invalidate a decoded still. Leave it available for retry.
       if (!picture()) { failed(cause); return }
@@ -818,22 +820,23 @@ export function createVideoTransport(options: {
       else if (windowed && resolved) switchStream(resolved.src, false)
     }
     const demand = () => {
-      if (!wanted || !local || !source.file?.windows || resolved?.smaller || loading) return
-      if (!nativeFailed && Math.max(local.width, local.height) <= 1024) return
-      windows ??= source.file.windows(controller.signal, local.sourceDuration, url => switchStream(url, true), abandonWindows)
+      const duration = local?.sourceDuration ?? source.inspection?.duration
+      if (!wanted || !duration || !source.file?.windows || resolved?.smaller || loading) return
+      if (!nativeFailed && (!local || Math.max(local.width, local.height) <= 1024)) return
+      windows ??= source.file.windows(controller.signal, duration, url => switchStream(url, true), abandonWindows)
       if (nativeFailed) windows.require()
-      windows.update(nativeFailed && !windowed ? offset() + position() : element.currentTime, true, offset() + (timedRange?.end ?? local.duration))
+      windows.update(nativeFailed && !windowed ? offset() + position() : element.currentTime, true, offset() + (timedRange?.end ?? local?.duration ?? duration))
     }
     const unavailableFile = (cause: unknown) => {
-      if (!local || !source.file?.windows || nativeFailed) { failed(cause); return }
+      if (!source.file?.windows || !(local?.sourceDuration ?? source.inspection?.duration) || nativeFailed) { failed(cause); return }
       nativeFailed = true; loading = false
+      setSampling(undefined)
       applyRange(); setReady(true)
-      if (!wanted && source.inspection?.canSelectFrame && !picture()) void inspect(`${position()}s`)
-      else demand()
+      if (!wanted && source.inspection?.canSelectFrame && !picture() && !inspectionRequest) void inspect(`${position()}s`)
+      if (wanted) void play().catch(() => {})
     }
     const start = async () => {
       if (!wanted || loading || closed) return
-      if (nativeFailed && !windowed) { demand(); return }
       const started = intent
       try { await element.play() } catch (cause) {
         // A quick Pause can reject the earlier play promise after playback has resumed.
@@ -857,6 +860,17 @@ export function createVideoTransport(options: {
         // source ticks independently: rounding the duration can include the next picture.
         cropOffset = stamp(frames[0]!) - timedRange.start
         timedRange.end = stamp(frames[0]! + frames.length) - cropOffset
+      }
+      // A complete edited rendition stops at the engine's preview limit.
+      if (mapped() && source.file?.windows && (source.inspection?.duration ?? 0) > 120) {
+        if (loading) { setPending(true); return }
+        nativeFailed = true
+      }
+      if (nativeFailed && !windowed) {
+        setPending(true)
+        await boundsReady
+        if (!closed && wanted && !error()) demand()
+        return
       }
       if (mapped()) {
         if (options.resolvePlayback === undefined) {
@@ -908,6 +922,19 @@ export function createVideoTransport(options: {
       } catch (cause) { unavailableFile(cause) }
     }
     element.onloadedmetadata = () => {
+      // Chromium can accept the audio track without a video decoder. Its clock
+      // then advances normally but no picture callback will ever arrive.
+      if (source.file?.windows && (!element.videoWidth || !element.videoHeight)) {
+        if (windowed) abandonWindows()
+        else if (resolved?.smaller) void openFile(false)
+        else unavailableFile(new Error('No decodable video track'))
+        return
+      }
+      if (windowed && !local) {
+        // The engine already applied the crop, frame selection and retiming.
+        playable = { src: element.src, sourceBox: { x: 0, y: 0, width: element.videoWidth, height: element.videoHeight } }
+        configure()
+      }
       if (local && (windowed || resolved?.smaller)) {
         const sx = element.videoWidth / local.width, sy = element.videoHeight / local.height
         if (!coversVideoTimeline(element.duration, local.sourceDuration, source.fps) || !sx || !sy
@@ -926,8 +953,8 @@ export function createVideoTransport(options: {
         const count = source.frames?.length
         const box = playable.sourceBox
         // Audio padding may outlast the picture, but a short video is not a complete timeline.
-        if (count !== undefined && (!Number.isFinite(element.duration)
-          || !coversVideoTimeline(element.duration, count / source.fps, source.fps))) {
+        const expected = windowed ? source.inspection?.duration : count === undefined ? undefined : count / source.fps
+        if (expected !== undefined && !coversVideoTimeline(element.duration, expected, source.fps)) {
           playbackFailed(new Error('Video rendition does not cover the incoming timeline')); return
         }
         if (![box.x, box.y, box.width, box.height].every(Number.isFinite) || box.x < 0 || box.y < 0
@@ -994,8 +1021,8 @@ export function createVideoTransport(options: {
     element.onerror = () => {
       if (windowed) { abandonWindows(); return }
       if (resolved?.smaller) { void openFile(false); return }
-      if (local && source.file?.windows) { unavailableFile(element.error); return }
       if (playable && loading) { playbackFailed(element.error); return }
+      if (source.file?.windows && (local || source.inspection?.duration)) { unavailableFile(element.error); return }
       local = undefined; cropOffset = undefined; boundsKey = ''; timedRange = undefined
       if (source.fallbackSrc === undefined || fallback !== undefined || playable !== undefined) { failed(element.error); return }
       fallback = ''

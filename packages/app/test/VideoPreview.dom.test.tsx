@@ -208,6 +208,51 @@ it('plays a contiguous crop without boundary pictures and inspects in the edited
   expect(request).toHaveBeenCalledWith(expect.stringContaining('frame=1.25s'), expect.anything())
 })
 
+it.each(['audio-only', 'mapped'])('plays beyond the whole preview limit on the %s timeline', async mode => {
+  const load = async () => { throw new Error('Unexpected whole file') }
+  let native!: HTMLVideoElement, lifetime!: AbortSignal
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLVideoElement) {
+    if (!this.getAttribute('src')) return
+    native = this
+    const proxy = this.src.endsWith('window.mp4')
+    const visible = proxy || mode === 'mapped'
+    Object.defineProperties(this, {
+      duration: { configurable: true, value: proxy ? 145 : 1500 }, readyState: { configurable: true, value: 2 },
+      videoWidth: { configurable: true, value: visible ? 320 : 0 }, videoHeight: { configurable: true, value: visible ? 180 : 0 },
+    })
+    this.dispatchEvent(new Event('loadedmetadata'))
+    this.dispatchEvent(new Event('loadeddata'))
+  })
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+  const sourceBox = { x: 0, y: 0, width: 320, height: 180 }
+  let transport!: VideoTransport
+  const dispose = render(() => {
+    transport = createVideoTransport({ playback: () => undefined, source: () => ({
+      src: '/original.mp4', sourceBox, sourceFps: 1, fps: 1,
+      ...(mode === 'mapped' && { frames: Array.from({ length: 145 }, (_, i) => 750 + i) }),
+      inspection: { index: 0, count: 1, duration: 145, canSelectFrame: false, request: load, select: load },
+      file: { load, fallback: load, windows(signal, duration, ready) {
+        lifetime = signal
+        return { require() {}, dispose() {}, update(time, active) {
+          if (active && duration === 145 && time === 132) ready('/window.mp4')
+        } }
+      } },
+    }) })
+    return null
+  }, document.createElement('div'))
+  disposers.push(dispose)
+  transport.scrubTime(132)
+  transport.setMuted(false)
+  await transport.play()
+  expect(native.src).toContain('/window.mp4')
+  expect(native.currentTime).toBe(132)
+  expect(native.muted).toBe(false)
+  expect(transport.picture()?.image).toBe(native)
+  expect(transport.pending()).toBe(false)
+  dispose()
+  expect(lifetime.aborted).toBe(true)
+})
+
 it('maps original frame inspection to one native playable timeline and retains sound and position across remounts', async () => {
   let presented!: VideoFrameRequestCallback
   vi.spyOn(HTMLVideoElement.prototype, 'requestVideoFrameCallback').mockImplementation((callback) => { presented = callback; return 0 })
