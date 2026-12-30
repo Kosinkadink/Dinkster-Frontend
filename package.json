@@ -1,7 +1,7 @@
 {
   "name": "dinkster-frontend",
   "private": true,
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Dinkster: greenfield ComfyUI frontend. Framework-free core, canvas renderer, SolidJS shell.",
   "type": "module",
   "scripts": {
