@@ -308,6 +308,67 @@ it.each(['audio-only', 'mapped'])('plays beyond the whole preview limit on the %
   expect(lifetime.aborted).toBe(true)
 })
 
+it.each(['editor', 'preview'])('recovers a broken moving window only within the full %s timeline limit', async surface => {
+  let video!: HTMLVideoElement
+  let duration = 120
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLVideoElement) {
+    if (!this.getAttribute('src')) return
+    video = this
+    const original = this.src.endsWith('source.mp4'), edited = this.src.endsWith('edited.mp4')
+    Object.defineProperties(this, {
+      duration: { configurable: true, value: edited ? duration : 600 }, readyState: { configurable: true, value: 2 },
+      videoWidth: { configurable: true, value: original ? 0 : edited ? 60 : 320 },
+      videoHeight: { configurable: true, value: original ? 0 : edited ? 40 : 180 },
+    })
+    this.dispatchEvent(new Event('loadedmetadata'))
+    this.dispatchEvent(new Event('loadeddata'))
+  })
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: false })
+    this.dispatchEvent(new Event('play'))
+  })
+  const load = async () => ({ src: '/source.mp4', mime: 'video/mp4', dispose() {} })
+  const fallback = vi.fn(async () => ({ src: '/edited.mp4', mime: 'video/mp4', dispose() {} }))
+  const box = { x: 14, y: 8, width: 60, height: 40 }
+  for (duration of [120, 120.1]) {
+    const inspection = fileVideoInspection({ duration, fps: 10, frames: duration * 10 })!
+    const local = { offset: 12, duration, sourceDuration: 600, width: 320, height: 180, box }
+    const file: NonNullable<VideoNodePreview['videoSource']> = { load, fallback, windows: (_, __, ready) => {
+      let sent = false
+      return { require() {}, dispose() {}, update(_, playing) {
+        if (playing && !sent) { sent = true; ready('/window.mp4') }
+      } }
+    } }
+    let transport: VideoTransport | undefined
+    const { root, setMedia } = mount(inspection)
+    if (surface === 'preview') {
+      setMedia({ kind: 'video', src: 'edited', videoInspection: inspection, videoSource: {
+        edited: true, load, fallback, local: { window: local, original: { ...file, fallback: load } },
+      } })
+      root.querySelector<HTMLButtonElement>('[aria-label="Play video"]')!.click()
+    } else {
+      disposers.push(render(() => {
+        transport = createVideoTransport({ playback: () => undefined, range: () => ({ unit: 'seconds', start: 2, end: 9 }),
+          source: () => ({ src: '/source.mp4', file, local, inspection, sourceBox: box, fps: 10, sourceFps: 10 }) })
+        return null
+      }, document.createElement('div')))
+      await transport!.play()
+    }
+    await vi.waitFor(() => expect(video.src).toContain('/window.mp4'))
+    video.currentTime = 17.25
+    video.dispatchEvent(new Event('timeupdate'))
+    video.dispatchEvent(new Event('error'))
+    if (duration === 120) {
+      await vi.waitFor(() => expect(video.src).toContain('/edited.mp4'))
+      expect(video.currentTime).toBeCloseTo(5.25)
+      expect(video.paused).toBe(false)
+      if (transport) expect(transport.picture()?.sourceBox).toEqual({ ...box, x: 0, y: 0 })
+    } else if (transport) expect(transport.error()).toBeDefined()
+    else expect(root.textContent).toContain('The preview cannot play this video.')
+    expect(fallback).toHaveBeenCalledTimes(1)
+  }
+})
+
 it('maps original frame inspection to one native playable timeline and retains sound and position across remounts', async () => {
   let presented!: VideoFrameRequestCallback
   vi.spyOn(HTMLVideoElement.prototype, 'requestVideoFrameCallback').mockImplementation((callback) => { presented = callback; return 0 })
@@ -651,9 +712,14 @@ it.each([true, false, 'partial'])('keeps the original download and requires a co
   document.body.append(root)
   let download: VideoNodePreview['download']
   const original = { src: '/saved.mkv', name: 'saved.mkv' }
+  let rejectWindow!: () => void
   const media: VideoNodePreview = { kind: 'video', src: original.src, mime: 'video/x-matroska', download: original,
     videoInspection: fileVideoInspection({ duration: playable === 'partial' ? 130 : 120, fps: 1 })!,
     videoSource: {
+      ...(playable === true && { windows: (_, __, ready, fail) => {
+        rejectWindow = fail
+        return { require() { ready('blob:window') }, update() {}, dispose() {} }
+      } }),
       load: async () => ({ src: '/saved.mkv', mime: 'video/x-matroska', dispose() {} }),
       fallback: async () => ({ src: 'blob:short-preview', mime: 'video/mp4', dispose() {} }),
     } }
@@ -661,6 +727,16 @@ it.each([true, false, 'partial'])('keeps the original download and requires a co
     onDownload={(next) => { download = next }} />, root))
   await vi.waitFor(() => expect(root.querySelector('video')?.getAttribute('src')).toBe('/saved.mkv'))
   root.querySelector('video')!.dispatchEvent(new Event('error'))
+  if (playable === true) {
+    const window = root.querySelector('video')!
+    Object.defineProperties(window, { duration: { configurable: true, value: 120 }, videoWidth: { configurable: true, value: 320 } })
+    window.dispatchEvent(new Event('loadedmetadata'))
+    await window.play()
+    window.currentTime = 4.25
+    window.dispatchEvent(new Event('timeupdate'))
+    rejectWindow()
+    window.pause()
+  }
   if (playable === 'partial') {
     await vi.waitFor(() => expect(root.textContent).toContain('The preview cannot play this video.'))
     expect(root.querySelector('video, [aria-label="Video position"]')).toBeNull()
@@ -675,6 +751,8 @@ it.each([true, false, 'partial'])('keeps the original download and requires a co
   })
   video.dispatchEvent(new Event('loadedmetadata'))
   if (playable) {
+    expect(video.currentTime).toBe(4.25)
+    expect(video.paused).toBe(false)
     expect(root.querySelector('[aria-label="Video position"]')?.getAttribute('aria-valuemax')).toBe('120')
     expect(root.textContent).toContain('Browser preview only; playback may be shorter than the saved video.')
   } else {
