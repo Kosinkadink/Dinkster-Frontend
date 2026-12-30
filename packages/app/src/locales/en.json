@@ -3941,6 +3941,8 @@
   "installations.update.channel": "Channel",
   "installations.restore.channel": "After restoring, updates will still follow {channel}.",
   "installations.update.failed": "Could not check for updates.",
+  "installations.update.selectionRefused": "This update selection could not be reviewed. Change the selected updates or channel, then review again before installing.",
+  "installations.update.requiredPack": "Engine {engine} requires {pack} {minimum} or later; {selected} is selected. Select the required pack update and review again before installing.",
   "installations.update.cached": "Showing saved versions. Check again online before updating.",
   "installations.update.same": "This installation is up to date.",
   "installations.update.older": "This update installs older software. Review the versions before continuing.",

@@ -1,5 +1,112 @@
 import { expect, test, waitForProductFonts } from '../visual.js'
 
+test('a refused update selection stays editable and only a fresh matching review can install', async ({ page }, testInfo) => {
+  const root = '/installs/Nightly'
+  const selections: string[][] = []
+  const applied: string[] = []
+  let mode: 'dependency' | 'unknown' | 'offline' | 'mismatch' | 'valid' = 'dependency'
+  let releaseReview: (() => void) | undefined
+  const gate = new Promise<void>(resolve => { releaseReview = resolve })
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
+  await page.route('**/supervisor/**', async route => {
+    const url = new URL(route.request().url())
+    const path = url.pathname
+    if (path === '/supervisor/status') return route.fulfill({ json: { protocol: 1, role: 'home', state: 'stopped', installations: 1 } })
+    if (path === '/supervisor/installations') return route.fulfill({ json: { installations: [{ root, name: 'Nightly', installationId: 'nightly' }] } })
+    if (path.endsWith('/facts')) return route.fulfill({ json: { root, host: { kind: 'local' }, current: 1,
+      build: { version: '0.0.28.dev2024', source: 'published', channel: 'nightly', variant: 'linux-cpu', label: 'CPU only' }, engines: [] } })
+    if (path.endsWith('/update')) {
+      if (route.request().method() === 'POST') {
+        applied.push(route.request().postDataJSON().planId)
+        return route.fulfill({ json: { id: 'updating', root, operation: 'update', state: 'running' } })
+      }
+      const selected = url.searchParams.getAll('selected')
+      selections.push(selected)
+      if (selected.length && mode === 'offline') return route.abort('connectionfailed')
+      if (selected.length && (mode === 'unknown' || mode === 'dependency' && !selected.includes('pack:dinkster-sampling'))) {
+        return route.fulfill({ status: 409, json: { error: 'update-failed', message: mode === 'unknown' ? 'private diagnostic /home/user/secret'
+          : 'Engine 0.0.28.dev2028 requires dinkster-sampling >= 0.0.36 (selected: 0.0.33). Check the registry and retry with the required pack update.' } })
+      }
+      if (selected.length && mode === 'valid') await gate
+      return route.fulfill({ json: { activeJob: null, plan: {
+        id: selected.length ? 'fresh-corrected-review' : 'initial-review', root, version: '0.0.28.dev2028', sourceChannel: 'nightly', channel: 'nightly',
+        stale: false, refusal: null, downgrade: true, impact: { projects: [{ name: 'Orbit study', fallback: false }] }, downloadBytes: 12000000,
+        choices: ['runtime', 'pack:dinkster-sampling'].map(id => ({ id, kind: id === 'runtime' ? 'runtime' : 'pack', name: 'dinkster-sampling',
+          selected: mode === 'mismatch' ? id === 'runtime' : !selected.length || selected.includes(id) })),
+        components: [
+          { kind: 'engine', choiceId: 'runtime', name: 'Engine', current: { version: '0.0.28.dev2024' }, target: { version: '0.0.28.dev2028' }, changed: true },
+          { kind: 'editor', choiceId: 'runtime', name: 'Editor', current: { version: '0.1.5.dev3103' }, target: { version: '0.1.5.dev3102' }, changed: true },
+          { kind: 'pack', choiceId: 'pack:dinkster-sampling', name: 'dinkster-sampling', current: { version: '0.0.33' }, target: { version: '0.0.36' }, changed: true },
+        ],
+      } } })
+    }
+    if (path.endsWith('/history')) return route.fulfill({ json: { current: 1, history: [] } })
+    return route.fulfill({ json: { activeJob: null, space: { allocatedBytes: 0 }, projects: 1 } })
+  })
+  await page.route('**/api/**', route => route.fulfill({ json: { items: [], records: [], cursor: null } }))
+  await page.goto('/?updates')
+  await page.getByRole('button', { name: '2 updates available', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  const pack = dialog.getByRole('checkbox', { name: 'dinkster-sampling pack', exact: true })
+  const togglePack = () => dialog.getByLabel('Choose updates', { exact: true }).getByText('dinkster-sampling pack', { exact: true }).click()
+  const runtime = dialog.getByRole('checkbox', { name: 'Installation software and required packs', exact: true })
+  const apply = dialog.getByRole('button', { name: 'Download and install', exact: true })
+  const downgrade = 'This update installs older software. Review the versions before continuing.'
+  await expect(pack).toBeChecked()
+  await expect(dialog).toContainText(downgrade)
+  await togglePack()
+  await expect(dialog).toContainText('Engine 0.0.28.dev2028 requires dinkster-sampling 0.0.36 or later; 0.0.33 is selected.')
+  await expect(pack).toBeEnabled()
+  await expect(pack).not.toBeChecked()
+  await expect(runtime).toBeChecked()
+  await expect(apply).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0)
+  await expect(dialog.getByRole('table')).toHaveCount(0)
+  await expect(dialog).not.toContainText(downgrade)
+  await page.screenshot({ path: testInfo.outputPath('selection-refused.png') })
+  expect(applied).toEqual([])
+
+  mode = 'unknown'
+  await togglePack()
+  await expect(dialog).toContainText('This update selection could not be reviewed.')
+  await expect(dialog).not.toContainText('private diagnostic')
+  await expect(pack).toBeEnabled()
+  await expect(apply).toBeDisabled()
+  mode = 'offline'
+  await togglePack()
+  await expect(dialog).toContainText('The engine did not answer.')
+  await expect(dialog).not.toContainText(downgrade)
+  await expect(pack).toBeEnabled()
+  await expect(apply).toBeDisabled()
+  await page.screenshot({ path: testInfo.outputPath('selection-network-failure.png') })
+  mode = 'dependency'
+  await dialog.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(dialog).toContainText('requires dinkster-sampling 0.0.36 or later')
+  expect(selections.at(-1)).toEqual(['runtime'])
+  mode = 'mismatch'
+  await togglePack()
+  await expect(dialog).toContainText('Could not check for updates.')
+  await expect(apply).toBeDisabled()
+  mode = 'valid'
+  await dialog.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(dialog).toContainText('Checking...')
+  await expect(dialog).not.toContainText(downgrade)
+  await expect(apply).toBeDisabled()
+  expect(applied).toEqual([])
+  releaseReview!()
+  await expect(apply).toBeEnabled()
+  await expect(pack).toBeChecked()
+  await expect(runtime).toBeChecked()
+  await expect(dialog.getByRole('table')).toContainText('0.0.36')
+  await expect(dialog.getByRole('table')).toContainText('0.1.5.dev3102')
+  await expect(dialog).toContainText(downgrade)
+  await expect(dialog).not.toContainText('Could not check for updates.')
+  await page.screenshot({ path: testInfo.outputPath('selection-corrected.png') })
+  expect(applied).toEqual([])
+  await apply.click()
+  await expect.poll(() => applied).toEqual(['fresh-corrected-review'])
+})
+
 test('installation history expands independently of review and restore', async ({ page }, testInfo) => {
   const root = '/installs/Main'
   const history = ['0.0.24', '0.0.25', '0.0.25'].map((version, index) => ({
