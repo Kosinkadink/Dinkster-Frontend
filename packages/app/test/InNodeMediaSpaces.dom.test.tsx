@@ -65,14 +65,10 @@ it('shows only the empty picture message when a crop has no source, even with st
 })
 
 it('retains derived pictures across unanswered frame reads and clears a genuine refusal after recovery', async () => {
+  const streams: HTMLMediaElement[] = []
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
     if (!this.getAttribute('src')) return
-    Object.defineProperties(this, {
-      duration: { configurable: true, value: 6 }, readyState: { configurable: true, value: 2 },
-      videoWidth: { configurable: true, value: 800 }, videoHeight: { configurable: true, value: 400 },
-    })
-    this.dispatchEvent(new Event('loadedmetadata'))
-    this.dispatchEvent(new Event('loadeddata'))
+    streams.push(this)
   })
   vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
   const refreshes = new Set<() => void>()
@@ -103,6 +99,20 @@ it('retains derived pictures across unanswered frame reads and clears a genuine 
   const slider = element.querySelector('[aria-label="Video position"]')!
   const disabled = () => slider.getAttribute('aria-disabled') === 'true'
   await vi.waitFor(() => expect(disabled()).toBe(false))
+  // Paused inspection must not depend on either native stream having opened.
+  const next = element.querySelectorAll<HTMLButtonElement>('[aria-label="Next frame"]')
+  expect(next.length).toBe(2)
+  for (const button of next) button.click()
+  await vi.waitFor(() => expect(element.textContent?.match(/Frame 2 /g)).toHaveLength(2))
+  for (const stream of streams) {
+    Object.defineProperties(stream, {
+      duration: { configurable: true, value: 6 }, readyState: { configurable: true, value: 2 },
+      videoWidth: { configurable: true, value: 800 }, videoHeight: { configurable: true, value: 400 },
+    })
+    stream.dispatchEvent(new Event('loadedmetadata'))
+    stream.dispatchEvent(new Event('loadeddata'))
+  }
+  expect(element.textContent?.match(/Frame 2 /g)).toHaveLength(2)
   status = 502
   slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
   expect(disabled()).toBe(false)
@@ -202,6 +212,32 @@ it('writes the visible trim duration even when the end reaches the source end', 
     expect(preview).toEqual({ start_time: 0.35, duration: 5.65 })
   })
   expect(written).toEqual({ start_time: 0.35, duration: 5.65 })
+})
+
+it('keeps the right grip on the source boundary while moving a time cut', () => {
+  const element = root()
+  dispose = render(() => <TrimSpace source={{ ...source, duration: 6.007 }} choice={() => 'time'}
+    field={part => part === 'duration' ? 2 : 0} fixed={() => false} commit={() => {}} />, element)
+  drag(element, '[data-handle="move"]', [100, 10], [1100, 10], () => {
+    expect(element.querySelector('[data-handle="end"]')?.getAttribute('aria-valuenow')).toBe('6.007')
+  })
+})
+
+it('resizes the visible window without editing and preserves both edges across unit changes', () => {
+  const element = root()
+  const [unit, setUnit] = createSignal('time')
+  const commit = vi.fn()
+  dispose = render(() => <TrimSpace source={source} choice={unit} field={() => 0} fixed={() => false} commit={commit} />, element)
+  const edge = (side: string) => Number(element.querySelector(`[data-edge="${side}"]`)!.getAttribute('aria-valuenow'))
+  drag(element, '[data-edge="start"]', [-5, 8], [245, 8])
+  expect(edge('end')).toBe(6)
+  drag(element, '[data-edge="end"]', [1005, 8], [630, 8])
+  for (const [mode, start, end] of [['time', 1.5, 3.75], ['frames', 36, 90], ['time', 1.5, 3.75]] as const) {
+    setUnit(mode)
+    expect(edge('start')).toBeCloseTo(start)
+    expect(edge('end')).toBeCloseTo(end)
+  }
+  expect(commit).not.toHaveBeenCalled()
 })
 
 it('previews both outward trim edges natively and restores committed bounds on cancellation', async () => {

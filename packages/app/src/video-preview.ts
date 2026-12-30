@@ -523,7 +523,8 @@ export function createVideoTransport(options: {
           if (queuedScrub !== undefined && !scrubbing) flushScrub()
           else {
             scrubRequest = undefined
-            if (steps.finish()) setPending(loading)
+            // A decoded frame can be inspected and stepped before the playback stream opens.
+            if (steps.finish()) setPending(loading && !inspected)
             if (scrubbing) paint()
           }
         }
@@ -878,7 +879,7 @@ export function createVideoTransport(options: {
       }
       if (closed || !wanted) return
       if (loading && error() !== undefined) throw error()
-      if (loading && playable) return
+      if (loading) { setPending(true); return }
       const { start: lower, end } = bounds()
       if (end <= lower) { pause(); return }
       setError(undefined); applyRange(); remember()
@@ -1015,14 +1016,16 @@ export function createVideoTransport(options: {
     } else {
       request = element.requestVideoFrameCallback?.(present)
       element.src = source.src
-      // Crop's first boundary includes the edited picture. Decode it while the native timeline loads;
-      // a trimmed interval or a restored playhead may need a different frame.
-      if (!local && !wanted && !options.range && (saved?.frame ?? saved?.position ?? 0) === 0 && source.inspection?.canSelectFrame
-        && source.inspection.frameCountKind === 'exact' && Number.isFinite(source.inspection.duration)) {
-        initialized = true
-        openingFrame = readFrame({ frame: 0, signal: controller.signal })
+      // The inspection clock is independent of the browser's metadata request.
+      if (!local && !wanted && source.inspection?.canSelectFrame && Number.isFinite(source.inspection.duration)) {
+        if (!options.range && (saved?.frame ?? saved?.position ?? 0) === 0 && source.inspection.frameCountKind === 'exact') {
+          openingFrame = readFrame({ frame: 0, signal: controller.signal })
+        }
         applyRange()
-        void inspect(0)
+        if (!initialized) {
+          initialized = true
+          void inspect(openingFrame ? 0 : saved?.frame ?? `${saved?.position ?? 0}s`)
+        }
       }
       element.load()
     }
