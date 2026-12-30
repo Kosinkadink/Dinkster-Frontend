@@ -208,6 +208,32 @@ it('plays a contiguous crop without boundary pictures and inspects in the edited
   expect(request).toHaveBeenCalledWith(expect.stringContaining('frame=1.25s'), expect.anything())
 })
 
+it('opens the first kept picture when the native file has only a playable audio track', async () => {
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLVideoElement) {
+    if (this.getAttribute('src')) this.dispatchEvent(new Event('loadedmetadata'))
+  })
+  const box = { x: 0, y: 0, width: 320, height: 180 }
+  const inspection = fileVideoInspection({ frames: 45000, fps: 30, duration: 1500 }, {
+    url: '/source.mp4', fetch: async url => {
+      const frame = Math.floor(Number.parseFloat(new URL(url, 'http://localhost').searchParams.get('frame')!) * 30)
+      return new Response(new Uint8Array([1]), { headers: { 'Content-Type': 'image/png',
+        'X-Dinkster-Frame-Index': String(frame), 'X-Dinkster-Frame-Time': String(frame / 30) } })
+    },
+  })!
+  const load = async () => ({ src: '/original.mp4', mime: 'video/mp4', dispose() {} })
+  let transport!: VideoTransport
+  disposers.push(render(() => {
+    transport = createVideoTransport({ playback: () => undefined, range: () => ({ unit: 'seconds', start: 750.015, end: 895.015 }),
+      source: () => ({ src: '/source.mp4', sourceBox: box, fps: 30, sourceFps: 30, inspection,
+        local: { offset: 0, duration: 1500, sourceDuration: 1500, width: 320, height: 180, box },
+        file: { load, fallback: load, windows: () => { throw new Error('Unexpected playback') } } }) })
+    return null
+  }, document.createElement('div')))
+  await vi.waitFor(() => expect(transport.picture()).toBeDefined())
+  expect(transport.confirmedFrame()).toBe(22501)
+})
+
 it.each(['audio-only', 'mapped'])('plays beyond the whole preview limit on the %s timeline', async mode => {
   const load = async () => { throw new Error('Unexpected whole file') }
   let native!: HTMLVideoElement, lifetime!: AbortSignal

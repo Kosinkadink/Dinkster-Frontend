@@ -832,7 +832,11 @@ export function createVideoTransport(options: {
       nativeFailed = true; loading = false
       setSampling(undefined)
       applyRange(); setReady(true)
-      if (!wanted && source.inspection?.canSelectFrame && !picture() && !inspectionRequest) void inspect(`${position()}s`)
+      if (!wanted && source.inspection?.canSelectFrame && !picture() && !inspectionRequest) {
+        // Audio-only metadata bypasses the native seek that clamps the opening cursor.
+        const at = local && timedRange ? time(clamp(frame())) : position()
+        void inspect(`${at}s`)
+      }
       if (wanted) void play().catch(() => {})
     }
     const start = async () => {
