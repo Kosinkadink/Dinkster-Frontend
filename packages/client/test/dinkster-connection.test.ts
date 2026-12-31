@@ -8975,7 +8975,9 @@ describe("workflow library wire", () => {
       expect(requests[0]?.url).toBe(
         "http://test/api/projects?limit=100&cursor=p-before",
       );
-      expect(requests[0]?.init?.signal).toBe(controller.signal);
+      expect(requests[0]?.init?.signal?.aborted).toBe(false);
+      controller.abort();
+      expect(requests[0]?.init?.signal?.reason).toBe(controller.signal.reason);
       expect(await conn.registerProject("p-film", "Browser name")).toEqual(
         project,
       );
@@ -9284,7 +9286,7 @@ describe("workflow library wire", () => {
       );
       expect(requests[1]?.url).toBe("http://test/api/projects/p-film/needs");
       expect(requests[1]?.init?.cache).toBe("no-store");
-      expect(requests[1]?.init?.signal).toBe(controller.signal);
+      expect(requests[1]?.init?.signal?.aborted).toBe(false);
       expect(
         await conn.setProjectExtraPacks(
           "p-film",
@@ -9298,6 +9300,9 @@ describe("workflow library wire", () => {
         revision: 7,
         patch: { packs: { extra: ["extra-c", "tools-b"] } },
       });
+      controller.abort();
+      expect(requests[0]?.init?.signal?.reason).toBe(controller.signal.reason);
+      expect(requests[1]?.init?.signal?.reason).toBe(controller.signal.reason);
       const { conn: stale, requests: rejected } = submitHarness(() =>
         jsonResponse(409, { error: "stale" }),
       );
