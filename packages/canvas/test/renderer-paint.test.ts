@@ -494,6 +494,13 @@ it.each([false, true])('paints and hits overlapping frames and nodes in sibling 
       const headerHit = hitTest(headerScene, frame.x + 50, frame.y + 10)
       expect(headerHit.kind === 'header' ? headerHit.node.id : headerHit.kind).toBe(last ? 'outer' : 'frame')
       const badge = renderer.getNodeBadgeLayout(frame)[0]!
+      for (const delta of [70, -12]) {
+        renderer.setOverlay({ resizePreview: { nodeId: frame.id, x: frame.x, y: frame.y,
+          width: frame.layout.width + delta, height: frame.layout.height } })
+        const live = renderer.nodeForPaint(frame)
+        expect(renderer.getNodeBadgeLayout(live)[0]!.x).toBe(badge.x + delta)
+      }
+      renderer.setOverlay({ selection: new Set([selected]) })
       const badgeX = badge.x + badge.width / 2
       const badgeY = badge.y + badge.height / 2
       const badges = { frame: [SUBGRAPH_BADGE] }
@@ -5212,6 +5219,14 @@ describe('node chrome paint on the live renderer', () => {
     expect(next?.strokeStyle).toBe(LATENT)
     expect(next?.lineWidth).toBe(1.5)
     expect(next?.globalAlpha).toBeCloseTo(0.45)
+
+    const names = ['IMAGE', 'MASK', 'LATENT']
+    const multi = paint({ ...scene, nodes: scene.nodes.map((node) => node !== n ? node : {
+      ...n, layout: { ...n.layout, pins: [{ ...pin, type: { kind: 'union', names } }] },
+    }) })
+    const rings = multi.flatMap((call, i) => call.method === 'arc' && call.args[0] === px &&
+      call.args[1] === py && call.args[2] === defaultTokens.pinRadius ? [paintedAfter(multi, i, 'stroke')?.strokeStyle] : [])
+    expect(rings).toEqual(names.map((name) => typeColor(defaultTokens, name)))
   })
 
   it('a section is an outlined box with its name on a header row, and no filled bar', () => {

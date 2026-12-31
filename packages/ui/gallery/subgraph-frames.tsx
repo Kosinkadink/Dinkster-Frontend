@@ -180,17 +180,6 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry; theme: 'da
           ctx.roundRect(bounds.x, bounds.y, bounds.width, bounds.height, tokens.cornerRadius)
           ctx.stroke()
           ctx.textBaseline = 'middle'
-          if (selection) {
-            const grip = canvasPaintTokens.frameResizeGrip
-            const right = bounds.x + bounds.width - grip.inset
-            const bottom = bounds.y + bounds.height - grip.inset
-            ctx.beginPath()
-            for (const length of [grip.length, grip.shortLength]) {
-              ctx.moveTo(right - length, bottom)
-              ctx.lineTo(right, bottom - length)
-            }
-            ctx.stroke()
-          }
         }
         box(frame, picked)
         const up = scene.nodes.find((node) => node.id === 'up')!

@@ -278,7 +278,7 @@ export const paintTypedPin = (
   x: number,
   y: number,
   scale: number,
-  optional = false,
+  optional: boolean | 'ghost' = false,
   direction: 'in' | 'out' = 'out',
   radius = tokens.pinRadius,
   acceptsList: boolean | string = false,
@@ -292,8 +292,36 @@ export const paintTypedPin = (
   const slices = pinSlices(tokens, typeof acceptsList === 'string'
     ? { kind: 'union', names: [...new Set([...(atomNamesOf(element) ?? []), acceptsList])] }
     : element, direction)
+  const shape = pinShapeOf(type, direction, Boolean(acceptsList))
+  if (optional === 'ghost') {
+    const r = pinShapeRadius(shape, radius)
+    ctx.save()
+    ctx.globalAlpha *= GHOST_ALPHA
+    ctx.lineWidth = screenAwareStroke(canvasPaintTokens.pin.ghostStroke, scale, canvasPaintTokens.pin.ghostMinScreenStroke)
+    if (slices.length < 2) {
+      pinOutlinePath(ctx, shape, x, y, r)
+      ctx.strokeStyle = slices[0]?.color ?? pinColorOf(tokens, type)
+      ctx.stroke()
+    } else {
+      // Clip each outline to its type sector, leaving the socket hollow.
+      const gap = Math.min(PIN_SLICE_DIVIDER_SCREEN_PX / (2 * scale * r), Math.PI / (2 * slices.length))
+      for (const slice of slices) {
+        ctx.save()
+        ctx.beginPath()
+        ctx.moveTo(x, y)
+        ctx.arc(x, y, r * 2, slice.startAngle + gap, slice.endAngle - gap)
+        ctx.clip()
+        pinOutlinePath(ctx, shape, x, y, r)
+        ctx.strokeStyle = slice.color
+        ctx.stroke()
+        ctx.restore()
+      }
+    }
+    ctx.restore()
+    return
+  }
   paintPin(ctx, {
-    shape: pinShapeOf(type, direction, Boolean(acceptsList)),
+    shape,
     colors: slices.length === 0 ? [pinColorOf(tokens, type)] : slices.map((slice) => slice.color),
     optional,
     x,
@@ -4566,7 +4594,6 @@ export class CanvasRenderer {
         ctx.save()
         if (reveal < 1 && (pin.repeatControl || this.regionFold?.closedFrame?.layout.minimized &&
             !(pin.direction === 'in' ? connected : this.connectedOutputPins.has(`${node.id}\u0000${pin.portId}`)))) ctx.globalAlpha *= reveal
-        if (pin.ghost) ctx.globalAlpha *= GHOST_ALPHA
         // The wire through the wall runs under both of its pins.
         if (!pin.ghost && pin.innerX !== undefined && (pin.repeatChoice === undefined || pin.repeatChoice.choices.length === 0)) {
           ctx.beginPath()
@@ -4577,13 +4604,9 @@ export class CanvasRenderer {
           ctx.stroke()
         }
         if (pin.ghost) {
-          const shape = pinShapeOf(pin.type, pin.direction, Boolean(pin.acceptsList))
           const sockets = pin.innerX === undefined ? [x] : [x, node.x + pin.innerX]
-          ctx.strokeStyle = pinColorOf(t, pin.type)
-          ctx.lineWidth = screenAwareStroke(canvasPaintTokens.pin.ghostStroke, scale, canvasPaintTokens.pin.ghostMinScreenStroke)
           for (const socket of sockets) {
-            pinOutlinePath(ctx, shape, socket, y, pinShapeRadius(shape, t.pinRadius))
-            ctx.stroke()
+            paintTypedPin(ctx, t, pin.type, socket, y, scale, 'ghost', pin.direction, t.pinRadius, pin.acceptsList)
           }
         } else {
           const optional = pin.repeatControl !== undefined ? false : count ? !connected
@@ -5337,6 +5360,8 @@ export class CanvasRenderer {
         }
       })
       node = { ...node, x: frameBounds.x, y: frameBounds.y,
+        ...(node.frame?.header && { frame: { ...node.frame,
+          header: { ...node.frame.header, x: 0, width: frameBounds.width } } }),
         layout: { ...node.layout, width: frameBounds.width, height: frameBounds.height,
           pins,
           rows: frameRows(node, pins, frameBounds.width),
@@ -5829,18 +5854,6 @@ export class CanvasRenderer {
     ctx.stroke()
     ctx.globalAlpha = restingAlpha
     if (dash !== undefined) ctx.setLineDash([])
-    if (node.frame !== undefined && selected && contentDetail) {
-      const grip = canvasPaintTokens.frameResizeGrip
-      const right = node.x + l.width - grip.inset
-      const bottom = node.y + l.height - grip.inset
-      ctx.beginPath()
-      for (const length of [grip.length, grip.shortLength]) {
-        ctx.moveTo(right - length, bottom)
-        ctx.lineTo(right, bottom - length)
-      }
-      ctx.strokeStyle = t.colors.nodeSelectedEdge
-      ctx.stroke()
-    }
     if (running && !this.reducedMotion) this.drawRunningAccent(ctx, node.x, node.y, l.width, l.height)
 
     if (contentDetail) this.drawMinimizeArrow(ctx, node)
@@ -6796,16 +6809,8 @@ export class CanvasRenderer {
         ctx.lineWidth = screenAwareStroke(STATUS_RING_STROKE_WIDTH, scale, STATUS_RING_STROKE_WIDTH)
         ctx.stroke()
       }
-      const pinColor = pinColorOf(t, paintType)
       if (pin.ghost) {
-        // Ghost pins are affordances: hollow, dimmed ring in the pin's shape.
-        pinOutlinePath(ctx, shape, px, py, pinShapeRadius(shape, radius))
-        const pinAlpha = ctx.globalAlpha
-        ctx.globalAlpha = pinAlpha * GHOST_ALPHA
-        ctx.strokeStyle = pinColor
-        ctx.lineWidth = screenAwareStroke(canvasPaintTokens.pin.ghostStroke, scale, canvasPaintTokens.pin.ghostMinScreenStroke)
-        ctx.stroke()
-        ctx.globalAlpha = pinAlpha
+        paintTypedPin(ctx, t, paintType, px, py, scale, 'ghost', pin.direction, radius, acceptsList && pin.acceptsList)
       } else {
         // A kept row's pin is dimmed with its row and wire; an input pin a
         // muted node's wire enters fades with that wire.
@@ -7620,18 +7625,8 @@ export class CanvasRenderer {
         ctx.lineWidth = screenAwareStroke(STATUS_RING_STROKE_WIDTH, scale, STATUS_RING_STROKE_WIDTH)
         ctx.stroke()
       }
-      const pinColor = pinColorOf(t, pin.type)
-      if (pin.ghost) {
-        const shape = pinShapeOf(pin.type, pin.direction, Boolean(pin.acceptsList))
-        pinOutlinePath(ctx, shape, px, py, pinShapeRadius(shape, pinRadius))
-        ctx.globalAlpha = GHOST_ALPHA
-        ctx.strokeStyle = pinColor
-        ctx.lineWidth = screenAwareStroke(canvasPaintTokens.pin.ghostStroke, scale, canvasPaintTokens.pin.ghostMinScreenStroke)
-        ctx.stroke()
-        ctx.globalAlpha = 1
-      } else {
-        paintTypedPin(ctx, t, pin.type, px, py, scale, pin.maybeAbsent === true, pin.direction, pinRadius, Boolean(pin.acceptsList))
-      }
+      paintTypedPin(ctx, t, pin.type, px, py, scale, pin.ghost ? 'ghost' : pin.maybeAbsent === true,
+        pin.direction, pinRadius, pin.ghost ? pin.acceptsList : Boolean(pin.acceptsList))
     }
   }
 }
