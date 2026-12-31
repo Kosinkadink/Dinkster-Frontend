@@ -6,7 +6,9 @@ canvas, template library, model browser, queue, outputs, diagnostics, and
 extension UI. The framework-free TypeScript core and retained Canvas2D
 renderer are hosted by a SolidJS application shell.
 
-Status: in progress. There is no stable package or Desktop release yet.
+To use the editor, follow the [Dinkster installation guide](https://github.com/Kosinkadink/Dinkster#install-and-start)
+or [install Desktop](https://github.com/Kosinkadink/Dinkster-Desktop#install-and-open-desktop).
+Both include the editor. You only need this checkout to develop the frontend.
 
 Full architecture: [docs/architecture.md](docs/architecture.md).
 
@@ -16,16 +18,17 @@ Use Node.js 26.15.1 or newer within the 26.x release line and pnpm 11.28.8
 (the version pinned by `packageManager`). With nvm, run `nvm install` and
 `nvm use` in this checkout, then `npm install --global pnpm@11.28.8`.
 
-Clone Dinkster and Dinkster-Frontend beside each other. Prepare the backend,
-then install and start the frontend development server:
+Clone Dinkster and Dinkster-Frontend beside each other. From their parent
+directory, start the development backend (on Windows, use `./run.ps1 --no-browser`):
 
 ```sh
 cd Dinkster
-uv sync --python 3.12 --all-packages --frozen
-uv run dinkster setup
-uv run dinkster --no-browser
+./run.sh --no-browser
+```
 
-# In another terminal:
+In another terminal, start the frontend from the same parent directory:
+
+```sh
 cd Dinkster-Frontend
 pnpm install --frozen-lockfile
 pnpm --filter @dinkster/app dev
