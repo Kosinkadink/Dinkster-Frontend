@@ -33,8 +33,7 @@ function createDiscovery(bridge: DinksterDesktopBridge) {
   let stopInfo: (() => void) | undefined
   let stopRevision: (() => void) | undefined
   let timer: ReturnType<typeof setInterval> | undefined
-  let pending: Promise<void> | undefined
-  let rerun = false
+  let pending: { generation: number; promise: Promise<void> } | undefined
   let homeId: string | undefined
   let generation = 0
   let lifetime = 0
@@ -42,10 +41,11 @@ function createDiscovery(bridge: DinksterDesktopBridge) {
   const results = new Map<string, number>()
   const eligible = (manual = false) => users > 0 && primary && (manual || info?.automaticChecks === true) && navigator.onLine !== false
   const scan = (manual = false) => {
-    if (pending || !eligible(manual)) return pending ?? Promise.resolve()
+    if (!eligible(manual)) return Promise.resolve()
+    if (pending?.generation === generation) return pending.promise
     const attempt = generation
     const active = () => attempt === generation && eligible(manual)
-    pending = (async () => {
+    const promise = (async () => {
       try {
         const status = await readSupervisorStatusRecord()
         if (!active() || status.role !== 'home' || typeof status.homeId !== 'string') return
@@ -79,6 +79,7 @@ function createDiscovery(bridge: DinksterDesktopBridge) {
               results.set(root, availableUpdates(review.plan))
             } else results.delete(root)
           } catch (failure) {
+            if (!active()) return
             if (failure instanceof RequestFailure && (failure.status === 403 || failure.status === 404)) results.delete(root)
             // Offline or refused reads retain the last confirmed answer.
           }
@@ -91,13 +92,11 @@ function createDiscovery(bridge: DinksterDesktopBridge) {
         // Discovery never blocks opening a project or replaces the last answer.
       }
     })().finally(() => {
-      pending = undefined
-      if (rerun) {
-        rerun = false
-        void scan()
-      }
+      // A retired read may settle after its replacement has already started.
+      if (pending?.promise === promise) pending = undefined
     })
-    return pending
+    pending = { generation: attempt, promise }
+    return promise
   }
   const refresh = () => {
     if (!eligible()) return
@@ -119,8 +118,7 @@ function createDiscovery(bridge: DinksterDesktopBridge) {
         stopInfo = bridge.onInfo?.(receive)
         stopRevision = dataRevision({ baseUrl: '', usesSharedTransport: true }, 'installation-facts').subscribe(() => {
           generation++
-          if (pending) rerun = true
-          else void scan()
+          void scan()
         })
         window.addEventListener('online', refresh)
         timer = setInterval(refresh, CHECK_INTERVAL)

@@ -5,6 +5,69 @@ import type { DesktopInfo } from '../src/desktop-bridge.js'
 import { dataChanged, invalidateOnHomeStatus } from '../src/data-invalidation.js'
 import { InstallationUpdates } from '../src/projects-page/InstallationsPage.js'
 
+for (const obsolete of ['available', 'refused'] as const) {
+  it(`replaces a pending discovery before its obsolete ${obsolete} reply arrives`, async () => {
+    const root = `/retired-${obsolete}`
+    let current = 1
+    let plans = 0
+    let receive!: (value: DesktopInfo) => void
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const info = (automaticChecks: boolean): DesktopInfo => ({ appVersion: '1', automaticChecks, update: { state: 'current', detail: '' } })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/supervisor/status') return Response.json({ role: 'home', protocol: 1, homeId: root, state: 'stopped' })
+      if (url.pathname === '/supervisor/installations') return Response.json({ installations: [{ root }] })
+      if (url.pathname.endsWith('/facts')) return Response.json({ root, current, host: { kind: 'local' }, build: { source: 'published' } })
+      if (url.pathname.endsWith('/update')) {
+        const requested = current
+        if (++plans === 2) {
+          await gate
+          if (obsolete === 'refused') return Response.json({ error: 'gone' }, { status: 404 })
+        }
+        if (plans === 4 && obsolete === 'refused') return Response.json({ error: 'offline' }, { status: 503 })
+        return Response.json({ activeJob: null, plan: { root, stale: false, refusal: null,
+          components: [], choices: requested === 1 ? [{ id: 'runtime' }, { id: 'pack' }] : obsolete === 'refused' ? [{ id: 'remaining' }] : [],
+        } })
+      }
+      throw new Error(url.pathname)
+    }))
+    vi.stubGlobal('dinksterDesktop', { locale: async () => 'en', info: async () => info(true),
+      windowContext: async () => ({ id: 'primary', kind: 'primary' }),
+      onInfo: (listener: typeof receive) => { receive = listener; return () => {} },
+    })
+    const discovery = desktopInstallationUpdates()!
+    const stop = discovery.retain()
+    const flush = async () => { for (let index = 0; index < 100; index++) await Promise.resolve() }
+    try {
+      await flush()
+      expect(discovery.available.get()).toBe(2)
+      receive(info(false))
+      receive(info(true))
+      await flush()
+      expect(plans).toBe(2)
+      current = 2
+      dataChanged('', 'installation-facts', 'installation-update')
+      await flush()
+      expect(plans).toBe(3)
+      expect(discovery.available.get()).toBe(obsolete === 'refused' ? 1 : 0)
+      release()
+      await flush()
+      expect(discovery.available.get()).toBe(obsolete === 'refused' ? 1 : 0)
+      expect(plans).toBe(3)
+      dataChanged('', 'installation-facts', 'installation-update')
+      await discovery.check()
+      expect(plans).toBe(4)
+      expect(discovery.available.get()).toBe(obsolete === 'refused' ? 1 : 0)
+    } finally {
+      release()
+      stop()
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
+}
+
 for (const resume of ['re-enable', 're-retain'] as const) {
   it(`refreshes an expired feed on ${resume} without an installation change`, async () => {
     vi.useFakeTimers()
