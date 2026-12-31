@@ -18,7 +18,7 @@ import type { CommandDefinition, CommandExecutionContext, SharedReplayPreparatio
 import { createTransactionBuilder } from './contract.js'
 import { boundaryConditionScope, boundaryInnerInput, constructsAround, deriveBoundarySchema, familyStateAt, numberFieldRange, resolveBoundaryRoute } from '../schema/derive-boundary.js'
 import { inputsOf, outputsOf, type InputSpec } from '../schema/model.js'
-import { documentNodeResolver, documentResolver } from '../compile/compile.js'
+import { documentNodeResolver, documentPrimitiveResolver, documentResolver } from '../compile/compile.js'
 import { ensureCommandViewGraph, newBoundaryDisplayName, schemaResolverForCommand } from './command-support.js'
 import { graphAllocator } from './alloc.js'
 import { buildGraphConnectivity, elabInputsOf, elaborateInterface } from '../schema/elaborate.js'
@@ -333,7 +333,7 @@ const newBindingParams = (doc: WorkflowDocument, params: JsonObject, context: Co
   const graph = typeof params.graphId === 'string' ? doc.graphs[params.graphId] : undefined
   const node = binding && graph?.nodes[binding.node]
   const resolve = context.schemaResolverFor?.(doc)
-  const schema = node && graph && resolve && documentNodeResolver(doc, resolve)(graph.id, node)
+  const schema = node && graph && resolve && documentNodeResolver(doc, resolve, documentPrimitiveResolver(doc, resolve))(graph.id, node)
   const route = schema && binding && resolveBoundaryRoute(schema, binding, 'input')
   const slot = route?.ok && route.route.side === 'input' && route.route.terminal.kind === 'port' ? route.route.terminal.slot as InputSpec : undefined
   if (slot === undefined || params.viaReroute !== undefined) return params
