@@ -2285,9 +2285,11 @@ function recordDeclarationRead(rawSchema: NodeSchema): NodeSchema {
 }
 
 function prepareDeclaration(rawSchema: NodeSchema): PreparedDeclaration {
-  const schema = recordDeclarationRead(rawSchema)
-  const baseDeclaration = primitiveBaseDeclarationOf(schema)
+  // An equal subgraph schema may be a narrowed copy of this declaration.
+  // Follow the authored base before canonicalization can select that copy.
+  const baseDeclaration = primitiveBaseDeclarationOf(rawSchema)
   if (baseDeclaration !== undefined) prepareDeclaration(baseDeclaration)
+  const schema = recordDeclarationRead(rawSchema)
   let prepared = preparedDeclarations.get(schema)
   if (prepared === undefined) {
     prepared = buildPreparedDeclaration(schema)

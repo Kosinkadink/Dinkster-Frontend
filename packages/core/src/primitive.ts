@@ -209,7 +209,11 @@ function primitiveWithValue(schema: NodeSchema, shape: PrimitiveShape, effective
     if (row.kind !== 'input' || row.id !== shape.value.id) return row
     return {
       ...row,
-      ...(effective.spec !== undefined ? { widget: effective.spec } : {}),
+      ...(effective.spec !== undefined ? { widget: {
+        ...effective.spec,
+        // A boundary's default already includes its inner field's stored value.
+        ...(schema.source === 'subgraph' && row.widget?.default !== undefined ? { default: row.widget.default } : {}),
+      } } : {}),
       ...(effective.label !== undefined && row.displayName === undefined ? { displayName: effective.label } : {}),
     }
   })
