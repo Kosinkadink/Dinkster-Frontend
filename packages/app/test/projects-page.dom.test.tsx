@@ -711,6 +711,7 @@ it("keeps recorded facts with their selected installation through late replies, 
   let usageDenied = false;
   let size: number | null = 3 * 1024 ** 3;
   let sizeUnavailable = false;
+  let sizeRequests = 0;
   let nightlyUnavailable = false;
   let noBuild = false;
   let heldReads: Promise<void> | undefined;
@@ -718,6 +719,7 @@ it("keeps recorded facts with their selected installation through late replies, 
     "fetch",
     vi.fn(async (input) => {
       const url = new URL(String(input), "http://localhost");
+      if (url.pathname.endsWith("/space")) sizeRequests++;
       if (url.pathname.endsWith("/usage") || url.pathname.endsWith("/space"))
         await heldReads;
       if (url.pathname === "/supervisor/installations/usage") {
@@ -846,8 +848,12 @@ it("keeps recorded facts with their selected installation through late replies, 
   heldReads = new Promise<void>((resolve) => {
     release = resolve;
   });
+  const priorRequests = sizeRequests;
   bumpRevision();
   await settle();
+  bumpRevision();
+  await settle();
+  expect(sizeRequests - priorRequests).toBe(1);
   expect(summary().textContent).toContain("used by 23 projects");
   expect(facts().textContent).toContain("3 GB");
   expect(facts()).toBe(retainedFacts);
