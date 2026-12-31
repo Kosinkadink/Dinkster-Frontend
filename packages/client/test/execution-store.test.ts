@@ -907,6 +907,18 @@ describe('recorded stream replay', () => {
     expect(restored.warnings?.map((warning) => warning.message) ?? []).toEqual(
       mode === 'unregistered' ? ['Expected 3 items; received 1'] : [],
     )
+    const liveRef = { connection: ref.connection, prompt: asPromptId('live') }
+    store.register(liveRef, artifact, 30)
+    const otherRef = { connection: asConnectionId('c1'), prompt: ref.prompt }
+    const proven = { ref, artifact, nodes: {}, outputs: restored.outputs, artifacts,
+      jobRef: 'job-restored', sourceDocument: `blake3:${'b'.repeat(64)}`, queuedAt: 10, endedAt: 20 }
+    store.restoreCompleted({ ...proven, ref: otherRef })
+    store.invalidateRestored(ref.connection)
+    expect(store.get(ref)).toBeUndefined()
+    expect(store.get(liveRef)?.status).toBe('queued')
+    expect(store.get(otherRef)?.outputs).toEqual(restored.outputs)
+    store.restoreCompleted(proven)
+    expect(store.get(ref)?.outputs).toEqual(restored.outputs)
   })
 
   it('hydrateOutputs merges history outputs without overwriting live ones', () => {

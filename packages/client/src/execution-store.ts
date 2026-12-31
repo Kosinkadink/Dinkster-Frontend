@@ -554,6 +554,19 @@ export class ExecutionStore {
     this.evictExecutionEntries(state.ref.connection)
   }
 
+  /** Drop recovered values when their history authority changes; keep live runs. */
+  invalidateRestored(connection: ConnectionId): void {
+    let changed = false
+    for (const [key, state] of this.map) {
+      if (state.ref.connection !== connection || !state.restored) continue
+      this.map.delete(key)
+      this.provisionallyLost.delete(key)
+      this.unconfirmed.delete(key)
+      changed = true
+    }
+    if (changed) this.executionsSignal.set(new Map(this.map))
+  }
+
   apply(event: NormalizedEvent): void {
     // Connection-level control events (schema epochs, composition narration,
     // pack failures) carry no execution identity by design: the app layer

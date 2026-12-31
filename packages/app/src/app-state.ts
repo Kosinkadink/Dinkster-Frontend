@@ -4279,6 +4279,8 @@ export class AppState {
       const disposePrincipal = connection.principalGeneration.subscribe(
         (generation) => {
           principalGeneration = generation;
+          for (const piece of this.backendPieces)
+            piece.backendHistoryChanged?.(nativeBackend);
           this.backendServerLives.set(
             nativeBackend,
             (this.backendServerLives.get(nativeBackend) ?? 0) + 1,
@@ -4355,6 +4357,9 @@ export class AppState {
         invalidateFiles();
       });
       const disposeLibraryChanges = connection.onLibraryChanged((kinds) => {
+        if (classifyLibraryChange(kinds) === "authority" || kinds?.includes("project"))
+          for (const piece of this.backendPieces)
+            piece.backendHistoryChanged?.(nativeBackend);
         if (classifyLibraryChange(kinds) === "additions") invalidateFiles(true);
       });
       let catalogPrefix = this.settings.get<string>("search.registryUrl");
@@ -5143,8 +5148,11 @@ export class AppState {
     backendTranslationsLoaded: (backend, translations, current) =>
       this.completeTranslatedImports(backend, translations, current),
   };
+  readonly executionResults = new ExecutionResults(this);
+
   /** The pieces that keep per-backend state, in the order they hear connection events. */
   private readonly backendPieces: readonly BackendLifecycle[] = [
+    this.executionResults,
     this.projectNeeds,
     this.workflowChecks,
     this.documentSchemaChecks,
@@ -12946,8 +12954,6 @@ export class AppState {
       await this.schemaRefreshes.get(backend)?.();
     else await this.loadBackendSchemas(backend);
   }
-
-  readonly executionResults = new ExecutionResults(this);
 
   /** Retry one live backend's schema request without changing its connection. */
   async refreshBackendSchemas(backend: Backend): Promise<void> {

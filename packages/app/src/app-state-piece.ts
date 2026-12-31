@@ -37,6 +37,8 @@ export interface BackendLifecycle {
   backendDisconnected?(backend: Backend): void;
   /** The backend's connection status changed, to connected or away from it. */
   backendStatusChanged?(backend: Backend): void;
+  /** The backend's selected history authority changed. */
+  backendHistoryChanged?(backend: Backend): void;
   /** The backend's mounts or library changed; `additionsOnly` when files were only added. */
   backendFilesChanged?(backend: Backend, additionsOnly: boolean): void;
   /** A mount on the backend made progress without changing its files. */
