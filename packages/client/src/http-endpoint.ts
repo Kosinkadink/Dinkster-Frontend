@@ -210,7 +210,9 @@ export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
   )[name]!
   if (request.head && route.method !== 'GET')
     throw new Error('Only a declared GET route supports HEAD')
-  const response = await transport.fetchFn(
+  // Native browser fetch must not receive the transport object as its receiver.
+  const { fetchFn } = transport
+  const response = await fetchFn(
     routeUrl(transport.baseUrl, area, name, request),
     {
       method: request.head ? 'HEAD' : route.method,
