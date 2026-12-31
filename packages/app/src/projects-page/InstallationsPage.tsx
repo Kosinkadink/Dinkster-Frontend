@@ -38,7 +38,7 @@ import type { EngineState, PageInstallation, ProjectsSource } from './ProjectsPa
 import { InstallationSandbox } from './InstallationSandbox.js'
 import { createInstallationJobs, InstallationRepair, InstallationRestore, software, usePieceName, type RecordedSoftware, type Snapshot } from './InstallationRestore.js'
 import { availableUpdates, InstallationUpdate, type UpdateReview } from './InstallationUpdate.js'
-import { InstallationMove } from './InstallationMove.js'
+import { InstallationMove, installationSpaceRead, type InstallationSpace } from './InstallationMove.js'
 import { InstallationDevelopment } from './InstallationDevelopment.js'
 import { InstallationRemove } from './InstallationRemove.js'
 import { RenameDialog } from './RenameDialog.js'
@@ -58,10 +58,6 @@ interface InstallationFacts {
   readonly host: { readonly kind: 'local' | 'wsl'; readonly distribution?: string }
   readonly build: { readonly version: string; readonly variant: string; readonly label: string;
     readonly channel?: SetupJob['channel']; readonly source: string } | null
-}
-
-interface InstallationSpace {
-  readonly space: { readonly allocatedBytes: number | null }
 }
 
 function SelectedInstallationHeader(props: { readonly root: string; readonly name: string; readonly status: string; readonly revision?: number | undefined; readonly actions?: JSX.Element }) {
@@ -221,16 +217,7 @@ function InstallationSoftware(props: {
       throw pageLoadFailure(failure, message('installations.factsReadFailed'))
     }
   }))
-  const readSpace = createMemo(() => dataRead('', 'installation-space', [props.root], async () => {
-    try {
-      return await supervisorApi('').installations.space<InstallationSpace>(
-        { root: props.root },
-        { logDetail: true },
-      )
-    } catch (failure) {
-      throw pageLoadFailure(failure, message('installations.sizeFailed'), message('request.access.installationSize'))
-    }
-  }, { live: false }))
+  const readSpace = createMemo(() => installationSpaceRead(props.root, message))
   const facts = page.value
   createEffect(() => {
     void props.revision

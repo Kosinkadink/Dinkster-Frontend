@@ -7,8 +7,24 @@ import {
   ProductPath, ProductPathInput, ProductProjectSection,
 } from '@dinkster/ui'
 import { createFolderChooser } from '../ChooseFolder.js'
+import { dataRead } from '../data-invalidation.js'
 import { useAppMessage } from '../locale.js'
+import { pageLoadFailure } from '../request-failure.js'
 import type { createInstallationJobs } from './InstallationRestore.js'
+
+export interface InstallationSpace {
+  readonly space: { readonly allocatedBytes: number | null }
+}
+
+export function installationSpaceRead(root: string, message: ReturnType<typeof useAppMessage>) {
+  return dataRead('', 'installation-space', [root], async () => {
+    try {
+      return await supervisorApi('').installations.space<InstallationSpace>({ root }, { logDetail: true })
+    } catch (failure) {
+      throw pageLoadFailure(failure, message('installations.sizeFailed'), message('request.access.installationSize'))
+    }
+  }, { shared: true, live: false })
+}
 
 export function InstallationMove(props: {
   readonly root: string
@@ -39,9 +55,7 @@ export function InstallationMove(props: {
     if (sizePending()) return
     setSizePending(true)
     try {
-      const result = await supervisorApi('').installations.space<{ space?: { allocatedBytes?: unknown } }>(
-        { root: props.root },
-      )
+      const result = await installationSpaceRead(props.root, message)()
       if (!disposed) {
         setSize(typeof result.space?.allocatedBytes === 'number' ? result.space.allocatedBytes : null)
         setSizeStatus('ready')
