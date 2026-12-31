@@ -9,14 +9,15 @@ import { setupJobActive } from './setup-job.js'
 const CHECK_INTERVAL = 30 * 60_000
 
 /** Desktop discovery and the visible review share one metadata-only plan. */
-export function installationUpdateRead(root: string) {
+export function installationUpdateRead(root: string, current: number | null) {
   const read = () => supervisorApi('').setup.planUpdate<UpdateReview>(root)
-  return desktopBridge() ? dataRead('', 'installation-update', [root], read, { versioned: true }) : read
+  return desktopBridge() ? dataRead('', 'installation-update', [root, current], read, { versioned: true }) : read
 }
 
 const discoveries = new WeakMap<DinksterDesktopBridge, ReturnType<typeof createDiscovery>>()
 
 export function desktopInstallationUpdates() {
+  if (typeof window === 'undefined') return undefined
   const bridge = desktopBridge()
   if (!bridge) return undefined
   let discovery = discoveries.get(bridge)
@@ -38,7 +39,6 @@ function createDiscovery(bridge: DinksterDesktopBridge) {
   let generation = 0
   let lifetime = 0
   let lastCheck = 0
-  const current = new Map<string, number | null>()
   const results = new Map<string, number>()
   const eligible = (manual = false) => users > 0 && primary && (manual || info?.automaticChecks === true) && navigator.onLine !== false
   const scan = (manual = false) => {
@@ -52,7 +52,6 @@ function createDiscovery(bridge: DinksterDesktopBridge) {
         if (homeId !== status.homeId) {
           if (homeId !== undefined) dataChanged('', ['installation-update', 'installation-facts'], { notify: false })
           homeId = status.homeId
-          current.clear()
           results.clear()
           available.set(0)
         }
@@ -74,11 +73,7 @@ function createDiscovery(bridge: DinksterDesktopBridge) {
               results.delete(root)
               continue
             }
-            if (current.has(root) && current.get(root) !== facts.current) {
-              dataChanged('', ['installation-update'], { params: [root], notify: false })
-            }
-            current.set(root, facts.current)
-            const review = await installationUpdateRead(root)()
+            const review = await installationUpdateRead(root, facts.current)()
             if (!active()) return
             if (review.plan.root === root && review.plan.stale === false && review.plan.refusal === null && !setupJobActive(review.activeJob)) {
               results.set(root, availableUpdates(review.plan))
@@ -122,7 +117,7 @@ function createDiscovery(bridge: DinksterDesktopBridge) {
         const attempt = ++lifetime
         generation++
         stopInfo = bridge.onInfo?.(receive)
-        stopRevision = dataRevision({ baseUrl: '', usesSharedTransport: true }, 'installation-update').subscribe(() => {
+        stopRevision = dataRevision({ baseUrl: '', usesSharedTransport: true }, 'installation-facts').subscribe(() => {
           generation++
           if (pending) rerun = true
           else void scan()

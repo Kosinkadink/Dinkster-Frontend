@@ -54,6 +54,7 @@ import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import X from 'lucide-solid/icons/x'
 
 interface InstallationFacts {
+  readonly current: number | null
   readonly host: { readonly kind: 'local' | 'wsl'; readonly distribution?: string }
   readonly build: { readonly version: string; readonly variant: string; readonly label: string;
     readonly channel?: SetupJob['channel']; readonly source: string } | null
@@ -219,7 +220,7 @@ function InstallationSoftware(props: {
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.factsReadFailed'))
     }
-  }, { live: false }))
+  }))
   const readSpace = createMemo(() => dataRead('', 'installation-space', [props.root], async () => {
     try {
       return await supervisorApi('').installations.space<InstallationSpace>(
@@ -238,7 +239,9 @@ function InstallationSoftware(props: {
   })
   createEffect(() => {
     if (!page.pending() && !page.error() && facts()?.build?.source === 'published') {
-      void update.load(installationUpdateRead(props.root))
+      // Facts choose the generation before a refreshed row joins its shared plan.
+      const readUpdate = installationUpdateRead(props.root, facts()!.current)
+      void update.load(() => readUpdate())
     }
   })
   const available = createMemo(() => {

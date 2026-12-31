@@ -98,7 +98,8 @@ const DATA_DOMAINS = {
   "installation-usage": { on: ["home-restart", "library-projects"] },
   "installation-history": { on: ["home-restart"] },
   "installation-facts": { on: ["home-restart", "engine-ready"] },
-  "installation-update": { on: ["home-restart", "engine-ready"] },
+  // Update plans carry the installed generation; engine readiness alone does not change it.
+  "installation-update": { on: ["home-restart"] },
   "installation-space": { on: ["home-restart"] },
   "installation-sandbox": { on: ["home-restart"] },
   "installation-sandbox-running": { on: ["home-restart", "engine-ready"] },
