@@ -203,6 +203,12 @@ function primitiveWithValue(schema: NodeSchema, shape: PrimitiveShape, effective
   }
   const patch = <T extends BodyRow | OptionRow>(rows: readonly T[]): T[] => rows.map((row): T => {
     if (row.kind === 'section' || row.kind === 'row') return { ...row, rows: patch(row.rows) }
+    // A widgetless default field uses the same consumer-derived editor as the value.
+    if (row.kind === 'input' && row.id === shape.limits.default && row.widget === undefined && effective.spec !== undefined) {
+      return { ...row, widget: { ...effective.spec,
+        ...(automatic.has(row.id) ? { default: automatic.get(row.id), automatic: true } : {}),
+      } }
+    }
     if (row.kind === 'input' && automatic.has(row.id) && row.widget !== undefined) {
       return { ...row, widget: { ...row.widget, default: automatic.get(row.id), automatic: true } }
     }

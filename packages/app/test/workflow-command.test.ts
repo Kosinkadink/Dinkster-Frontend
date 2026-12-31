@@ -379,13 +379,13 @@ it('sends only incremental history changes across worker snapshots once initiali
 })
 
 it('promotes primitive fields feeding an outside widget without changing saved execution', async () => {
-  for (const [name, value, defaultValue] of [['STRING', 'Hello there', 'Fallback'], ['FLOAT', 3.25, 1.5], ['INT', 7, 2], ['BOOLEAN', true, false]] as const)
-  for (const repeat of [false, true]) {
+  for (const [name, value, defaultValue] of [['STRING', 'Hello there', 'Fallback'], ['FLOAT', 3.25, 1.5], ['INT', 7, 2], ['BOOLEAN', true, false], ['COMBO', 'second', 'first']] as const)
+  for (const repeat of [false, true]) for (const port of ['value', 'default'] as const) {
     const type = { kind: 'concrete', name } as const
-    const widget = { widgetType: name, options: {}, default: defaultValue }
+    const widget = { widgetType: name, options: name === 'COMBO' ? { options: ['first', 'second'] } : {}, default: defaultValue }
     const primitive: NodeSchema = { type: 'Primitive', displayName: 'Primitive', category: 'test', source: 'v3', isOutputNode: false, body: [
-      { kind: 'input', id: 'value', type, optional: false, widget },
-      { kind: 'section', id: 'limits', rows: [{ kind: 'input', id: 'default', type, optional: true, widget }] },
+      { kind: 'input', id: 'value', type, optional: false, ...(name === 'COMBO' ? {} : { widget }) },
+      { kind: 'section', id: 'limits', rows: [{ kind: 'input', id: 'default', type, optional: true, ...(name === 'COMBO' ? {} : { widget }) }] },
       { kind: 'output', id: 'out', type, knownValue: { input: 'value', limits: { default: 'default' } } },
     ] }
     const sink: NodeSchema = { type: 'Sink', displayName: 'Sink', category: 'test', source: 'v3', isOutputNode: true,
@@ -415,7 +415,7 @@ it('promotes primitive fields feeding an outside widget without changing saved e
     try {
       memory.activate(document, schemas)
       const result = await workflowCommand({ document, schemas,
-        invocation: { command: 'boundary.addItem', params: { graphId: 'body', side: 'inputs', node: 'text', port: 'value' } },
+        invocation: { command: 'boundary.addItem', params: { graphId: 'body', side: 'inputs', node: 'text', port } },
         typeDisplayNames: undefined, typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] },
         locale: 'en', seedControllerEnabled: false, graphId: 'root', path: [] },
       query => query.method === 'measure' ? String(query.args[0]).length * 6 : query.method === 'widgetMeasure' ? { rows: 1 } : undefined)
@@ -423,13 +423,13 @@ it('promotes primitive fields feeding an outside widget without changing saved e
       if (!result.ok) throw new Error('Primitive promotion was refused')
       const after = applyOps(document as unknown as Json, result.forward) as unknown as WorkflowDocument
       expect(after.graphs.body!.boundary?.body).toContainEqual(expect.objectContaining({ kind: 'input', promoted: true,
-        binds: { kind: 'port', node: 'text', port: 'value' } }))
+        binds: { kind: 'port', node: 'text', port } }))
       const reopened = loadDocument(JSON.parse(JSON.stringify(after))).document!
       memory.activate(reopened, schemas)
       const savedPrompt = prompt(reopened)
       if (repeat) {
-        expect(savedPrompt.frame!.inputs).toMatchObject({ $times: 2, value })
-        expect(savedPrompt['frame.text']!.inputs.value).toEqual({ $link: { node: '$region', output: 'value' } })
+        expect(savedPrompt.frame!.inputs).toMatchObject({ $times: 2, [port]: port === 'value' ? value : defaultValue })
+        expect(savedPrompt['frame.text']!.inputs[port]).toEqual({ $link: { node: '$region', output: port } })
         expect(savedPrompt.sink).toEqual(before.sink)
       } else {
         expect(savedPrompt).toEqual(before)
