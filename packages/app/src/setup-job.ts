@@ -122,7 +122,13 @@ export function createSetupController(options: {
   readonly onLostJob?: () => void
 } = {}) {
   const page = createPageLoad<SetupPlan>()
-  const plan = page.value
+  type Location = Pick<SetupPlan, 'root' | 'channel'>
+  type Build = Omit<SetupPlan, 'id'>
+  const [location, setLocation] = createSignal<Location>()
+  const [preview, setPreview] = createSignal<Build>()
+  const plan = () => page.value() ?? preview()
+  let staged = false
+  let planningRequest: AbortController | undefined
   const [activeJob, setJob] = createSignal<SetupJob | null>(null)
   const job = () => {
     const current = activeJob()
@@ -157,14 +163,53 @@ export function createSetupController(options: {
   async function readPlan(next: SetupQuery = query): Promise<SetupPlan> {
     query = next
     const current = ++generation
+    planningRequest?.abort()
+    const controller = new AbortController()
+    planningRequest = controller
+    setPreview(undefined)
     setError(undefined)
     const params: Record<string, string> = {}
     if (next.root !== undefined) params['root'] = next.root
     if (next.channel !== undefined) params['channel'] = next.channel
     if (next.variant !== undefined) params['variant'] = next.variant
     try {
-      const result = await request((signal) =>
-        setup.planSetup<{ plan: SetupPlan; activeJob: SetupJob | null }>(params, { signal }))
+      type Review = { plan: SetupPlan; activeJob: SetupJob | null }
+      const read = <T,>(args: Record<string, string>, timeout: number) => request(async (signal) => {
+        const timer = setTimeout(() => controller.abort(), timeout)
+        try {
+          const result = await setup.planSetup<T>(args, { signal: AbortSignal.any([signal, controller.signal]) })
+          controller.signal.throwIfAborted()
+          return result
+        } finally {
+          clearTimeout(timer)
+        }
+      })
+      if (next.root === undefined && !next.variant) {
+        // Older Home versions reject unknown parameters or return the full plan.
+        const first = await read<Review | { location: Location; activeJob: SetupJob | null }>({ ...params, stage: 'location' }, 5000)
+          .catch((error) => {
+            if (error instanceof SetupRequestError && error.status === 400) return undefined
+            throw error
+          })
+        if (disposed || current !== generation) throw new DOMException('Aborted', 'AbortError')
+        if (first) {
+          setJob(first.activeJob)
+          if ('plan' in first) return first.plan
+          staged = true
+          setLocation(first.location)
+          query = first.location
+          Object.assign(params, first.location)
+        }
+      } else if (next.root && staged) setLocation({ root: next.root, channel: next.channel ?? 'stable' })
+      if (staged) {
+        const result = await read<Review | { preview: string; build: Build; activeJob: SetupJob | null }>({ ...params, stage: 'build' }, 17000)
+        if (disposed || current !== generation) throw new DOMException('Aborted', 'AbortError')
+        setJob(result.activeJob)
+        if ('plan' in result) return result.plan
+        setPreview(result.build)
+        params['preview'] = result.preview
+      }
+      const result = await read<Review>(params, staged ? 17000 : 35000)
       if (!disposed && current === generation) setJob(result.activeJob)
       return result.plan
     } catch (cause) {
@@ -176,17 +221,17 @@ export function createSetupController(options: {
     }
   }
 
-  const refresh = (next: SetupQuery = query) => page.load(() => readPlan(next))
+  const refresh = (next: SetupQuery = query) => page.load(() => readPlan(next), { retainValue: !staged })
 
   const canStart = () => !page.error() && !planning() && !changing() && !setupJobActive(activeJob()) &&
-    job()?.state !== 'completed' && plan()?.variant != null && plan()?.refusal === null
+    job()?.state !== 'completed' && page.value()?.variant != null && page.value()?.refusal === null
 
   async function start(): Promise<void> {
     if (!canStart()) return
     setChanging(true)
     setError(undefined)
     try {
-      const planId = plan()!.id
+      const planId = page.value()!.id
       const result = await request((signal) => setup.startSetup<SetupJob>(planId, { signal }))
       if (!disposed) setJob(result)
     } catch (failure) {
@@ -245,8 +290,9 @@ export function createSetupController(options: {
   onCleanup(() => {
     disposed = true
     generation++
+    planningRequest?.abort()
     for (const request of requests) request.abort()
   })
   void refresh()
-  return { page, readPlan, plan, job, planning, changing, error, canStart, refresh, start, cancel }
+  return { page, readPlan, plan, location, job, planning, changing, error, canStart, refresh, start, cancel }
 }

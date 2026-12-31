@@ -1,4 +1,4 @@
-import { createComputed, createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createComputed, createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Wrench from 'lucide-solid/icons/wrench'
 import Cpu from 'lucide-solid/icons/cpu'
@@ -6,7 +6,7 @@ import X from 'lucide-solid/icons/x'
 import Folder from 'lucide-solid/icons/folder'
 import { formatByteSize, uuidv4 } from '@dinkster/core'
 import { WSL2, WINDOWS } from '@dinkster/core/display-tokens'
-import { PageLoadError, ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductInlineProblem, ProductLoading, ProductMenu, ProductNotice, ProductPageAnswer, ProductPageLoad, ProductPanel, ProductPanelMessage, ProductPath, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented } from '@dinkster/ui'
+import { PageLoadError, ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductInlineProblem, ProductLoading, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductPanelMessage, ProductPath, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented } from '@dinkster/ui'
 import { createFolderChooser } from './ChooseFolder.js'
 import { graphicsCardName } from './graphics-card-name.js'
 import { desktopBridge, type WslStatus } from './desktop-bridge.js'
@@ -100,12 +100,15 @@ export function SetupForm(props: {
     onCleanup(() => props.onStatusChange?.(undefined))
   })
   const folderChooser = createFolderChooser()
+  const location = () => setup.plan() ?? setup.location()
+  const locationRoot = createMemo(() => location()?.root)
   const [typedRoot, setTypedRoot] = createSignal<string>()
-  createComputed(() => setTypedRoot(setup.plan()?.root))
+  createComputed(() => setTypedRoot(locationRoot()))
   const [folderBusy, setFolderBusy] = createSignal(false)
   const [folderError, setFolderError] = createSignal<string>()
   const problem = () => (setup.page.error() ? undefined : setup.error()?.message) ?? folderError() ?? setup.job()?.error?.message
-  const busy = () => setup.changing() || setup.planning() || setupJobActive(setup.job()) || folderBusy() || hostChanging() || preparation.busy()
+  const locationBusy = () => setup.changing() || setupJobActive(setup.job()) || folderBusy() || hostChanging() || preparation.busy() || setup.planning() && Boolean(setup.page.value())
+  const busy = () => locationBusy() || setup.planning()
   const canChange = () => !setupJobActive(setup.job()) && setup.job()?.state !== 'completed'
   const canStart = () => hostReady() && setup.canStart() && !busy() && typedRoot() === setup.plan()?.root
   const variant = () => setupJobActive(setup.job()) ? setup.job()!.variant : setup.plan()?.variant
@@ -181,16 +184,16 @@ export function SetupForm(props: {
       : plan.runtimeDownloadBytes !== null ? message('setup.runtimeBytes', { size: formatByteSize(plan.runtimeDownloadBytes) })
       : undefined
   }
-  const replanRoot = async (root: string) => {
-    const plan = setup.plan()!
-    await setup.refresh({ root, channel: plan.channel, ...(plan.variant ? { variant: plan.variant } : {}) })
+  const replanRoot = (root: string) => {
+    const variant = setup.plan()?.variant
+    void setup.refresh({ root, channel: location()!.channel, ...(variant ? { variant } : {}) })
   }
   const chooseFolder = async () => {
     setFolderError(undefined)
     setFolderBusy(true)
     try {
-      const selected = await folderChooser.choose(setup.plan()!.root)
-      if (selected) await replanRoot(selected)
+      const selected = await folderChooser.choose(location()!.root)
+      if (selected) replanRoot(selected)
     } catch (failure) {
       setFolderError(failureMessage(failure))
     } finally {
@@ -222,8 +225,8 @@ export function SetupForm(props: {
     <ProductInlineProblem message={message('setup.checkFailed')} retryPresentation="text"
       retryPending={setup.page.pending()} onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => setup.refresh() : undefined} />
   }</Show>
-  const PendingValue = () => <Show when={setup.page.error()} fallback={
-    <Show when={setup.page.loading()}><ProductLoading presentation="value" label={message('setup.checking')} /></Show>
+  const PendingValue = (props: { label: string }) => <Show when={setup.page.error() && !setup.planning()} fallback={
+    <Show when={setup.page.loading() || setup.page.error() && setup.planning()}><ProductLoading presentation="value" label={props.label} /></Show>
   }><PlanProblem /></Show>
 
   return (
@@ -280,36 +283,33 @@ export function SetupForm(props: {
           <Show when={!setup.plan() || hostReady()}>
           <ProductField label={message('setup.folder')} layout="responsive"
             error={setup.error()?.code === 'invalid-root' ? message('setup.invalidRoot') : ''}
-            description={!setup.plan() ? undefined : isWsl() ? message('wsl.folderDescription') : canChange() && !busy() && (!folderChooser.ready() || folderChooser.available())
-              ? <folderChooser.Action label={message('setup.chooseFolder')} disabled={busy()} onClick={() => { void chooseFolder() }} /> : undefined}>{(attributes) =>
+            description={!location() ? undefined : isWsl() ? message('wsl.folderDescription') : canChange() && !locationBusy() && (!folderChooser.ready() || folderChooser.available())
+              ? <folderChooser.Action label={message('setup.chooseFolder')} disabled={locationBusy()} onClick={() => { void chooseFolder() }} /> : undefined}>{(attributes) =>
             <div class="setup-folder-value" data-failed={Boolean(setup.plan() && setup.page.error())}>
-            <ProductPageAnswer page={setup.page} arrival="fade" fallback={<PendingValue />}>
-            <Show when={setup.plan()}>
-            <Show when={isWsl() || busy() || !canChange()} fallback={
-            <ProductPathInput {...attributes} aria-label={message('setup.folder')} value={typedRoot() ?? plan().root}
+            <Show when={location()} fallback={<PendingValue label={message('setup.checkFolder')} />}>
+            <Show when={isWsl() || locationBusy() || !canChange()} fallback={
+            <ProductPathInput {...attributes} aria-label={message('setup.folder')} value={typedRoot() ?? location()!.root}
               readOnly={folderChooser.available()}
               onInput={(event) => setTypedRoot(event.currentTarget.value)}
               onChange={(event) => {
                 const root = event.currentTarget.value.trim()
                 setTypedRoot(root)
-                if (!root || root === plan().root && !setup.page.error()) return
-                setFolderBusy(true)
-                void replanRoot(root).finally(() => setFolderBusy(false))
+                if (!root || root === locationRoot() && !setup.page.error()) return
+                replanRoot(root)
               }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} />
-            }><div id={attributes.id}><ProductPath value={setupJobActive(setup.job()) ? setup.job()!.root : typedRoot() ?? plan().root} /></div></Show>
+            }><div id={attributes.id}><ProductPath value={setupJobActive(setup.job()) ? setup.job()!.root : typedRoot() ?? location()!.root} /></div></Show>
             </Show>
-            </ProductPageAnswer>
-            <Show when={setup.plan()}><PlanProblem /></Show>
+            <Show when={setup.page.value()}><PlanProblem /></Show>
             </div>
           }</ProductField>
-          <Show when={setup.plan()}>
+          <Show when={location()}>
             <ProductField label={message('setup.channel')} layout="responsive">{() =>
-              <Show when={canChange() && !busy()} fallback={<span>{message(`setup.channel.${setupJobActive(setup.job()) ? setup.job()!.channel : plan().channel}`)}</span>}>
-                <div><ProductSegmented label={message('setup.channel')} value={plan().channel} options={[
+              <Show when={canChange() && !locationBusy()} fallback={<span>{message(`setup.channel.${setupJobActive(setup.job()) ? setup.job()!.channel : location()!.channel}`)}</span>}>
+                <div><ProductSegmented label={message('setup.channel')} value={location()!.channel} options={[
                   { value: 'stable', label: message('setup.channel.stable') },
                   { value: 'nightly', label: message('setup.channel.nightly') },
                 ]} onChange={(channel) => {
-                  if (channel === 'stable' || channel === 'nightly') void setup.refresh({ root: plan().root, channel })
+                  if (channel === 'stable' || channel === 'nightly') void setup.refresh({ root: location()!.root, channel })
                 }} /></div>
               </Show>
             }</ProductField>
@@ -323,11 +323,11 @@ export function SetupForm(props: {
           <dl class="setup-facts-rows">
             <dt>{message('setup.build')}</dt>
             <dd><div>
-              <ProductPageAnswer page={setup.page} arrival="fade" fallback={<PendingValue />}>
+              <Show when={setup.plan()} fallback={<PendingValue label={message('setup.checkBuild')} />}>
               <Show when={buildLabel()} fallback={<Show when={!variant()}><span class="dinkster-description">{message('setup.notChosen')}</span></Show>}>{(label) => <span>{label()}</span>}</Show>
-              </ProductPageAnswer>
+              </Show>
             </div>
-              <Show when={setup.plan() && canChange() && !busy() && plan().variant && (plan().choices?.length ?? 0) > 1}><ProductMenu fill="quiet" align="end" label={message('setup.changeBuild')} items={(plan().choices ?? []).map((choice) => ({
+              <Show when={setup.plan() && canChange() && !locationBusy() && plan().variant && (plan().choices?.length ?? 0) > 1}><ProductMenu fill="quiet" align="end" label={message('setup.changeBuild')} items={(plan().choices ?? []).map((choice) => ({
                 label: choice.label,
                 description: choice.reason,
                 selected: choice.variant === plan().variant,
@@ -336,7 +336,8 @@ export function SetupForm(props: {
               <For each={cardNames()}>{(name) => <p class="dinkster-description">{name}</p>}</For>
               <Show when={graphicsSelected()}><For each={cardLines(true)}>{(line) => <p class="dinkster-description">{line}</p>}</For></Show>
             </dd>
-            <Show when={setup.plan() && download()}>{(size) => <><dt>{message('setup.download')}</dt><dd><span>{message('setup.downloadSpace', { size: size(), free: formatByteSize(plan().freeBytes) })}</span></dd></>}</Show>
+            <Show when={setup.plan() && !setup.page.value()}><dt>{message('setup.download')}</dt><dd><PendingValue label={message('setup.checkSize')} /></dd></Show>
+            <Show when={setup.page.value() && download()}>{(size) => <><dt>{message('setup.download')}</dt><dd><span>{message('setup.downloadSpace', { size: size(), free: formatByteSize(plan().freeBytes) })}</span></dd></>}</Show>
           </dl>
           <Show when={setup.plan() && variant() === plan().variant && plan().buildDetails}>{(details) =>
             <ProductDisclosure title={message('setup.details')}>
