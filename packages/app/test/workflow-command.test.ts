@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { applyOps, coreCommandRegistry, countWorkUntilDone, documentResolver, DocumentStore, loadDocument, parseDinksterSchema, type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument, builtInWidgetLooks } from '@dinkster/core'
+import { applyOps, compile, coreCommandRegistry, countWorkUntilDone, documentResolver, DocumentStore, ElaborationMemory, loadDocument, parseDinksterSchema, type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument, builtInWidgetLooks } from '@dinkster/core'
 import { buildScene, commandForScene, defaultTokens, groupItemGeometry } from '@dinkster/canvas'
 import { workflowCommand, type WorkflowCommandInput } from '../src/workflow-command.js'
 import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
@@ -376,4 +376,66 @@ it('sends only incremental history changes across worker snapshots once initiali
   const afterUndo = cross()
   expect(afterUndo.history).toEqual(store.historySnapshot())
   expect(afterUndo.history.undo[0]).toBe(first.history.undo[0])
+})
+
+it('promotes primitive fields feeding an outside widget without changing saved execution', async () => {
+  for (const [name, value, defaultValue] of [['STRING', 'Hello there', 'Fallback'], ['FLOAT', 3.25, 1.5], ['INT', 7, 2], ['BOOLEAN', true, false]] as const)
+  for (const repeat of [false, true]) {
+    const type = { kind: 'concrete', name } as const
+    const widget = { widgetType: name, options: {}, default: defaultValue }
+    const primitive: NodeSchema = { type: 'Primitive', displayName: 'Primitive', category: 'test', source: 'v3', isOutputNode: false, body: [
+      { kind: 'input', id: 'value', type, optional: false, widget },
+      { kind: 'section', id: 'limits', rows: [{ kind: 'input', id: 'default', type, optional: true, widget }] },
+      { kind: 'output', id: 'out', type, knownValue: { input: 'value', limits: { default: 'default' } } },
+    ] }
+    const sink: NodeSchema = { type: 'Sink', displayName: 'Sink', category: 'test', source: 'v3', isOutputNode: true,
+      body: [{ kind: 'input', id: 'text', type, optional: false, widget }] }
+    const schemas = new Map([[primitive.type, primitive], [sink.type, sink]])
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'promoted-primitive', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nodes: { frame: { id: 'frame', type: '#body', values: { $times: 2 },
+        ...(repeat ? { region: { kind: 'repeat', countPort: '$times', outputRoles: { result: { kind: 'last' } } } } : {}) },
+        sink: { id: 'sink', type: 'Sink', values: {} } }, links: {
+        output: { id: 'output', from: { node: 'frame', port: 'result' }, to: { node: 'sink', port: 'text' } },
+      }, nets: {}, reroutes: {}, nextOrdinal: 10 },
+      body: { id: 'body', name: 'Body', nodes: { text: { id: 'text', type: primitive.type, values: { value, default: defaultValue } } },
+        links: {}, nets: {}, reroutes: {}, boundary: { body: [
+          { kind: 'output', id: 'result', binds: { kind: 'port', node: 'text', port: 'out' } },
+        ] }, nextOrdinal: 10 },
+    }, view: { graphs: { root: { nodes: { frame: { position: { x: 100, y: 100 }, frame: { open: true } },
+      sink: { position: { x: 800, y: 100 } } } }, body: { nodes: { text: { position: { x: 100, y: 100 } } } } } } }).document!
+    const prompt = (document: WorkflowDocument) => {
+      const result = compile({ document, resolve: type => schemas.get(type), revision: 1, scope: { kind: 'full' },
+        connection: 'primitive-promotion' as never, schemaHash: 'primitive-promotion', graphFeatures: ['regions', 'typedLiteral'] })
+      expect(result.ok, result.ok ? undefined : JSON.stringify(result.diagnostics)).toBe(true)
+      if (!result.ok) throw new Error('Promoted workflow did not compile')
+      return result.artifact.prompt
+    }
+    const before = prompt(document)
+    const memory = new ElaborationMemory(true)
+    try {
+      memory.activate(document, schemas)
+      const result = await workflowCommand({ document, schemas,
+        invocation: { command: 'boundary.addItem', params: { graphId: 'body', side: 'inputs', node: 'text', port: 'value' } },
+        typeDisplayNames: undefined, typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] },
+        locale: 'en', seedControllerEnabled: false, graphId: 'root', path: [] },
+      query => query.method === 'measure' ? String(query.args[0]).length * 6 : query.method === 'widgetMeasure' ? { rows: 1 } : undefined)
+      expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
+      if (!result.ok) throw new Error('Primitive promotion was refused')
+      const after = applyOps(document as unknown as Json, result.forward) as unknown as WorkflowDocument
+      expect(after.graphs.body!.boundary?.body).toContainEqual(expect.objectContaining({ kind: 'input', promoted: true,
+        binds: { kind: 'port', node: 'text', port: 'value' } }))
+      const reopened = loadDocument(JSON.parse(JSON.stringify(after))).document!
+      memory.activate(reopened, schemas)
+      const savedPrompt = prompt(reopened)
+      if (repeat) {
+        expect(savedPrompt.frame!.inputs).toMatchObject({ $times: 2, value })
+        expect(savedPrompt['frame.text']!.inputs.value).toEqual({ $link: { node: '$region', output: 'value' } })
+        expect(savedPrompt.sink).toEqual(before.sink)
+      } else {
+        expect(savedPrompt).toEqual(before)
+        expect(savedPrompt.sink!.inputs.text).toBe(value)
+      }
+      expect(applyOps(after as unknown as Json, result.inverse)).toEqual(document)
+    } finally { memory.dispose() }
+  }
 })
