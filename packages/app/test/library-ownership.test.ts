@@ -244,7 +244,7 @@ describe("owned entry actions", () => {
       ).finally(() => {
         settled = true;
       });
-      await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith(DIGEST));
+      await vi.waitFor(() => expect(fetch.mock.calls[0]?.[0]).toBe(DIGEST));
       expect(app.activeTab()).toBe(tab);
       await app.openDocument(
         { ...DOC, lineage: "newer-open" },
@@ -279,13 +279,15 @@ describe("owned entry actions", () => {
     const getA = vi
       .spyOn(a.connection, "getLibraryRecord")
       .mockResolvedValue(record({ name: "From A" }));
-    vi.spyOn(a.connection, "fetchAssetText").mockResolvedValue(
+    const asset = vi.spyOn(a.connection, "fetchAssetText").mockResolvedValue(
       JSON.stringify({ ...DOC, lineage: "lineage-opened-from-a" }),
     );
     const getB = vi.spyOn(b.connection, "getLibraryRecord");
 
-    expect(await app.openFromLibrary("r1", a.id)).toBe(true);
-    expect(getA).toHaveBeenCalledWith("r1", LIBRARY_SCOPE);
+    const { signal } = new AbortController();
+    expect(await app.openFromLibrary("r1", a.id, undefined, undefined, signal)).toBe(true);
+    expect(getA).toHaveBeenCalledWith("r1", LIBRARY_SCOPE, signal);
+    expect(asset).toHaveBeenCalledWith(DIGEST, signal);
     expect(getB).not.toHaveBeenCalled();
     // The opened tab follows its workflow HOME (owner), not the old target.
     const opened = app.activeTab()!;
