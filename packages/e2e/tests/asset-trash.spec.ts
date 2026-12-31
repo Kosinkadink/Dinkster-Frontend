@@ -22,9 +22,16 @@ test('Trash acts on the selected output and restores without replacing another f
   const linked = { ...item, location: 'mounts/linked/photo.png', id: 'c'.repeat(32) }
   let excluded = false
   let physical = false
-  await page.route('/api/mounts/locations*', route => route.fulfill({ json: { locations: [location, linked.location].map(virtualPath => ({
-    storage: 'mount', virtualPath, path: `/fixture/${virtualPath}`, mount: virtualPath.split('/')[1],
-  })) } }))
+  let release!: () => void
+  const discovery = new Promise<void>(resolve => { release = resolve })
+  let failLocations = false
+  await page.route('/api/mounts/locations*', async route => {
+    await discovery
+    if (failLocations) return route.fulfill({ status: 503 })
+    return route.fulfill({ json: { locations: [location, linked.location].map(virtualPath => ({
+      storage: 'mount', virtualPath, path: `/fixture/${virtualPath}`, mount: virtualPath.split('/')[1],
+    })) } })
+  })
   await page.route(/\/api\/mounts(?:\?|$)/, route => route.fulfill({ json: {
     mounts: [{ id: 'output', name: 'Outputs', mode: 'readwrite', state: 'ready' },
       { id: 'linked', name: 'Linked', mode: 'readwrite', state: 'ready' }], outputMount: 'output', mountChangesAllowed: false,
@@ -32,7 +39,8 @@ test('Trash acts on the selected output and restores without replacing another f
   await page.route(/\/api\/mounts\/(?:[^/]+\/)?entries(?:\?|$)/, route => route.fulfill({ json: {
     entries: [...(removed ? ['keep.png'] : ['take_04.png', 'keep.png']).map(name => ({ name, digest, size: item.size,
       mediaType: 'image/png', virtualPath: `mounts/output/Shots/${name}` })),
-      ...(!excluded ? [{ name: 'photo.png', digest, size: item.size, mediaType: item.mediaType, virtualPath: linked.location }] : [])],
+      ...(!excluded ? [{ name: 'photo.png', digest, size: item.size, mediaType: item.mediaType, virtualPath: linked.location }] : [])]
+      .filter(entry => route.request().url().includes('/mounts/entries') || route.request().url().includes(`/${entry.virtualPath.split('/')[1]}/entries`)),
   } }))
   await page.route('/api/assets/**', route => route.fulfill({ contentType: route.request().url().includes('/thumbnail') ? 'image/png' : 'application/octet-stream',
     path: new URL('../fixtures/media-overlay/visible-2s.png', import.meta.url).pathname }))
@@ -43,8 +51,10 @@ test('Trash acts on the selected output and restores without replacing another f
     seconds = route.request().postDataJSON().seconds
     return route.fulfill({ json: { seconds } })
   })
+  let failInspection = false
   await page.route('/api/trash/inspect', route => {
     const path = route.request().postDataJSON().location
+    if (failInspection && path === linked.location) return route.fulfill({ status: 503 })
     return route.fulfill({ json: { ...rights, retained, removeOnly: path === linked.location && !physical,
       configureFolder: path === linked.location, item: path === location ? item : path === linked.location ? linked : null } })
   })
@@ -81,6 +91,45 @@ test('Trash acts on the selected output and restores without replacing another f
   await expect(panel.getByTestId('asset-selection-summary')).toBeVisible()
   const more = panel.getByTestId('asset-selection-summary').getByRole('button', { name: 'More' })
   const move = page.getByRole('menuitem', { name: 'Move to Trash' })
+  const dialog = page.getByRole('dialog')
+  const place = panel.getByRole('button', { name: 'Place', exact: true })
+  await more.click()
+  const options = page.getByRole('menuitem', { name: 'Removal options' })
+  await expect(options).toBeVisible()
+  await expect(move).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('all-menu.png'), animations: 'disabled' })
+  await options.click()
+  await expect(dialog.getByText(/Checking file location/)).toBeVisible()
+  await expect(dialog.getByRole('button', { name: /Move to Trash|Delete permanently/ })).toHaveCount(0)
+  await dialog.screenshot({ path: testInfo.outputPath('checking.png') })
+  release()
+  await expect(dialog.getByRole('combobox')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  failLocations = true
+  await more.press('Delete')
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: /Move to Trash|Delete permanently/ })).toHaveCount(0)
+  await dialog.screenshot({ path: testInfo.outputPath('failed.png') })
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  failLocations = false
+  await more.press('Shift+Delete')
+  await expect(dialog.getByRole('button', { name: 'Move to Trash' })).toBeEnabled()
+  failInspection = true
+  await dialog.getByRole('combobox').click()
+  await page.getByRole('option', { name: linked.location }).click()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: /Move to Trash|Delete permanently|Remove from library/ })).toHaveCount(0)
+  await expect(dialog.getByText(/Folder settings/)).toHaveCount(0)
+  failInspection = false
+  await dialog.getByRole('combobox').click()
+  await page.getByRole('option', { name: location }).click()
+  await expect(dialog.getByRole('button', { name: 'Move to Trash' })).toBeEnabled()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  expect(removed).toBe(false)
+  await place.click()
+  await page.getByRole('menuitemradio', { name: 'Outputs', exact: true }).click()
+  await selected.click()
   await more.click()
   await expect(move).toBeEnabled()
   await page.screenshot({ path: testInfo.outputPath('trash-more.png'), animations: 'disabled' })
@@ -91,7 +140,6 @@ test('Trash acts on the selected output and restores without replacing another f
   await page.keyboard.press('Escape')
   await more.focus()
   await page.keyboard.press('Shift+Delete')
-  const dialog = page.getByRole('dialog')
   await expect(dialog.getByText('Permanently delete this file?')).toBeVisible()
   await expect(dialog.getByText(/No other copy/)).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('permanent.png'), animations: 'disabled' })
@@ -104,8 +152,12 @@ test('Trash acts on the selected output and restores without replacing another f
   await expect(panel.getByRole('option', { name: 'keep.png' })).toBeVisible()
   await panel.getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(selected).toBeVisible()
+  await place.click()
+  await page.getByRole('menuitemradio', { name: 'All', exact: true }).click()
   await selected.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Removal options' }).click()
+  await expect(options).toBeVisible()
+  await expect(move).toHaveCount(0)
+  await options.click()
   await expect(dialog.getByRole('button', { name: 'Move to Trash' })).toBeEnabled()
   await dialog.screenshot({ path: testInfo.outputPath('move.png') })
   await dialog.getByRole('combobox').click()
@@ -143,8 +195,16 @@ test('Trash acts on the selected output and restores without replacing another f
   await policy.getByRole('button', { name: 'Allow moving originals to Trash' }).click()
   await expect.poll(() => physical).toBe(true)
   await photo.click({ button: 'right' })
+  await expect(options).toBeVisible()
+  await expect(move).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await place.click()
+  await page.getByRole('menuitemradio', { name: 'Linked', exact: true }).click()
+  await photo.click({ button: 'right' })
   await expect(move).toBeEnabled()
   await page.keyboard.press('Escape')
+  await place.click()
+  await page.getByRole('menuitemradio', { name: 'Outputs', exact: true }).click()
   await panel.getByRole('option', { name: 'keep.png' }).click()
   await more.click()
   await expect(move).toBeDisabled()

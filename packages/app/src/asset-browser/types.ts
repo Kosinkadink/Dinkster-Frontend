@@ -8,6 +8,7 @@ export interface AssetBrowserItem {
   readonly size?: number
   readonly modifiedAt?: number
   readonly digest?: string
+  readonly allMounts?: boolean
   readonly availability?: 'available' | 'missing' | 'unavailable'
   readonly source: { readonly id: string; readonly label: string; readonly path?: string }
   readonly virtualPath?: string
