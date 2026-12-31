@@ -623,7 +623,7 @@ for (const [width, height] of [[900, 700], [640, 480], [641, 480]] as const) {
     await setup.click({ trial: true })
     await expect(setup).toBeInViewport()
     await page.screenshot({ path: testInfo.outputPath(`editor-setup-${width}.png`) })
-    await page.getByRole('button', { name: 'Run Untitled', exact: true }).click({ trial: true })
+    await page.getByRole('button', { name: 'Start engine', exact: true }).click({ trial: true })
     await page.getByTestId('canvas-fit-view').click({ trial: true })
   })
 }
