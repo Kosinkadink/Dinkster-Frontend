@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, type JSX, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, type JSX, onCleanup, Show } from 'solid-js'
 import ArrowLeft from 'lucide-solid/icons/arrow-left'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import Undo2 from 'lucide-solid/icons/undo-2'
@@ -6,7 +6,7 @@ import Save from 'lucide-solid/icons/save'
 import { RequestFailure, type DinksterConnection } from '@dinkster/client'
 import { mediaKindForAccept } from './helpers.js'
 import { createPageLoad, ProductButton, ProductConfirmationDialog, ProductDialog, ProductErrorBanner, ProductField, ProductFullPath,
-  ProductIconButton, ProductDisclosure, ProductLoading, ProductSelect, ProductToast, type ProductMenuItem, type ProductToastNotification } from '@dinkster/ui'
+  ProductIconButton, ProductDisclosure, ProductLoading, ProductSelect, ProductSwitch, ProductToast, type ProductMenuItem, type ProductToastNotification } from '@dinkster/ui'
 import type { AppState } from '../app-state.js'
 import { dataRead, invalidateOnMountsChanged, watchData } from '../data-invalidation.js'
 import { useAppMessage } from '../locale.js'
@@ -30,7 +30,7 @@ export function createAssetTrash(connection: DinksterConnection, project: string
   const [busy, setBusy] = createSignal(false)
   const [failure, setFailure] = createSignal<string>()
   const [confirm, setConfirm] = createSignal<Confirmation>()
-  const [copies, setCopies] = createSignal<{ item: AssetBrowserItem; paths: string[] }>()
+  const [copies, setCopies] = createSignal<AssetBrowserItem>()
   const [toast, setToast] = createSignal<ProductToastNotification>()
   let lifetime = 0
   createEffect(() => {
@@ -62,9 +62,27 @@ export function createAssetTrash(connection: DinksterConnection, project: string
     return { message: message('trash.restored') }
   })
 
+  const copyLocations = ({ digest, virtualPath }: AssetBrowserItem) => {
+    const locations = createPageLoad<string[]>()
+    createEffect(() => {
+      if (!enabled() || !digest || !virtualPath) return
+      const controller = new AbortController()
+      const read = dataRead(connection, 'asset-locations', ['trash', generation(), project, digest], async () =>
+        (await connection.fetchAssetLocationDetails(digest, controller.signal)).flatMap(copy => copy.storage === 'mount' ? [copy.virtualPath] : []),
+        { live: false, retainOnFailure: false })
+      const update = () => void locations.load(read, { retainValue: false })
+      update()
+      onCleanup(watchData(read, update))
+      onCleanup(() => controller.abort())
+    })
+    const paths = createMemo(() => [...new Set([...(virtualPath ? [virtualPath] : []), ...locations.value() ?? []])])
+    return { paths, pending: locations.pending, error: locations.error }
+  }
+
   const management = (item: AssetBrowserItem, specific = false) => {
     const inspection = createPageLoad<Inspection>()
-    const locations = createPageLoad<string[]>()
+    const locations = specific || item.allMounts ? undefined : copyLocations(item)
+    const needsPicker = item.allMounts || item.id.startsWith('all-assets:')
     const { digest, virtualPath: location } = item
     createEffect(() => {
       if (!enabled() || !digest || !location) return
@@ -74,22 +92,14 @@ export function createAssetTrash(connection: DinksterConnection, project: string
       const load = () => void inspection.load(read, { retainValue: false })
       load()
       onCleanup(watchData(read, load))
-      if (!specific) {
-        const paths = dataRead(connection, 'asset-locations', ['trash', generation(), project, digest], async () =>
-          (await connection.fetchAssetLocationDetails(digest, controller.signal)).flatMap(copy => copy.storage === 'mount' ? [copy.virtualPath] : []), { live: false })
-        const update = () => void locations.load(paths, { retainValue: false })
-        update()
-        onCleanup(watchData(paths, update))
-      }
       onCleanup(() => controller.abort())
     })
-    const paths = () => [...new Set([...(location ? [location] : []), ...locations.value() ?? []])]
-    const pick = () => setCopies({ item, paths: paths() })
+    const pick = () => setCopies(item)
     const choose = (permanent: boolean) => {
       const checked = inspection.value()
       if (!checked?.item || !location || location !== checked.item.location || !digest || busy()) return
       if (permanent ? !checked.purge || checked.removeOnly : !checked.delete) return
-      if (!specific && item.id.startsWith('all-assets:')) { pick(); return }
+      if (!specific && (needsPicker || checked.removeOnly)) { pick(); return }
       setCopies()
       const id = checked.item.id
       const apply = (confirmed: boolean) => void mutate(async () => {
@@ -124,16 +134,9 @@ export function createAssetTrash(connection: DinksterConnection, project: string
       const result: ProductMenuItem[] = []
       if (checked.delete) result.push(entry(false))
       if (checked.purge && !checked.removeOnly) result.push(entry(true))
-      if (!specific && paths().length > 1 && result.length) result.push({ label: message('trash.choose'), onSelect: pick })
-      if (!specific && checked.configureFolder && checked.item) {
-        const id = checked.item.id
-        const physical = checked.removeOnly
-        const label = message(physical ? 'trash.enable' : 'trash.disable')
-        result.push({ label, onSelect: () => setConfirm({ title: label, path: location.split('/').slice(0, 2).join('/'), label,
-          notice: message(physical ? 'trash.enableNotice' : 'trash.disableNotice'), accept: () => void mutate(async () => {
-            await api.trashFolder({ project, location, digest, id, physical })
-            return { message: message('trash.folderSaved') }
-          }) }) })
+      if (!specific && result.length) {
+        if (needsPicker || checked.removeOnly) return [{ label: message('trash.options'), onSelect: pick }]
+        if ((locations?.paths().length ?? 0) > 1 || (checked.item && checked.configureFolder)) result.push({ label: message('trash.options'), onSelect: pick })
       }
       return result
     })
@@ -260,19 +263,55 @@ export function createAssetTrash(connection: DinksterConnection, project: string
   }
 
   const Feedback = () => <>
-    <Show when={copies()} keyed>{group => {
-      const [path, setPath] = createSignal(group.item.virtualPath!)
-      return <ProductDialog title={message('trash.choose')} onDismiss={() => setCopies()}>
-        <ProductField label={message('assets.fact.location')}>{attributes => <ProductSelect {...attributes}
-          value={path()} options={group.paths.map(value => ({ value, label: value }))} onChange={setPath} />}</ProductField>
-        <Show when={path()} keyed>{virtualPath => {
-          const { rows, inspection } = management({ ...group.item, virtualPath }, true)
-          return <div class="asset-control-row">
-            <Show when={inspection.pending()}><ProductLoading label={message('trash.choose')} /></Show>
-            <Show when={inspection.error()}><ProductErrorBanner onDismiss={() => setCopies()}>{message('trash.failure')}</ProductErrorBanner></Show>
-            <For each={rows()}>{row => <ProductButton intent="remove" fill="outline" disabled={row.disabled === true} onClick={row.onSelect}>{row.label}</ProductButton>}</For>
-          </div>
-        }}</Show>
+    <Show when={copies()} keyed>{item => {
+      const locations = copyLocations(item)
+      const [path, setPath] = createSignal(item.virtualPath!)
+      const selected = createMemo(() => management({ ...item, virtualPath: path() }, true))
+      const inspection = () => selected().inspection
+      const pending = () => locations.pending() || inspection().pending()
+      const failed = () => locations.error() || inspection().error()
+      const checked = () => pending() || failed() ? undefined : inspection().value()
+      const actions = () => checked() ? selected().rows() : []
+      const folder = () => path().split('/').slice(0, 2).join('/')
+      const configure = () => {
+        const current = checked()
+        const digest = item.digest
+        const location = path()
+        if (!current?.configureFolder || !current.item || !digest || current.item.location !== location) return
+        const id = current.item.id
+        const physical = current.removeOnly
+        const label = message(physical ? 'trash.enable' : 'trash.disable')
+        setConfirm({ title: label, path: folder(), label,
+          notice: message(physical ? 'trash.enableNotice' : 'trash.disableNotice'), accept: () => {
+            setCopies()
+            void mutate(async () => {
+              await api.trashFolder({ project, location, digest, id, physical })
+              return { message: message('trash.folderSaved') }
+            })
+          } })
+      }
+      return <ProductDialog title={message('trash.choose')} onDismiss={() => setCopies()}
+        action={<Show when={actions()[0]} keyed>{row => <ProductButton intent="remove" fill="solid" disabled={row.disabled === true} onClick={row.onSelect}>{row.label}</ProductButton>}</Show>}
+        secondaryAction={<Show when={actions()[1]} keyed>{row => <ProductButton intent="remove" fill="outline" disabled={row.disabled === true} onClick={row.onSelect}>{row.label}</ProductButton>}</Show>}>
+        <Show when={!locations.pending() && !locations.error() && locations.paths().length > 1}>
+          <ProductField label={message('assets.fact.location')}>{attributes => <ProductSelect {...attributes}
+            value={path()} selectedLabel={path().split('/').at(-1)}
+            options={locations.paths().map(value => ({ value, label: value }))} onChange={setPath} />}</ProductField>
+        </Show>
+        <ProductFullPath value={path()} />
+        <Show when={pending()}><ProductLoading label={message('trash.checking')} /></Show>
+        <Show when={failed()}><ProductErrorBanner onDismiss={() => setCopies()}>{message('trash.failure')}</ProductErrorBanner></Show>
+        <Show when={checked()} keyed>{current => <>
+          <p>{message(!current.item || !selected().rows().length ? 'trash.unverified' : current.removeOnly ? 'trash.hideNotice' : current.delete ? 'trash.moveNotice' : 'trash.permanent')}</p>
+          <Show when={current.configureFolder && current.item}>
+            <ProductDisclosure title={message('trash.folderSettings', { folder: folder() })}>
+              <div class="asset-control-row">
+                <span>{message('trash.enable')}</span>
+                <ProductSwitch label={message('trash.enable')} checked={!current.removeOnly} onChange={configure} />
+              </div>
+            </ProductDisclosure>
+          </Show>
+        </>}</Show>
       </ProductDialog>
     }}</Show>
     <Show when={failure()}>{error => <ProductErrorBanner onDismiss={() => setFailure()}>{error()}</ProductErrorBanner>}</Show>

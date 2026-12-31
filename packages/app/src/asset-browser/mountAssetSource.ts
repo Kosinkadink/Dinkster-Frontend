@@ -49,7 +49,8 @@ export function mountAssetSource(connection: DinksterConnection, mount: string |
       })
       const items = page.entries.map((entry) => {
         const root = mountId ?? entry.virtualPath.split('/')[1]!
-        return normalizeMountEntry(`mount:${root}`, opts.names?.[root] ?? root, entry)
+        const item = normalizeMountEntry(`mount:${root}`, opts.names?.[root] ?? root, entry)
+        return mountId === undefined ? { ...item, allMounts: true } : item
       })
       const folders = searching && opts.folders !== true ? undefined : page.folders?.map((name): AssetBrowserItem => {
         const virtualPath = folder === '' ? name : `${folder}/${name}`
