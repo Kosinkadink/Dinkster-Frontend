@@ -192,9 +192,8 @@ export async function sha256Digest(bytes: ArrayBuffer): Promise<string> {
 }
 
 /**
- * Fire-and-forget `POST /api/projects/{projectId}/opened` keepalive beacon.
- * Outlives page unload and intentionally bypasses failure reporting so a
- * navigation race never surfaces an engine error.
+ * `POST /api/projects/{projectId}/opened` keepalive beacon. Reports whether
+ * the write succeeded without surfacing a navigation race as an engine error.
  */
 export function recordProjectOpened(
   projectId: string,
@@ -202,11 +201,11 @@ export function recordProjectOpened(
     readonly baseUrl?: string | undefined;
     readonly fetchFn?: typeof fetch | undefined;
   },
-): void {
+): Promise<boolean> {
   const base = (options?.baseUrl ?? "").replace(/\/$/, "");
-  void new ProjectsRoutes({ baseUrl: base, fetchFn: options?.fetchFn ?? fetch })
+  return new ProjectsRoutes({ baseUrl: base, fetchFn: options?.fetchFn ?? fetch })
     .opened(projectId)
-    .catch(() => undefined);
+    .then((response) => response.ok, () => false);
 }
 
 /**

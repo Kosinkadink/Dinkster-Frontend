@@ -60,6 +60,7 @@ import {
   type HomeRecovery,
 } from "./home-recovery.js";
 import { engineProjectRead } from "./engine-reads.js";
+import { invalidateProjectsStore } from "./data-invalidation.js";
 
 export const SHELL_FADE_MS = 260;
 const ENGINE_POLL_MS = 250;
@@ -142,11 +143,6 @@ const nameOf = (installation: ShellInstallation): string =>
   installation.name ??
   installation.root.split(/[\\/]/).filter(Boolean).pop() ??
   installation.root;
-/** Records that a project opened; a failure never touches the open. Survives leaving the page. */
-const recordOpened = (projectId: string): void => {
-  recordProjectOpened(projectId);
-};
-
 export function Shell(props: {
   readonly home: HomeStatus;
   readonly session?: ShellSession;
@@ -163,6 +159,11 @@ export function Shell(props: {
 }): JSX.Element {
   const message = useAppMessage();
   const session = props.session ?? sharedShellSession();
+  const recordOpened = (projectId: string): void => {
+    void recordProjectOpened(projectId).then((recorded) => {
+      if (recorded) invalidateProjectsStore(session.connection, projectId);
+    });
+  };
   const loadedInstallation =
     props.home.installationFrontend !== undefined &&
     new URL(props.home.installationFrontend).origin === location.origin

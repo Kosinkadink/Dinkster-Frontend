@@ -53,6 +53,8 @@ test("portable projects retain unresolved work without an engine and remember on
   let bindingWrites = 0;
   let engineStarts = 0;
   let opened = 0;
+  let holdOpened = false;
+  let releaseOpened: (() => void) | undefined;
   let engineRoot: string | undefined;
   let actualEnvironmentId = "explicit-environment";
   const submissions: Record<string, unknown>[] = [];
@@ -165,6 +167,7 @@ test("portable projects retain unresolved work without an engine and remember on
     if (path === "/api/projects/portable/opened") {
       expect(route.request().method()).toBe("POST");
       opened++;
+      if (holdOpened) await new Promise<void>((resolve) => { releaseOpened = resolve; });
       project.lastOpenedAt = new Date().toISOString();
       return route.fulfill({ json: { project } });
     }
@@ -295,6 +298,7 @@ test("portable projects retain unresolved work without an engine and remember on
     .getByRole("menuitem", { name: "All projects", exact: true })
     .click();
   await expect(page.getByTestId("projects-page")).toBeVisible();
+  await expect(page.getByRole("option").filter({ hasText: project.name })).toContainText("Opened just now");
   const remember = page.getByRole("button", {
     name: "Remember here",
     exact: true,
@@ -321,6 +325,7 @@ test("portable projects retain unresolved work without an engine and remember on
   await page.screenshot({ path: testInfo.outputPath("remembered.png") });
   expect(engineStarts).toBe(0);
   available = false;
+  project.lastOpenedAt = new Date(Date.now() - 58 * 60_000).toISOString();
   await page.reload();
   await expect(
     page.getByText("Remembered installation unavailable here (stable-id)", {
@@ -351,11 +356,23 @@ test("portable projects retain unresolved work without an engine and remember on
   );
   await page.screenshot({ path: testInfo.outputPath("create-unselected.png") });
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  holdOpened = true;
   await page.getByRole("button", { name: "Run once", exact: true }).click();
   await page.getByRole("menuitem", { name: "Nightly experiments", exact: true }).click();
   await expect(page.getByTestId("app-shell")).toHaveAttribute("data-view", "editor");
   await expect(page.getByTestId("queue-button")).toBeEnabled();
   await expect.poll(() => opened).toBe(2);
+  await page.locator(".dinkster-project-name").click();
+  await page.getByRole("menuitem", { name: "All projects", exact: true }).click();
+  await expect(page.getByTestId("projects-page")).toBeVisible();
+  const recentlyOpened = page.getByRole("option").filter({ hasText: project.name });
+  await expect(recentlyOpened).toContainText("minutes ago");
+  releaseOpened!();
+  holdOpened = false;
+  await expect(recentlyOpened).toContainText("Opened just now");
+  await page.screenshot({ path: testInfo.outputPath("run-once-opened-without-restart.png") });
+  await page.getByTestId("projects-page").getByRole("button", { name: project.name, exact: true }).click();
+  await expect(page.getByTestId("queue-button")).toBeEnabled();
   expect(preference).toBe("stable-id");
   expect(bindingWrites).toBe(1);
   actualEnvironmentId = "replacement-environment";
