@@ -100,9 +100,23 @@ it('embeds the same editable blueprint on import and headless run and keeps its 
   const raw = { 3: { class_type: 'Creator', inputs: { width: 83, height: 47, batch_size: 1, color: 0 } },
     5: { class_type: 'PreviewImage', inputs: { images: ['3', 0] } } }
   const cli = await prepareSavedWorkflow(app.connection, raw, { kind: 'full' })
+  const prepare = app.prepareEditInBackground.bind(app)
+  let startupChanged = false
+  vi.spyOn(app, 'prepareEditInBackground').mockImplementation((owner, command, origin, ...rest) => {
+    const pending = prepare(owner, command, origin, ...rest)
+    if (origin === 'automatic' && command.command === 'batch' && !startupChanged) {
+      startupChanged = true
+      backend.lookupGeneration.update(value => value + 1)
+      backend.fileFacts.reset()
+    }
+    return pending
+  })
   expect(await app.openDocument(raw, 'Editable')).toEqual([])
   const tab = app.activeTab()!
-  await vi.waitFor(() => expect(tab.store.doc.graphs.g0!.nodes.n3!.type).toMatch(/^#/))
+  await app.settleWorkflow(tab)
+  expect(startupChanged).toBe(true)
+  expect(tab.store.doc.graphs.g0!.nodes.n3!.type).toMatch(/^#/)
+  expect(app.problems.get().filter(problem => problem.code === 'command.candidate.stale')).toEqual([])
   const gui = app.compileTab(tab)
   if (!cli.ok || !gui?.ok) throw new Error(JSON.stringify([cli, gui]))
   expect(cli.artifact.prompt).toEqual(gui.artifact.prompt)
