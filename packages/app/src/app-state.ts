@@ -11787,6 +11787,7 @@ export class AppState {
     tabId: string,
     graphId: string,
     nodeId: string,
+    instancePath: readonly string[] = [],
   ): Promise<boolean> {
     const tab = this.tabs.get().find((candidate) => candidate.id === tabId);
     if (!tab) return false;
@@ -11802,6 +11803,7 @@ export class AppState {
       graphId,
       nodeId,
       asLineageId(`blueprint-${Date.now()}-${nextNewWorkflowOrdinal()}`),
+      instancePath,
     );
     if (!built.ok) {
       this.problems.report(tab.id, built.diagnostics);

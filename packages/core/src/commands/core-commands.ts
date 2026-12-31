@@ -27,7 +27,8 @@ import { NET_VIEWS_EXT_KEY, removeNetViewPositions, updateNetViewPositions, type
 import { allRowsOf, canonicalTypeIdOf, inputsOf, isImageAssetInput, type NodeSchema } from '../schema/model.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity, elabInputsOf, elaborateInterface, inGoneMember, valueKeyOf } from '../schema/elaborate.js'
-import type { Json, JsonObject } from '../format/document.js'
+import type { Json, JsonObject, OccurrenceTopology } from '../format/document.js'
+import { validateOccurrenceTopologyShape } from '../format/validate.js'
 import { groupAllocationFloor } from '../group-alloc.js'
 import { belongsToGroup } from '../group-membership.js'
 import { asNodeId, asPortId, isPortEndpoint, isRerouteRef, isWidgetTapRef, occurrenceKey, sameEndpoint, samePortRef, type LinkEndpoint, type PortRef } from '../ids.js'
@@ -161,6 +162,7 @@ function regionFromJson(value: Json | undefined): RegionContract | undefined {
     ...(region.outputRoles !== undefined ? { outputRoles: structuredClone(region.outputRoles) } : {}),
     ...(region.binding !== undefined ? { binding: region.binding } : {}),
     ...(region.cachePolicy !== undefined ? { cachePolicy: region.cachePolicy } : {}),
+    ...(region.executionTarget !== undefined ? { executionTarget: region.executionTarget } : {}),
   }
 }
 
@@ -195,6 +197,21 @@ const nodeAdd: CommandDefinition = {
 
     const graphId = params.graphId as string
     const id = allocateOne(tx, graphId, def, 'n')
+    if (params.repeatWiring !== undefined) {
+      const path = params.instancePath
+      if (!region || !isObj(params.repeatWiring) || !Array.isArray(path) || !path.every(part => typeof part === 'string') ||
+          graphAtInstancePath(doc, path)?.id !== graphId)
+        return [err('params.invalid', 'node.add: repeat wiring requires a concrete loop occurrence')]
+      const owner = { instancePath: path.map(asNodeId), node: asNodeId(id) }
+      const topology = { ...params.repeatWiring, owner, bodyGraph: subgraphDefIdOf(params.type) } as unknown as OccurrenceTopology
+      const problems = validateOccurrenceTopologyShape(topology)
+      if (problems.length) return problems
+      if (Object.values(topology.links).some(link => link.from.kind !== 'body' || link.to.kind !== 'body') ||
+          topology.suppressedDeliveries?.some(item => item.kind === 'projectedLeg'))
+        return [err('params.invalid', 'node.add: repeat wiring must be internal to the body')]
+      if (!doc.occurrenceTopologies) tx.set(['occurrenceTopologies'], {})
+      tx.set(['occurrenceTopologies', occurrenceKey(owner)], topology as unknown as Json)
+    }
     const source = params.type.startsWith('#') && typeof params.profileType === 'string' ? params.profileType : undefined
     const profiles = context.kind === 'initial' ? context.schemaResolverFor?.(doc)(source ?? params.type)?.modelProfiles : undefined
     const protectedKeys = Array.isArray(params.explicitValues) ? params.explicitValues : []
