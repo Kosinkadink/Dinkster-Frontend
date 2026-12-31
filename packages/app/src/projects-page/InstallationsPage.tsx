@@ -46,6 +46,7 @@ import { setupJobActive, type SetupJob } from '../setup-job.js'
 import { isLibraryPauseErrorText } from '../home-recovery.js'
 import { desktopBridge } from '../desktop-bridge.js'
 import { windowBarPlatform } from '../ShellChrome.js'
+import { installationUpdateRead } from '../installation-updates.js'
 import { WslModelCopy } from '../wsl-job.js'
 import ArchiveRestore from 'lucide-solid/icons/archive-restore'
 import CircleArrowUp from 'lucide-solid/icons/circle-arrow-up'
@@ -53,6 +54,7 @@ import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import X from 'lucide-solid/icons/x'
 
 interface InstallationFacts {
+  readonly current: number | null
   readonly host: { readonly kind: 'local' | 'wsl'; readonly distribution?: string }
   readonly build: { readonly version: string; readonly variant: string; readonly label: string;
     readonly channel?: SetupJob['channel']; readonly source: string } | null
@@ -218,7 +220,7 @@ function InstallationSoftware(props: {
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.factsReadFailed'))
     }
-  }, { live: false }))
+  }))
   const readSpace = createMemo(() => dataRead('', 'installation-space', [props.root], async () => {
     try {
       return await supervisorApi('').installations.space<InstallationSpace>(
@@ -237,7 +239,9 @@ function InstallationSoftware(props: {
   })
   createEffect(() => {
     if (!page.pending() && !page.error() && facts()?.build?.source === 'published') {
-      void update.load(() => supervisorApi('').setup.planUpdate<UpdateReview>(props.root))
+      // Facts choose the generation before a refreshed row joins its shared plan.
+      const readUpdate = installationUpdateRead(props.root, facts()!.current)
+      void update.load(() => readUpdate())
     }
   })
   const available = createMemo(() => {
@@ -367,7 +371,7 @@ export function InstallationsView(props: {
     return message(`installations.${job.operation}.state.${job.state}`)
   }
   const jobs = createInstallationJobs((job) => {
-    dataChanged('', 'installation-usage', 'installation-history', 'installation-facts', 'installation-space', 'installation-sandbox', 'installation-sandbox-running', 'installation-sandbox-packs', 'installation-addresses')
+    dataChanged('', 'installation-usage', 'installation-history', 'installation-facts', 'installation-update', 'installation-space', 'installation-sandbox', 'installation-sandbox-running', 'installation-sandbox-packs', 'installation-addresses')
     dataChanged(source().readIdentity?.().owner ?? source(), 'installations')
     setRevisions((previous) => new Map(previous).set(job.root, (previous.get(job.root) ?? 0) + 1))
     if (job.operation === 'move' && job.state === 'completed' && job.installation && chosen() === job.root) {

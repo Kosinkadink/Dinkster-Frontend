@@ -665,6 +665,8 @@
   "desktopUpdate.confirm": "重启前保存更改？",
   "desktopUpdate.description": "保存所有窗口的更改并重启以安装版本 {version}。如果保存失败，桌面应用将保持打开。",
   "updatesHub.title": "更新",
+  "updatesHub.available": "更新（{count}）",
+  "updatesHub.downloading": "正在下载 {percent}%",
   "updatesHub.open": "打开更新",
   "updatesHub.computer": "此计算机",
   "updatesHub.host": "已连接的主机",

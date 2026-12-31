@@ -12,6 +12,8 @@ import { desktopBridge, type DesktopInfo } from './desktop-bridge.js'
 import { DesktopUpdateSettings } from './DesktopUpdateSettings.js'
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
+import { dataChanged } from './data-invalidation.js'
+import { desktopInstallationUpdates } from './installation-updates.js'
 
 export function UpdatesView(props: {
   readonly installations: (
@@ -74,6 +76,8 @@ export function UpdatesView(props: {
   }
   const check = () =>
     act(async () => {
+      if (bridge) dataChanged('', 'installation-facts', 'installation-update')
+      const installationCheck = desktopInstallationUpdates()?.check()
       setRevision((value) => value + 1)
       if (!info() && bridge) {
         await initialInfo
@@ -86,6 +90,7 @@ export function UpdatesView(props: {
       const checkManager =
         tools?.ownership === 'owned' && !tools.restartBlockedReason
       const results = await Promise.allSettled([
+        installationCheck,
         bridge?.checkForUpdates?.(),
         checkManager && bridge?.checkForToolsUpdates?.(),
       ])

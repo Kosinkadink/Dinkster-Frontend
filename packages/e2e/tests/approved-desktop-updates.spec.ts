@@ -45,6 +45,190 @@ async function emptyHome(page: Page) {
   return () => plans
 }
 
+for (const launch of ['projects', 'editor'] as const) test(`Desktop discovers installation updates without leaving ${launch}`, async ({ page }, testInfo) => {
+  await emptyHome(page)
+  const root = '/installs/main'
+  const plans: string[] = []
+  const mutations: string[] = []
+  let changed = true
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/supervisor/**', async route => {
+    const url = new URL(route.request().url())
+    if (route.request().method() !== 'GET') mutations.push(url.pathname)
+    if (url.pathname === '/supervisor/status') return route.fulfill({ json: {
+      protocol: 1, role: 'home', homeId: 'desktop-home', state: 'stopped', installations: 2,
+    } })
+    if (url.pathname === '/supervisor/installations') return route.fulfill({ json: { installations: [
+      { root, installationId: 'main', name: 'Main' }, { root: '/installs/git', installationId: 'git', name: 'Development' },
+    ] } })
+    if (url.pathname === '/supervisor/installations/facts') return route.fulfill({ json: {
+      root: url.searchParams.get('root'), current: 1, host: { kind: 'local' },
+      build: { source: url.searchParams.get('root') === root ? 'published' : 'git', version: '1.0', channel: 'stable', label: 'CPU only' },
+    } })
+    if (url.pathname === '/supervisor/installations/update') {
+      plans.push(url.searchParams.get('root')!)
+      await gate
+      return route.fulfill({ json: { activeJob: null, plan: {
+        id: 'metadata-only', root, version: '1.1', channel: 'stable', sourceChannel: 'stable', stale: false, refusal: null,
+        downloadBytes: 200, downgrade: false, restartRequired: true, impact: { projects: [] },
+        choices: changed ? [{ id: 'runtime', kind: 'runtime', name: 'Runtime', selected: true }, { id: 'pack', kind: 'pack', name: 'Sampling', selected: true }] : [],
+        components: [{ kind: 'engine', name: 'Engine', changed, current: { version: '1.0', digest: 'old' }, target: { version: changed ? '1.1' : '1.0', digest: changed ? 'new' : 'old' }, choiceId: 'runtime' }],
+      } } })
+    }
+    return route.fallback()
+  })
+  await page.addInitScript(() => {
+    const context = { id: 'primary', kind: 'primary' }
+    const calls: string[] = []
+    const info = { appVersion: '1.0', automaticChecks: true, automaticDownload: false, automaticInstall: false,
+      update: { state: 'current', detail: '' }, tools: { ownership: 'owned', state: 'bundled', runningVersion: '1.0' } }
+    Reflect.set(window, 'updateTest', { calls, publish: () => {} })
+    Reflect.set(window, 'dinksterDesktop', {
+      locale: async () => 'en', info: async () => info, onInfo: () => () => {},
+      windowContext: async () => context, windowLayout: async () => ({ windows: [context] }), onWindowLayout: () => () => {},
+      takeDeepLinks: async () => [], onDeepLinkPending: () => () => {}, connectionCredentials: async () => ({ custody: false, profiles: [] }),
+      checkForUpdates: async () => { calls.push('app-check') }, checkForToolsUpdates: async () => { calls.push('manager-check') },
+      downloadUpdate: async () => { calls.push('download') }, installUpdate: async () => { calls.push('install') },
+      downloadAndRestartToolsUpdate: async () => { calls.push('manager-install') },
+    })
+  })
+  if (launch === 'editor') await page.addInitScript(() => {
+    const doc = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'restored-updates', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+      view: { graphs: { g0: { nodes: {} } } } }
+    const tabs = JSON.stringify({ v: 1, active: doc.lineage, tabs: [{ title: 'Restored update proof', doc }] })
+    localStorage.setItem('dinkster.person.alice.p.default.openTabs', tabs)
+  })
+  await page.goto(launch === 'editor' ? '/?dinksterProject=default' : '/')
+  if (launch === 'editor') {
+    await expect(page.getByTestId('graph-canvas')).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Restored update proof', exact: true })).toHaveAttribute('aria-selected', 'true')
+  }
+  else await expect(page.getByRole('listbox', { name: 'Projects', exact: true })).toBeVisible()
+  await expect.poll(() => plans).toEqual([root])
+  release()
+  const navigation = page.getByTestId(launch === 'editor' ? 'app-shell-editor' : 'projects-page').getByTestId('updates-navigation')
+  await expect(navigation).toHaveAccessibleName('Updates (2)')
+  await page.screenshot({ path: testInfo.outputPath(`proactive-${launch}-pending.png`) })
+  await navigation.click()
+  const hub = page.getByTestId('projects-page')
+  await hub.getByRole('button', { name: '2 updates available', exact: true }).click()
+  const review = page.getByRole('dialog', { name: 'Review update for Main', exact: true })
+  await expect(review).toBeVisible()
+  await review.getByRole('button', { name: 'Cancel', exact: true }).click()
+  expect(plans).toEqual([root])
+  expect(mutations).toEqual([])
+  expect(await page.evaluate(() => window.updateTest.calls)).toEqual([])
+  changed = false
+  await hub.getByRole('button', { name: 'Check for updates', exact: true }).click()
+  await expect(hub.getByTestId('updates-navigation')).toHaveAccessibleName('Updates')
+  await expect(hub.getByRole('listitem').filter({ hasText: 'Main' })).toContainText('This installation is up to date.')
+  expect(plans).toEqual([root, root])
+  expect(mutations).toEqual([])
+  expect(await page.evaluate(() => window.updateTest.calls)).toEqual(['app-check', 'manager-check'])
+  await page.screenshot({ path: testInfo.outputPath(`proactive-${launch}-current.png`) })
+})
+
+test('a confirmed update badge follows activation before an obsolete re-enable reply finishes', async ({ page }, testInfo) => {
+  await emptyHome(page)
+  const root = '/installs/main'
+  const plans: number[] = []
+  const writes: string[] = []
+  let current = 1
+  await page.route('**/supervisor/**', async route => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/supervisor/status') return route.fulfill({ json: {
+      protocol: 1, role: 'home', homeId: 'retired-scan', state: 'stopped', installations: 1,
+    } })
+    if (url.pathname === '/supervisor/installations') return route.fulfill({ json: {
+      installations: [{ root, installationId: 'main', name: 'Main' }],
+    } })
+    if (url.pathname.endsWith('/facts')) return route.fulfill({ json: { root, current, host: { kind: 'local' },
+      build: { source: 'published', version: '1.0', channel: 'stable', label: 'CPU only' },
+    } })
+    if (url.pathname.endsWith('/update')) {
+      if (route.request().method() === 'POST') {
+        writes.push(route.request().postDataJSON().planId)
+        current = 2
+        return route.fulfill({ json: { id: 'activation', operation: 'update', root, state: 'completed' } })
+      }
+      plans.push(current)
+      return route.fulfill({ json: { activeJob: null, plan: {
+        id: `generation-${current}`, root, version: '1.1', channel: 'stable', sourceChannel: 'stable', stale: false, refusal: null,
+        downloadBytes: 200, downgrade: false, restartRequired: true, impact: { projects: [] },
+        choices: current === 1 ? [{ id: 'runtime', kind: 'runtime', name: 'Runtime', selected: true },
+          { id: 'pack', kind: 'pack', name: 'Sampling', selected: true }] : [],
+        components: [{ kind: 'engine', name: 'Engine', changed: current === 1, choiceId: 'runtime',
+          current: { version: current === 1 ? '1.0' : '1.1', digest: 'old' }, target: { version: '1.1', digest: 'new' } }],
+      } } })
+    }
+    return route.fallback()
+  })
+  await page.addInitScript(() => {
+    let info: DesktopInfo = { appVersion: '1.0', automaticChecks: true, automaticDownload: false, automaticInstall: false,
+      update: { state: 'current', detail: '' }, tools: { ownership: 'owned', state: 'bundled', runningVersion: '1.0' } }
+    const listeners = new Set<(info: DesktopInfo) => void>()
+    const calls: string[] = []
+    const publish = (patch: Partial<DesktopInfo>) => { info = { ...info, ...patch }; for (const listener of listeners) listener(info) }
+    Reflect.set(window, 'updateTest', { calls, publish })
+    const context = { id: 'primary', kind: 'primary' }
+    Reflect.set(window, 'dinksterDesktop', {
+      locale: async () => 'en', info: async () => info,
+      onInfo: (listener: (info: DesktopInfo) => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+      windowContext: async () => context, windowLayout: async () => ({ windows: [context] }), onWindowLayout: () => () => {},
+      takeDeepLinks: async () => [], onDeepLinkPending: () => () => {}, connectionCredentials: async () => ({ custody: false, profiles: [] }),
+      checkForUpdates: async () => { calls.push('app-check') }, checkForToolsUpdates: async () => { calls.push('manager-check') },
+    })
+    const json = Response.prototype.json
+    let reads = 0
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    Reflect.set(window, 'releaseRetiredPlan', release)
+    Response.prototype.json = async function () {
+      const value = await json.call(this)
+      if (new URL(this.url).pathname === '/supervisor/installations/update' && ++reads === 2) {
+        Reflect.set(window, 'retiredPlanDecoded', true)
+        await gate
+      }
+      return value
+    }
+  })
+  await page.goto('/')
+  const hub = page.getByTestId('projects-page')
+  const badge = hub.getByTestId('updates-navigation')
+  await expect(badge).toHaveAccessibleName('Updates (2)')
+  await badge.click()
+  await hub.getByRole('button', { name: '2 updates available', exact: true }).click()
+  const review = page.getByRole('dialog', { name: 'Review update for Main', exact: true })
+  await expect(review).toBeVisible()
+  expect(plans).toEqual([1])
+  await page.evaluate(() => window.updateTest.publish({ automaticChecks: false }))
+  await page.waitForTimeout(1500)
+  await page.evaluate(() => window.updateTest.publish({ automaticChecks: true }))
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, 'retiredPlanDecoded'))).toBe(true)
+  await expect(badge).toHaveAccessibleName('Updates (2)')
+  await review.getByRole('button', { name: 'Download and install', exact: true }).click()
+  await expect(review).not.toBeVisible()
+  const row = hub.getByRole('listitem').filter({ hasText: 'Main' })
+  await expect(row).toContainText('This installation is up to date.')
+  await expect(badge).toHaveAccessibleName('Updates')
+  expect(plans).toEqual([1, 1, 2])
+  expect(writes).toEqual(['generation-1'])
+  await page.screenshot({ path: testInfo.outputPath('current-before-retired-reply.png') })
+  await page.evaluate(() => Reflect.get(window, 'releaseRetiredPlan')())
+  await page.waitForTimeout(500)
+  await expect(row).toContainText('This installation is up to date.')
+  await expect(badge).toHaveAccessibleName('Updates')
+  expect(plans).toEqual([1, 1, 2])
+  await hub.getByRole('button', { name: 'Check for updates', exact: true }).click()
+  await expect.poll(() => plans).toEqual([1, 1, 2, 2])
+  await expect(badge).toHaveAccessibleName('Updates')
+  expect(await page.evaluate(() => window.updateTest.calls)).toEqual(['app-check', 'manager-check'])
+  expect(writes).toEqual(['generation-1'])
+  await page.screenshot({ path: testInfo.outputPath('current-after-retired-reply-and-check.png') })
+})
+
 test('an existing empty project opens without setup and still permits explicitly requested setup', async ({ page }, testInfo) => {
   const plans = await emptyHome(page)
   await page.goto('/?dinksterProject=default')
@@ -158,6 +342,7 @@ test('toolbar and Settings share Updates with metadata-only checks and separate 
   const hub = page.getByTestId('projects-page')
   await expect(hub.getByRole('heading', { name: 'Updates', exact: true })).toBeVisible()
   await expect(hub.getByTestId('updates-navigation')).toHaveAttribute('aria-pressed', 'true')
+  await expect(hub.getByTestId('updates-navigation')).toHaveAccessibleName('Updates (2)')
   await expect(page).toHaveURL(/updates/)
   await hub.getByText('Update preferences', { exact: true }).click()
   const toggle = hub.getByRole('switch', { name: 'Install ready app updates on next startup', exact: true })
@@ -170,8 +355,10 @@ test('toolbar and Settings share Updates with metadata-only checks and separate 
   expect(await page.evaluate(() => window.updateTest.calls)).toEqual(['desktop-check', 'tools-check'])
   await hub.getByRole('button', { name: 'Download', exact: true }).click()
   await expect(hub.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0.25')
+  await expect(hub.getByTestId('updates-navigation')).toHaveAccessibleName('Downloading 25%')
   await page.screenshot({ path: testInfo.outputPath('updates-downloading-dark.png') })
   await page.evaluate(() => window.updateTest.publish({ update: { state: 'ready', version: '1.1.0', detail: '', checkedAt: '2026-12-27T08:00:00Z' }, tools: { ownership: 'owned', state: 'bundled', runningVersion: '2.0.0', version: '2.1.0' } }))
+  await expect(hub.getByTestId('updates-navigation')).toHaveAccessibleName('App restart ready')
   await expect(hub.getByText('Includes installation manager 2.1.0. No separate download is needed.', { exact: true })).toBeVisible()
   await expect(hub.getByRole('button', { name: 'Review', exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('updates-ready-bundled-dark.png') })

@@ -3,6 +3,8 @@ import CircleArrowUp from 'lucide-solid/icons/circle-arrow-up'
 import { ProductButton, ProductWindowAction } from '@dinkster/ui'
 import { desktopBridge, type DesktopInfo } from './desktop-bridge.js'
 import { useAppMessage } from './locale.js'
+import { desktopInstallationUpdates } from './installation-updates.js'
+import { useSignal } from './solid-adapter.js'
 
 export function UpdatesNavigation(props: {
   readonly onOpen: () => void
@@ -11,6 +13,8 @@ export function UpdatesNavigation(props: {
 }) {
   const message = useAppMessage()
   const bridge = desktopBridge()
+  const discovery = desktopInstallationUpdates()
+  const installationCount = discovery ? useSignal(discovery.available) : () => 0
   const [info, setInfo] = createSignal<DesktopInfo>()
   if (bridge?.onInfo) {
     onCleanup(bridge.onInfo(setInfo))
@@ -22,10 +26,17 @@ export function UpdatesNavigation(props: {
       () => {},
     )
   }
-  const label = () =>
-    info()?.update.state === 'ready'
-      ? message('updatesHub.restartReady')
-      : message('updatesHub.title')
+  const label = () => {
+    const update = info()?.update
+    if (update?.state === 'ready') return message('updatesHub.restartReady')
+    if (update?.state === 'downloading' && update.totalBytes) return message('updatesHub.downloading', {
+      percent: Math.round(Math.min(1, (update.downloadedBytes ?? 0) / update.totalBytes) * 100),
+    })
+    const tools = info()?.tools
+    const count = installationCount() + Number(update?.state === 'available')
+      + Number(tools?.ownership === 'owned' && tools.state === 'available')
+    return count ? message('updatesHub.available', { count }) : message('updatesHub.title')
+  }
   return (
     <Show
       when={props.toolbar}

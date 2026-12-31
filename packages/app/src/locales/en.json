@@ -665,6 +665,8 @@
   "desktopUpdate.confirm": "Save changes before restarting?",
   "desktopUpdate.description": "Save changes in all windows and restart to install version {version}. If a save fails, Desktop will stay open.",
   "updatesHub.title": "Updates",
+  "updatesHub.available": "Updates ({count})",
+  "updatesHub.downloading": "Downloading {percent}%",
   "updatesHub.open": "Open Updates",
   "updatesHub.computer": "This computer",
   "updatesHub.host": "Connected host",

@@ -3,6 +3,7 @@ import { DinksterConnection } from '@dinkster/client'
 import { registerAppSettings } from './app-settings.js'
 import { attachConnectionInvalidation } from './data-invalidation.js'
 import { SettingsRegistry } from './settings.js'
+import { desktopInstallationUpdates } from './installation-updates.js'
 
 export interface ShellSession {
   readonly connection: DinksterConnection
@@ -28,6 +29,7 @@ export function createShellSession(options?: {
     registerAppSettings(settings)
   }
   const detachInvalidation = attachConnectionInvalidation(connection)
+  const stopUpdates = desktopInstallationUpdates()?.retain()
   const onStorage = (event: StorageEvent) => {
     settings.refreshFromStorage(event.key)
   }
@@ -37,6 +39,7 @@ export function createShellSession(options?: {
     settings,
     dispose() {
       detachInvalidation()
+      stopUpdates?.()
       globalThis.removeEventListener?.('storage', onStorage)
     },
   }
