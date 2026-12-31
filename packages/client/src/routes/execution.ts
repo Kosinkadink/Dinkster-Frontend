@@ -22,7 +22,7 @@ export class ExecutionRoutes implements RouteMethods<'execution'> {
   }
 
   submitProject(body: Parameters<ExecutionRoutes['submit']>[0]): Promise<Response> {
-    return callRoute(this.transport, 'execution', 'submitProject', { body })
+    return callRoute(this.transport, 'execution', 'submitProject', { body, signal: AbortSignal.timeout(30_000) })
   }
 
   runBrowser(): Promise<Response> {
@@ -44,13 +44,15 @@ export class ExecutionRoutes implements RouteMethods<'execution'> {
   }, tab?: string): Promise<Response> {
     return callRoute(this.transport, 'execution', 'submit', {
       body,
+      signal: AbortSignal.timeout(30_000),
       ...(tab === undefined ? {} : { headers: { 'X-Dinkster-Run-Tab': tab }, redirect: 'error' }),
     })
   }
 
-  job(clientId: string, jobId: string): Promise<Response> {
+  job(clientId: string, jobId: string, signal?: AbortSignal): Promise<Response> {
     return callRoute(this.transport, 'execution', 'job', {
       params: { clientId, jobId },
+      ...(signal ? { signal } : {}),
       expectedStatuses: [404, 410],
     })
   }

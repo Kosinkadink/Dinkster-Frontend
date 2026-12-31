@@ -1212,7 +1212,7 @@ export class WorkflowChecks
         cached.project === project &&
         cached.generation === generation
           ? cached.digest
-          : await backend.connection.uploadAsset(JSON.stringify(document));
+          : await backend.connection.uploadAsset(JSON.stringify(document), AbortSignal.timeout(30_000));
       if (!current()) return undefined;
       if (schemaHash !== undefined)
         this.sourceDocCache.set(tab, {
@@ -1230,7 +1230,41 @@ export class WorkflowChecks
     }
   }
 
+  readonly submissions = createSignal(new Map<string, { tab: Tab; label: string }>());
+
+  // A continuation keeps its tab id. A replacement releases it, and a late
+  // completion from the old session must not clear the new session's guard.
+  async submitOnce(tab: Tab, run: (posting: () => void) => Promise<void>): Promise<void> {
+    const { id } = tab;
+    if (this.submissions.get().has(id)) return;
+    let attempt = { tab, label: "queue.preparing" };
+    this.submissions.update(current => new Map(current).set(id, attempt));
+    const posting = () => {
+      if (this.submissions.get().get(id) !== attempt) return;
+      attempt = { ...attempt, label: "queue.submitting" };
+      this.submissions.update(current => new Map(current).set(id, attempt));
+    };
+    try {
+      await run(posting);
+    } finally {
+      if (this.submissions.get().get(id) === attempt) this.clearSubmission(id);
+    }
+  }
+
+  private clearSubmission(id: string): void {
+    if (!this.submissions.get().has(id)) return;
+    const next = new Map(this.submissions.get());
+    next.delete(id);
+    this.submissions.set(next);
+  }
+
+  sessionContinued(current: Tab, replacement: Tab): void {
+    const attempt = this.submissions.get().get(current.id);
+    if (attempt?.tab === current) attempt.tab = replacement;
+  }
+
   sessionReleased(id: string, tab: Tab): void {
+    if (this.submissions.get().get(id)?.tab === tab) this.clearSubmission(id);
     this.workflowDependenciesWorker.release(id);
     this.forgetTab(tab);
   }

@@ -34,6 +34,7 @@ import { productMotion } from "@dinkster/core";
 import { BrandMark } from "./BrandMark.js";
 import { StatusBar } from "./StatusBar.js";
 import { AppToasts } from "./AppToasts.js";
+import { WorkflowOpening } from "./WorkflowOpening.js";
 import {
   activeLocale,
   asNodeId,
@@ -690,6 +691,7 @@ export function App(props: {
   const browserWindowContext: DesktopWindowContext = { id: "primary", kind: "primary" };
   const windowHost = desktopBridge();
   const machineChanges = useSignal(app.machines.changed);
+  const submissions = useSignal(app.workflowChecks.submissions);
   const native = window.dinksterDesktop;
   if (native && "remoteRuns" in native && native.remoteRuns)
     onCleanup(app.machines.connect(native.remoteRuns));
@@ -717,8 +719,9 @@ export function App(props: {
       readonly backendUrl?: string;
     },
     contextCurrent: () => boolean = () => true,
-  ): Promise<void> => {
-    if (link.projectId !== activeProjectId()) return; // routed by the shell; a mismatch means a stale queue entry
+    signal?: AbortSignal,
+  ): Promise<boolean> => {
+    if (link.projectId !== activeProjectId()) return false;
     const owner =
       link.backendUrl !== undefined
         ? resolveDeepLinkBackend(app.backends.get(), link.backendUrl)
@@ -727,12 +730,12 @@ export function App(props: {
       app.problems.report(GLOBAL_PROBLEMS_OWNER, [
         failureDiagnostic({ key: "action.linkMachine", retryable: false }, "deepLink.backendNotConnected", JSON.stringify([link.backendUrl, link.workflowId])),
       ]);
-      return;
+      return false;
     }
     const opened = await app.openFromLibrary(
-      link.workflowId, owner, contextCurrent,
+      link.workflowId, owner, contextCurrent, undefined, signal,
     );
-    if (!contextCurrent()) return;
+    if (!contextCurrent()) return false;
     if (!opened) {
       app.problems.report(GLOBAL_PROBLEMS_OWNER, [
         failureDiagnostic({ key: "action.linkOpen", retryable: true }, "deepLink.openFailed", JSON.stringify([link.backendUrl, link.workflowId])),
@@ -741,6 +744,7 @@ export function App(props: {
       app.problems.clearAction("deepLink.backendNotConnected", JSON.stringify([link.backendUrl, link.workflowId]));
       app.problems.clearAction("deepLink.openFailed", JSON.stringify([link.backendUrl, link.workflowId]));
     }
+    return opened;
   };
   const workflowView = () =>
     props.shell?.view?.() ?? viewFromUrl(new URL(location.href));
@@ -750,16 +754,6 @@ export function App(props: {
       view.projectId === activeProjectId()
       ? view.workflowId
       : undefined;
-  });
-  createEffect(() => {
-    const workflowId = requestedWorkflow();
-    if (!workflowId) return;
-    const projectId = activeProjectId();
-    void openDeepLink({ projectId, workflowId, backendUrl: "" }, () => {
-      const view = workflowView();
-      return view.kind === "editor" && view.projectId === projectId &&
-        view.workflowId === workflowId;
-    });
   });
   onMount(() => {
     const desktop = desktopBridge();
@@ -4404,9 +4398,11 @@ export function App(props: {
                               }}
                               runTitle={(machineChanges(), app.machines.signedTarget(tab().id)?.saved?.name)}
                               executions={paneWorkflowExecutions()}
+                              submission={submissions().get(tab().id)?.label}
                               missingAssets={paneMissingAssets()}
                               canQueue={
                                 (backendsTick(), machineChanges(),
+                                !submissions().has(tab().id) &&
                                 app.machines.canRun(tab(), app.backendForTab(tab())) &&
                                 !app.isOlderPage(tab()) &&
                                   app.registryForTab(tab()) !== undefined &&
@@ -4668,6 +4664,14 @@ export function App(props: {
             }}
           >
             <ModelReviewDialogs app={app} />
+            <Show when={requestedWorkflow()} keyed>{workflowId => {
+              const projectId = activeProjectId();
+              return <WorkflowOpening open={signal => openDeepLink(
+                { projectId, workflowId, backendUrl: "" },
+                () => !signal.aborted && requestedWorkflow() === workflowId && activeProjectId() === projectId,
+                signal,
+              )} />;
+            }}</Show>
             <MachineSignInDialog session={account} />
             <Show when={pendingClose()} keyed>
               {(pending) => (

@@ -229,8 +229,9 @@ export async function getLibraryRecordApi(
   ctx: DinksterLibraryContext,
   id: string,
   scope: string,
+  signal?: AbortSignal,
 ): Promise<LibraryRecord | undefined> {
-  const res = await new LibraryRecordsRoutes(ctx).get(id, scope);
+  const res = await new LibraryRecordsRoutes(ctx).get(id, scope, signal);
   if (res.status === 404) return undefined;
   if (!res.ok) throw await requestFailure(res);
   const payload: unknown = await res.json();

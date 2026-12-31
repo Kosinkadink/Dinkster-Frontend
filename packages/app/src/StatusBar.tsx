@@ -47,6 +47,7 @@ import { ProductButton } from "./ProductControls.js";
 import { useAppMessage } from "./locale.js";
 import type { PanelIndicator } from "./panels.js";
 import { useSignal } from "./solid-adapter.js";
+import { useWaitSeconds } from "./WorkflowOpening.js";
 import type { SetupStatus } from "./SetupForm.js";
 import { machineStatus } from "./home-recovery.js";
 import { engineMountSettingsRead } from "./engine-reads.js";
@@ -268,6 +269,7 @@ export function StatusBar(props: {
 }) {
   const message = useAppMessage();
   const executions = useSignal(props.app.store.executions);
+  const submissions = useSignal(props.app.workflowChecks.submissions);
   const backends = useSignal(props.app.backends);
   const backendTick = useSignal(props.app.backendsTick);
   const settings = useSignal(props.app.settings.changed);
@@ -346,18 +348,22 @@ export function StatusBar(props: {
         : executionProgress(run().leading!);
     return progress === undefined ? "" : `${Math.round(progress.value * 100)}%`;
   };
+  const submission = createMemo(() => submissions().get(props.tab()?.id ?? ""));
+  const seconds = useWaitSeconds(submission);
   const runTitle = () =>
     props.tab()?.execution !== undefined
       ? message("shell.status.frozen")
       : busy()
         ? props.tab()!.title
-        : message("shell.status.idle");
+        : submission() && seconds() >= 5
+          ? message("queue.waiting", { stage: message(submission()!.label), seconds: seconds() })
+          : message(submission()?.label ?? "shell.status.idle");
   const runLabel = () =>
     message(props.tab()?.execution === undefined
       ? runWords() === "" ? "shell.status.runLabel" : "shell.status.runLabelProgress"
       : runWords() === "" ? "shell.status.runLabelFrozen" : "shell.status.runLabelFrozenProgress", {
       title: String(props.tab()?.title),
-      activity: busy() ? activityLabel() : message("shell.status.noActivity"),
+      activity: busy() ? activityLabel() : message(submission()?.label ?? "shell.status.noActivity"),
       progress: runWords(),
     });
   const libraryPause = () => {

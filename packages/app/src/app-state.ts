@@ -2,7 +2,7 @@ import { importTranslations } from "./import-translations.js"
 import { runApproval } from "./run-approval.js"
 import { blueprintReplacements, planBlueprintReplacements } from "./blueprint-replacements.js"
 import { BlueprintIcon } from "@dinkster/ui"
-import { classifyLibraryChange, PresenceChannel, RequestFailure, routeLabel } from "@dinkster/client"
+import { classifyLibraryChange, matchRoute, PresenceChannel, RequestFailure, routeLabel } from "@dinkster/client"
 import { assetView } from "./asset-content.js"
 import { desktopSaveBridge, type RunDestinationRow } from "./desktop-bridge.js"
 import { pathsOverlap } from "./adjustment-replay.js"
@@ -11978,6 +11978,7 @@ export class AppState {
     owner: string,
     contextCurrent: () => boolean = () => true,
     name?: string,
+    signal?: AbortSignal,
   ): Promise<boolean> {
     const intent = this.beginDocumentOpen();
     const stillWanted = () => intent() && contextCurrent();
@@ -11987,13 +11988,14 @@ export class AppState {
       const record = await backend.connection.getLibraryRecord(
         recordId,
         LIBRARY_SCOPE,
+        signal,
       );
       // Liveness BEFORE payload checks: an empty answer from a retired
       // backend must still report ownerGone, not silently return.
-      if (!this.ownerStillLive(backend)) return false;
+      if (!this.ownerStillLive(backend) || !stillWanted()) return false;
       if (!record) return false;
       name = record.name;
-      const text = await backend.connection.fetchAssetText(record.digest);
+      const text = await backend.connection.fetchAssetText(record.digest, signal);
       if (!this.ownerStillLive(backend) || !stillWanted() || text === undefined)
         return false;
       const prepared = await this.prepareDocumentOpen(
@@ -14417,7 +14419,9 @@ export class AppState {
     if (state === "queued" || state === "running" || state === "completed") {
       this.showTransientStatus(t(row.saved ? "machines.sharedReceipt" : "machines.ownerReceipt", { state: t(`execution.status.${state}`) }));
     } else {
-      this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.remoteRun", state === "unknown" ? "machines.unconfirmed" : "request.runSubmitFailed")]);
+      this.refuseQueue(tab, [state === "unknown"
+        ? appDiagnostic("error", "validation", "submit.unconfirmed", "machines.unconfirmed")
+        : appDiagnostic("error", "validation", "submit.remoteRun", "request.runSubmitFailed")]);
     }
   }
 
@@ -14428,6 +14432,13 @@ export class AppState {
     allHere = false,
   ): Promise<void> {
     if (this.disposed || this.updatePending || isFrozenTab(tab)) return;
+    return this.workflowChecks.submitOnce(tab, posting =>
+      this.queueOnce(tab, scope, requiredRootNodes, allHere, posting));
+  }
+
+  private async queueOnce(
+    tab: Tab, scope: ExecutionScope, requiredRootNodes: readonly string[], allHere: boolean, posting: () => void,
+  ): Promise<void> {
     this.queueRefusal.set(undefined);
     const destination = this.backendForTab(tab);
     const signed = this.machines.signedTarget(tab.id);
@@ -14438,6 +14449,7 @@ export class AppState {
         this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.destinationRequired", "machines.sharedFullOnly")]);
         return;
       }
+      posting();
       return this.queueSigned(tab, signed);
     }
     const project = activeProjectId();
@@ -14636,6 +14648,7 @@ export class AppState {
           return;
         }
         lease.markPosted();
+        posting();
         await this.queueSigned(tab, signed, submission.body);
         return;
       }
@@ -14687,6 +14700,7 @@ export class AppState {
         approvedDocument = doc;
         return true;
       };
+      posting();
       const submitted = await backend.connection.submit(result.artifact, {
         ...(registry.runConsent && backend.id === "local" && !remoteProject ? {
           pairRun: runApproval(backend.connection, this.store, lease.signal, () =>
@@ -14775,6 +14789,12 @@ export class AppState {
       // unless the tab is gone (exact object), in which case there is no
       // session left to own the report.
       if (!this.tabs.get().includes(tab)) return;
+      // Definite rejections return diagnostics; only uncertain submissions throw.
+      const route = e instanceof RequestFailure ? matchRoute(e.method, e.path) : undefined;
+      if (route?.area === "execution" && (route.name === "submit" || route.name === "submitProject")) {
+        this.refuseQueue(tab, [appDiagnostic("error", "validation", "submit.unconfirmed", "queue.unconfirmed")]);
+        return;
+      }
       if (e instanceof AppFailureError) {
         this.refuseQueue(tab, [failureDiagnostic(e.failure, e.failure.key, tab.id)]);
         return;

@@ -6076,6 +6076,22 @@ describe("submit", () => {
     ).toBe(false);
   });
 
+  it.each(["job-fixed", "other-job"].flatMap(jobId => [undefined, 502, 504].map(status => ({ jobId, status }))))(
+    "checks a lost local acknowledgement against the original job: $jobId, $status", async ({ jobId, status }) => {
+    const { conn, requests } = submitHarness(url => {
+      if (url.endsWith("/api/jobs") && status) return jsonResponse(status, {});
+      if (url.endsWith("/api/jobs")) throw new TypeError("connection lost");
+      if (url.endsWith("/api/jobs/cid/job-fixed"))
+        return jsonResponse(200, { clientId: "cid", jobId, state: "queued", jobRef: "original" });
+      return nodesRoute(url);
+    });
+    await conn.fetchSchemas();
+    const submitted = conn.submit(chainArtifact());
+    if (jobId === "job-fixed") await expect(submitted).resolves.toMatchObject({ ok: true, jobRef: "original" });
+    else await expect(submitted).rejects.toMatchObject({ method: "POST", status });
+    expect(requests.filter(request => request.init?.method === "POST")).toHaveLength(1);
+  });
+
   it("recovers a lost guarded acknowledgement by reading the same job without replaying it", async () => {
     const { conn, requests } = submitHarness((url) => {
       if (url.endsWith("/api/project-runs")) throw new TypeError("connection lost");

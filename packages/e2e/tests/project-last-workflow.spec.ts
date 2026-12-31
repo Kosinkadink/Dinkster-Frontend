@@ -415,9 +415,20 @@ test("saved workflow tiles open the clicked record in a cold or existing editor"
       )
       .toBe(name);
   };
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/library/study-0*", async route => {
+    await held;
+    await route.fulfill({ status: 503, json: { error: "unavailable" } });
+  }, { times: 1 });
   await page.goto("/");
   await page.getByRole("option").filter({ hasText: projects[0]!.name }).click();
   await page.getByRole("button", { name: /^Blue study/ }).click();
+  const opening = page.getByRole("dialog", { name: "Open saved workflow" });
+  await expect(opening.getByRole("status")).toBeVisible();
+  release();
+  await opening.getByRole("button", { name: "Retry" }).click();
+  await expect(opening).toBeHidden();
   await assertOpened("Blue study");
   await page.screenshot({ path: testInfo.outputPath("clicked-blue.png") });
   await home(page);

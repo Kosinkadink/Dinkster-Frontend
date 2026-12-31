@@ -213,6 +213,29 @@ it('pressing Queue on an invalid graph shows the Problems summary and opens its 
   expect(root.querySelector('.dinkster-toast-message[data-kind="error"]')).toBeNull()
 })
 
+it('holds Run through admission, including a second queue command, then accepts a deliberate next run', async () => {
+  const { app, backend, queue } = await fixture(true)
+  const tab = app.activeTab()!
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  let jobs = 0
+  vi.spyOn(backend.connection, 'submit').mockImplementation(async () => {
+    const prompt = asPromptId(`run-${++jobs}`)
+    await pending
+    return { ok: true, execution: { connection: backend.id, prompt } }
+  })
+  queue.click()
+  expect(queue.disabled).toBe(true)
+  await vi.waitFor(() => expect(queue.textContent).toContain('Submitting'))
+  const repeat = app.queue(tab)
+  release()
+  await repeat
+  await vi.waitFor(() => expect(queue.disabled).toBe(false))
+  expect(app.executionsForTab(tab)).toHaveLength(1)
+  queue.click()
+  await vi.waitFor(() => expect(app.executionsForTab(tab)).toHaveLength(2))
+})
+
 it('queues a clean graph and shows only reported node counts in its finished run details', async () => {
   const { app, backend, root, queue } = (await fixture(true))
   app.problems.report(GLOBAL_PROBLEMS_OWNER, [diag('warning', 'validation', 'advisory', 'Not a queue blocker')])

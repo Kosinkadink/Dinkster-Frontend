@@ -26,10 +26,11 @@ export function AppToasts(props: {
   const refusal = createMemo((): ProductToastItem | undefined => {
     const tab = props.tab()
     const summary = props.problems()
+    const uncertain = problems().find(problem => problem.owner === tab?.id && problem.code === 'submit.unconfirmed')
     return tab === undefined || queueRefusal() !== tab || summary === undefined ? undefined : {
       id: `refusal:${tab.id}`,
-      message: message('problems.queueRefused'),
-      detail: problems().find((problem) => problem.owner === tab.id &&
+      message: message(uncertain ? 'runs.status.unconfirmed' : 'problems.queueRefused'),
+      detail: uncertain?.message ?? problems().find((problem) => problem.owner === tab.id &&
         ['submit.homeUnavailable', 'submit.environmentChanged', 'submit.targetRequired', 'submit.approvalChanged'].includes(problem.code))?.message
         ?? message('shell.status.problemCount', { count: summary.count }),
       tone: 'error',
