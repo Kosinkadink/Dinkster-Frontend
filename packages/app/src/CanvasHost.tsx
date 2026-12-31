@@ -57,7 +57,7 @@ import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemP
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from "./problem-box.js"
 import { NodeProblemBox } from "./NodeProblemBox.js"
 import { wireDescription } from "./wire-description.js"
-import { BlueprintBodyCache, blueprintFailureDiagnostic, fetchSavedBlueprintBody, insertBlueprintIntoTab, listSavedBlueprints, type SavedBlueprint } from "./blueprints.js"
+import { BlueprintBodyCache, blueprintFailureDiagnostic, blueprintSchema, fetchSavedBlueprintBody, insertBlueprintIntoTab, listSavedBlueprints, type SavedBlueprint } from "./blueprints.js"
 import { blueprintSignature, placementKey, savedSource, workflowEntries, workflowPlacement } from "./blueprint-search.js"
 import { blueprintReplacements } from "./blueprint-replacements.js"
 import { pasteClipboardIntoTab } from "./clipboard-paste.js"
@@ -2566,7 +2566,7 @@ export function CanvasHost(props: {
       const body = saved.document;
       const schema =
         body !== undefined && reg
-          ? documentResolver(body, reg.resolve)(`#${body.root}`)
+          ? blueprintSchema(body, reg.resolve)
           : undefined;
       entries.push({
         type: `blueprint:saved/${saved.record.id}`,
@@ -7104,10 +7104,10 @@ export function CanvasHost(props: {
         void flattenSelectedSubgraph(true);
       },
       saveBlueprint: (_params, m) => {
-        const { graphId, nodeIds } = lifecycleSelection();
+        const { graphId, nodeIds, instancePath } = lifecycleSelection();
         const nodeId = nodeIds[0];
         if (nodeId !== undefined)
-          void props.app.saveSubgraphAsBlueprint(m.tab.id, graphId, nodeId);
+          void props.app.saveSubgraphAsBlueprint(m.tab.id, graphId, nodeId, instancePath);
       },
       openPalette: (_params, m) => openPaletteAt(m.worldX, m.worldY),
       replaceSelection: (params, m) => {
@@ -7485,6 +7485,7 @@ export function CanvasHost(props: {
                 ),
           graphId,
           navigationGraphId,
+          instancePath: frame?.frame?.instancePath ?? viewInstancePath(tab) ?? [],
           position: { x: Math.round(p.worldX), y: Math.round(p.worldY) },
           tabStillOpen: () => props.app.tabs.get().includes(tab),
           currentGraphId: () => currentGraphId(tab),

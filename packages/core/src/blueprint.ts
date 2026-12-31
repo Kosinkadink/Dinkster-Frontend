@@ -16,9 +16,11 @@
  */
 
 import { diag, type Diagnostic } from './diagnostics.js'
-import { boundaryItems, FORMAT_VERSION, type GraphDef, type GraphViewState, type Json, type WorkflowDocument } from './format/document.js'
-import type { GraphDefId, LineageId } from './ids.js'
+import { boundaryItems, FORMAT_VERSION, regionContractShapeProblems, type GraphDef, type GraphViewState, type Json, type RegionContract, type WorkflowDocument } from './format/document.js'
+import { asNodeId, occurrenceKey, type GraphDefId, type LineageId } from './ids.js'
 import { subgraphDefIdOf } from './invariants.js'
+
+const repeatKey = 'dinkster.blueprintRepeat'
 
 /** The definition ids `rootId` reaches through '#<id>' node types, root first. */
 function definitionCone(graphs: Readonly<Record<string, GraphDef>>, rootId: string): string[] {
@@ -47,15 +49,16 @@ function definitionCone(graphs: Readonly<Record<string, GraphDef>>, rootId: stri
  *
  * The values set on the node itself become the blueprint's starting values:
  * each promoted input's value is written into the inner field it is bound
- * to, which is where a placed subgraph reads its default from. Occurrence-
- * local link overlays belong to the source document's linked copies and are
- * not carried.
+ * to, which is where a placed subgraph reads its default from. Repeat owns
+ * its contract and index/until wires outside the definition. Keep these on
+ * the blueprint document so they never become shared definition settings.
  */
 export function blueprintFromSubgraph(
   source: WorkflowDocument,
   graphId: string,
   nodeId: string,
   lineage: LineageId,
+  instancePath: readonly string[] = [],
 ): { readonly ok: true; readonly document: WorkflowDocument } | BlueprintRejection {
   const node = source.graphs[graphId]?.nodes[nodeId]
   const rootId = node === undefined ? undefined : subgraphDefIdOf(node.type)
@@ -89,6 +92,22 @@ export function blueprintFromSubgraph(
     }
   }
   graphs[rootId] = { ...rootDef, nodes: innerNodes }
+  const region = node.region
+  const count = region?.countPort === undefined ? undefined : node.values[region.countPort]
+  const topology = region && source.occurrenceTopologies?.[occurrenceKey({ instancePath: instancePath.map(asNodeId), node: node.id })]
+  let wiring: Json | undefined
+  if (topology?.bodyGraph === rootId) {
+    // Boundary routes and projected suppressions identify the old parent.
+    const links = Object.fromEntries(Object.entries(topology.links).filter(([, link]) =>
+      link.from.kind === 'body' && link.to.kind === 'body'))
+    const suppressed = topology.suppressedDeliveries?.filter(item => item.kind !== 'projectedLeg')
+    if (Object.keys(links).length) wiring = {
+      links, nextOrdinal: topology.nextOrdinal,
+      ...(topology.actorCursors && { actorCursors: topology.actorCursors }),
+      ...(topology.reroutes && { reroutes: topology.reroutes }),
+      ...(suppressed?.length && { suppressedDeliveries: suppressed }),
+    } as unknown as Json
+  }
   return {
     ok: true,
     document: {
@@ -98,6 +117,8 @@ export function blueprintFromSubgraph(
       root: rootId as GraphDefId,
       graphs,
       view: { graphs: view },
+      ...(region && { ext: { [repeatKey]: { region: region as unknown as Json,
+        ...(count !== undefined && { count }), ...(wiring && { wiring }) } } }),
       ...(source.environment !== undefined ? { environment: source.environment } : {}),
       meta: { title: rootDef.name },
     },
@@ -112,11 +133,18 @@ export interface BlueprintMaterialization {
   readonly view: Readonly<Record<string, GraphViewState>>
   /** The fresh id of the instantiable root definition. */
   readonly rootId: string
+  readonly repeat?: { readonly region: RegionContract; readonly count?: Json; readonly wiring?: Json }
 }
 
 export interface BlueprintRejection {
   readonly ok: false
   readonly diagnostics: readonly Diagnostic[]
+}
+
+/** An absent contract is an ordinary blueprint; a malformed one cannot be placed. */
+export function blueprintRepeat(body: WorkflowDocument): BlueprintMaterialization['repeat'] | null {
+  const repeat = body.ext?.[repeatKey] as BlueprintMaterialization['repeat']
+  return repeat !== undefined && regionContractShapeProblems(repeat?.region).length ? null : repeat
 }
 
 /**
@@ -182,5 +210,9 @@ export function materializeBlueprint(
     if (gv !== undefined) view[newId] = gv
   }
 
-  return { ok: true, graphs, view, rootId: rename.get(blueprint.root)! }
+  const repeat = blueprintRepeat(blueprint)
+  if (repeat === null) {
+    return { ok: false, diagnostics: [diag('error', 'import', 'blueprint.invalidRepeat', 'Invalid blueprint repeat contract')] }
+  }
+  return { ok: true, graphs, view, rootId: rename.get(blueprint.root)!, ...(repeat && { repeat }) }
 }

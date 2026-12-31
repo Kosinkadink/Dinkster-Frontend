@@ -13,6 +13,8 @@ import { DinksterConnection } from '@dinkster/client'
 import { asConnectionId, asNodeId, asPortId, boundaryOf } from '@dinkster/core'
 import { blueprintSignature, packSource, placeBlueprint, savedSource, workflowEntries, workflowPlacement } from '../src/blueprint-search.js'
 import {
+  asLineageId,
+  blueprintFromSubgraph,
   coreCommandRegistry,
   createLocalSession,
   DocumentStore,
@@ -237,6 +239,43 @@ const invocationsOf = (inv: CommandInvocation): readonly CommandInvocation[] =>
   (inv.params as unknown as { invocations: readonly CommandInvocation[] }).invocations
 
 describe('insertBlueprintIntoTab', () => {
+  it.each(['count', 'cross', 'broadcast', 'zip'])('round trips independent Repeat placements: %s', async mode => {
+    const region = { kind: 'repeat', statePorts: ['seed'], cachePolicy: 'rerun', executionTarget: 'local',
+      outputRoles: { next: { kind: 'state', statePort: 'seed' }, results: { kind: 'flatten' }, end: { kind: 'last' } },
+      ...(mode === 'count' ? { countPort: '$times' } : { elementPorts: ['a', 'b'], binding: mode }) }
+    const pin = (node: string, port: string) => ({ kind: 'body', endpoint: { node, port } })
+    const links = {
+      l0: { id: 'l0', from: pin('$region', 'index'), to: pin('n0', 'index') },
+      l1: { id: 'l1', from: pin('n0', 'stop'), to: pin('$region', 'until') },
+    }
+    const source = loadDocument({ ...targetJson, graphs: {
+      g0: { ...targetJson.graphs.g0, nodes: {
+        loop: { id: 'loop', type: '#body', region, values: { ...(mode === 'count' && { $times: 7 }), unrelated: 42 } },
+        outside: { id: 'outside', type: 'Source', values: {} },
+      }, links: { l0: { id: 'l0', from: { node: 'outside', port: 'out' }, to: { node: 'loop', port: 'seed' } } } },
+      body: { ...validBody.graphs.g0, id: 'body', boundary: { body: ['seed', 'a', 'b', 'next', 'results', 'end'].map((id, i) =>
+        ({ kind: i < 3 ? 'input' : 'output', id, binds: { kind: 'port', node: 'n0', port: id } })) } },
+    }, occurrenceTopologies: { loop: { owner: { instancePath: [], node: 'loop' }, bodyGraph: 'body', nextOrdinal: 2, links } } })
+    if (!source.document) throw Error(JSON.stringify(source.diagnostics))
+    const saved = blueprintFromSubgraph(source.document, 'g0', 'loop', asLineageId('bp'))
+    if (!saved.ok) throw Error(JSON.stringify(saved.diagnostics))
+    const bytes = JSON.stringify(saved.document)
+    expect(bytes).not.toContain('outside')
+    const body = loadDocument(JSON.parse(bytes)).document!
+    const store = createLocalSession(target, coreCommandRegistry())
+    const { deps, inserted } = makeDeps({ loadBody: async () => body, doc: () => store.doc,
+      predictedNodeId: () => store.predictedNodeId('g0'), dispatch: inv => store.dispatch(inv).ok })
+    for (let i = 0; i < 2; i++) expect(await insertBlueprintIntoTab(deps)).toBe('inserted')
+    const reopened = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
+    const nodes = inserted.map(id => reopened.graphs.g0!.nodes[id]!)
+    expect(nodes[0]!.type).not.toBe(nodes[1]!.type)
+    for (const node of nodes) {
+      expect(node.region).toEqual(region)
+      expect(node.values).toEqual(mode === 'count' ? { $times: 7 } : {})
+      expect(reopened.occurrenceTopologies?.[node.id]).toMatchObject({ owner: { node: node.id }, bodyGraph: node.type.slice(1), links })
+    }
+  })
+
   it('fills only promoted settings on a new pack instance in the link-drop batch', async () => {
     const body = loadDocument({ ...validBody, graphs: { g0: { ...validBody.graphs.g0, boundary: { body: [
       { kind: 'input', id: 'model', binds: { kind: 'port', node: 'n0', port: 'model' } },

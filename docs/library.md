@@ -11,6 +11,11 @@ server-side ranking and cursor semantics.
 In shared grid views, selected metadata and actions stay below the preview
 inside their tile rather than wrapping into a second column.
 
+**Save as blueprint** on a Repeat node keeps its count or list binding,
+input roles, output aggregation, carry pairs, and internal index and until
+wires. Each placement starts with those settings and can be edited separately.
+Reconnect inputs from outside the loop in the destination workflow.
+
 Packs and Workflows use the Library content language. Rows expose
 readable names and badges without hiding exact identifiers or provenance.
 Selecting a row reveals its complete metadata and explicit actions in a detail

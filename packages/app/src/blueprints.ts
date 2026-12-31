@@ -16,6 +16,8 @@
  */
 
 import {
+  blueprintRepeat,
+  deriveBoundarySchema,
   initialValuesOf,
   documentResolver,
   loadDocument,
@@ -24,6 +26,7 @@ import {
   type Json,
   type NodeSchema,
   type PackBlueprintDescriptor,
+  type SchemaResolver,
   type WorkflowDocument,
 } from '@dinkster/core'
 import type { BlueprintFailure, DinksterConnection, LibraryRecord } from '@dinkster/client'
@@ -83,6 +86,13 @@ export class BlueprintBodyCache {
   }
 }
 
+export function blueprintSchema(body: WorkflowDocument, base: SchemaResolver): NodeSchema | undefined {
+  const repeat = blueprintRepeat(body)
+  const root = body.graphs[body.root]
+  if (!root || repeat === null) return undefined
+  return deriveBoundarySchema(root, documentResolver(body, base), repeat?.region).schema
+}
+
 /**
  * Outcome of a delayed blueprint insertion. Everything except 'inserted'
  * commits NOTHING. 'no-body' and 'materialize-failed' are user-visible
@@ -123,6 +133,7 @@ export const insertBlueprintIntoTab = async (p: {
   readonly loadBody: () => Promise<WorkflowDocument | undefined>
   /** Graph the gesture happened in, captured BEFORE the fetch. */
   readonly graphId: string
+  readonly instancePath?: readonly string[]
   /** Visible graph owning navigation when the destination is an inline body. */
   readonly navigationGraphId?: string
   /** Insertion position in that graph's world coordinates (pre-rounded). */
@@ -178,9 +189,10 @@ export const insertBlueprintIntoTab = async (p: {
   if (!m.ok) return 'materialize-failed'
   // Resolve in the blueprint's namespace before importing its fresh definitions.
   const resolveType = p.resolveType()
-  const resolve = resolveType ? documentResolver(body, resolveType) : () => undefined
-  const schema = resolve(`#${body.root}`)
+  const schema = resolveType && blueprintSchema(body, resolveType)
   const values = schema ? (initialValuesOf(schema) as Record<string, Json>) : {}
+  const repeat = m.repeat
+  if (repeat?.region.countPort !== undefined && repeat.count !== undefined) values[repeat.region.countPort] = repeat.count
   const replaced = p.packBlueprint?.descriptor.replaces
   const declaration = replaced && resolveType?.(replaced)
   const profileType = declaration && declaration.pack === p.packBlueprint?.packId &&
@@ -201,6 +213,8 @@ export const insertBlueprintIntoTab = async (p: {
           params: {
             graphId: p.graphId,
             type: `#${m.rootId}`,
+            ...(repeat && { region: repeat.region }),
+            ...(repeat?.wiring && { repeatWiring: repeat.wiring, instancePath: p.instancePath ?? [] }),
             ...(profileType ? { profileType } : {}),
             position: { x: p.position.x, y: p.position.y },
             values,
