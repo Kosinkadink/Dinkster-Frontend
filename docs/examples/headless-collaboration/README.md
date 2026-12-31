@@ -17,22 +17,26 @@ toolchain. The client uses Node's built-in `fetch` and `WebSocket` implementatio
 
 ## Run against a local stack
 
-Start a Dinkster backend and the frontend app, share a workflow from the browser,
-then run from the repository root after `pnpm install`:
+Follow [Run from source](../../../README.md#run-from-source), including the
+frozen install. Share a disposable workflow containing a node from the browser.
+The demo edits the session. From the frontend root, replace `SESSION_ID` with
+its ID and adjust the engine origin if you changed the default port:
 
 ```sh
 pnpm --filter @dinkster/headless-demo start -- \
-  --base-url http://127.0.0.1:8791 \
-  --list
+  --base-url http://127.0.0.1:3639 \
+  --session SESSION_ID
 ```
 
-The client joins the first session in the app's `shared` scope, performs the
+The client joins the selected session, performs the
 edits with short pauses, waits for acknowledgements, and leaves. Leaving does
 not end the server session.
 
 ## Flags
 
 - `--base-url URL` is required and names the Dinkster backend.
+- `--token TOKEN` supplies an agent delegation when required. Prefer setting
+  `DINKSTER_AGENT_TOKEN` privately to keep it out of shell history.
 - `--session ID` joins a specific session.
 - `--list` joins the first session in the `shared` scope.
 - `--create` creates and joins a session containing an empty workflow.

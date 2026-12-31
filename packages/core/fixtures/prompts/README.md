@@ -1,10 +1,11 @@
 # Prompt (compile output) golden fixtures
 
-Each `<name>.expected.json` is the prompt the compiler must emit for
-`../workflows/<name>.json` under a full ExecutionScope. Both expected prompts
-in this directory were submitted to a real ComfyUI server and executed
-successfully (HTTP 200, `execution_success`), including the occurrence-key
-node ids - so every rule below is grounded, not guessed.
+Each `<name>.expected.json` records the ComfyUI prompt for
+`../workflows/<name>.json` under a full ExecutionScope. The
+[compiler tests](../../test/compile.test.ts) check `outputIds` separately
+before comparing the remaining fields. Both examples ran successfully on
+ComfyUI (HTTP 200, `execution_success`). These are historical compatibility
+fixtures, not native Dinkster job requests.
 
 Compile contract rules pinned by these fixtures:
 
@@ -14,8 +15,7 @@ Compile contract rules pinned by these fixtures:
    The separator is `.` (segments percent-escape `.`, `/`, `[`, `]`, `$`)
    because the Dinkster backend bans `/`, `[` and `]` in document node ids -
    they belong to its runtime iteration-path grammar (`outer[0]/inner[2]/n`).
-   The current server accepts these ids verbatim (verified with the earlier
-   `/`-separated form; node ids are opaque strings to ComfyUI). Provenance maps
+   The original ComfyUI run used `/` as the separator. Provenance maps
    stay explicit anyway because lowering may synthesize nodes (bypass
    passthroughs, net expansion).
 2. **Widget values are keyed by schema input id** - never positional.
@@ -26,5 +26,4 @@ Compile contract rules pinned by these fixtures:
    bound inner port; instance values for PROMOTED widgets override the inner
    node's stored value (`color: 123` beats the inner `0`).
 5. Nodes outside the execution scope, muted nodes, and structural constructs
-   (nets, reroutes) never appear in the prompt (covered by later fixtures
-   once the compiler exists).
+   (nets, reroutes) never appear in the prompt.
