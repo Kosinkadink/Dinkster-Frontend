@@ -146,6 +146,72 @@ afterEach(() => {
 
 describe('default backend', () => {
 
+  it('waits only for explicit catalog startup before checking or submitting a saved workflow once', async () => {
+    const raw = { 3: { class_type: 'comfy.EmptyImage', inputs: { width: 17, height: 11, batch_size: 1, color: 0 } },
+      5: { class_type: 'comfy.PreviewImage', inputs: { images: ['3', 0] } } }
+    const starting = () => Response.json({ error: 'engine-not-ready', state: 'starting' }, { status: 503 })
+    const composing = () => Response.json({ ...nodesPayload, nodes: {}, composing: true })
+    const ready = () => Response.json(nodesPayload)
+    const cases = [
+      { name: 'listener and revalidation startup', catalogs: [starting, composing, ready, starting, composing, ready], reads: 6 },
+      { name: 'slow managed startup', catalogs: [...Array.from({ length: 180 }, () => starting), composing, ready], reads: 183, advance: 46_000 },
+      { name: 'ready check', catalogs: [ready], reads: 2, action: 'check' as const },
+      ...['failed', 'stopped', 'unknown'].map(state => ({ name: state,
+        catalogs: [() => Response.json({ error: 'engine-not-ready', state }, { status: 503 })], reads: 1, error: `state: ${state}` })),
+      { name: 'plain 503', catalogs: [() => Response.json({ error: 'unavailable' }, { status: 503 })], reads: 1, error: '503' },
+      { name: 'authorization', catalogs: [() => Response.json({ error: 'forbidden' }, { status: 403 })], reads: 1, error: '403' },
+      { name: 'network', catalogs: [() => { throw new TypeError('offline') }], reads: 1, error: 'no answer' },
+      { name: 'malformed', catalogs: [() => new Response('{')], reads: 1, error: 'JSON' },
+      { name: 'incompatible', catalogs: [() => Response.json({ ...nodesPayload, dinkster: { schemaWire: 4 } })], reads: 1, error: 'wire version' },
+      { name: 'startup bound', catalogs: [starting], error: 'did not finish starting within 10 minutes', waitUntil: 599_999, advance: 2 },
+      { name: 'pending read after startup', catalogs: [starting, () => new Promise<Response>(() => {})], reads: 2, error: 'request timed out after 30 seconds' },
+      { name: 'cancel startup', catalogs: [starting], reads: 1, cancel: true, error: 'AbortError' },
+      { name: 'cancel pending read', catalogs: [() => new Promise<Response>(() => {})], reads: 1, cancel: true, error: 'AbortError' },
+      { name: 'submitted refusal', catalogs: [ready], reads: 2, refused: true },
+    ]
+    vi.useFakeTimers()
+    try {
+      for (const scenario of cases) {
+        let reads = 0, posts = 0, checks = 0
+        const connection = new DinksterConnection({ id: app.connection.id, baseUrl: 'https://engine', clientId: 'cli',
+          project: 'film', jobIdFactory: () => 'once', fetchFn: async (url, init) => {
+            const path = new URL(url).pathname
+            if (path === '/api/nodes') return scenario.catalogs[Math.min(reads++, scenario.catalogs.length - 1)]!()
+            if (path === '/api/workflows/check') { checks++; return Response.json({ checked: true }) }
+            if (path === '/api/jobs') {
+              posts++
+              return 'refused' in scenario ? starting() : Response.json({ jobRef: 'run' }, { status: 202 })
+            }
+            if (path === '/api/jobs/cli/once') return Response.json({ clientId: 'cli', jobId: 'once', jobRef: 'run', state: 'completed' })
+            throw new Error(`${init?.method} ${url}`)
+          } })
+        let settled = false
+        const outcome = savedWorkflow(connection, raw, { kind: 'full' }, scenario.name, 'action' in scenario ? scenario.action : 'run', 'once')
+          .then(result => ({ result, error: '' }), error => ({ result: undefined, error: String(error) }))
+          .finally(() => { settled = true })
+        if ('cancel' in scenario) setTimeout(() => connection.disconnect(), 125)
+        if ('waitUntil' in scenario) {
+          await vi.advanceTimersByTimeAsync(scenario.waitUntil)
+          expect(settled, scenario.name).toBe(false)
+          expect(posts + checks, scenario.name).toBe(0)
+        }
+        await vi.advanceTimersByTimeAsync('advance' in scenario ? scenario.advance : 31_000)
+        const result = await outcome
+        if ('error' in scenario) {
+          expect(result.error, scenario.name).toContain(scenario.error)
+          expect(posts + checks, scenario.name).toBe(0)
+        } else {
+          expect(result.error, scenario.name).toBe('')
+          expect(result.result, scenario.name).toMatchObject({ ok: !('refused' in scenario) })
+          expect(posts, scenario.name).toBe('action' in scenario ? 0 : 1)
+          expect(checks, scenario.name).toBe('action' in scenario ? 1 : 0)
+        }
+        if ('reads' in scenario) expect(reads, scenario.name).toBe(scenario.reads)
+        connection.disconnect()
+      }
+    } finally { vi.useRealTimers() }
+  })
+
   it('sends the GUI subgraph request for a saved file and recovers a lost acceptance without reposting', async () => {
     const raw = JSON.parse(readFileSync(join(root, 'fixtures/workflows/exec-subgraph.json'), 'utf8'))
     raw.graphs.g1.nodes.n0.type = 'comfy.EmptyImage'
@@ -157,7 +223,7 @@ describe('default backend', () => {
     const connection = new DinksterConnection({ id: app.connection.id, clientId: 'cli', jobIdFactory: () => 'once',
       baseUrl: 'https://engine', project: 'film', fetchFn: async (url, init) => {
         const path = new URL(url).pathname
-        if (path === '/api/nodes') return Response.json(stale ? { ...nodesPayload, epoch: 3 } : nodesPayload)
+        if (path === '/api/nodes') return Response.json(stale ? { ...nodesPayload, epoch: 3 } : nodesPayload, { headers: { ETag: 'nodes-v2' } })
         if (path === '/api/jobs' || path === '/api/workflows/check') {
           requests.push(JSON.parse(String(init?.body)))
           if (path.endsWith('/check')) return Response.json({ checked: true })
@@ -180,7 +246,7 @@ describe('default backend', () => {
     expect(raw).toEqual(original)
     const fetchSchemas = connection.fetchSchemas.bind(connection)
     vi.spyOn(connection, 'fetchSchemas').mockImplementation(options => {
-      stale = !!options
+      stale = options?.ifNoneMatch !== undefined
       return fetchSchemas(options)
     })
     expect(await savedWorkflow(connection, raw, scope, 'Example', 'run', 'once')).toMatchObject({

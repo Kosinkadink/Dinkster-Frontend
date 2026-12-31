@@ -891,10 +891,13 @@ export class DinksterConnection {
   async fetchSchemas(options?: {
     readonly ifNoneMatch?: string | undefined;
     readonly cached?: SchemaRegistry | undefined;
+    readonly signal?: AbortSignal | undefined;
   }): Promise<SchemaRegistry> {
     const generation = ++this.schemaRequestGeneration;
-    const promise = requestWithDeadline((signal) =>
-      this.fetchSchemasPass(generation, signal, 3, false, options),
+    const promise = requestWithDeadline(
+      (signal) => this.fetchSchemasPass(generation, signal, 3, false, options),
+      undefined,
+      options?.signal,
     );
     this.newestSchemaFetch = { generation, promise };
     // A superseded invocation must hand back the registry the connection
