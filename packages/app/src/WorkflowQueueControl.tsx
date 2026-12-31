@@ -33,6 +33,7 @@ export function WorkflowQueueControl(props: {
   readonly runTitle?: string | undefined
   readonly executions: readonly ExecutionState[]
   readonly canQueue: boolean
+  readonly submission?: string | undefined
   readonly missingAssets?: { readonly files: number; readonly models: number; readonly open: () => void } | undefined
   /** Why Run is off, shown as its tooltip in place of the action and shortcut. */
   readonly blockedReason?: string | undefined
@@ -56,13 +57,13 @@ export function WorkflowQueueControl(props: {
       intent="add"
       icon={Play}
       data-testid="queue-button"
-      aria-label={message('queue.runNamed', { title: props.runTitle ?? props.owner.title })}
-      data-tooltip-label={props.blockedReason ?? message('command.workflow.queue')}
-      data-tooltip-shortcut={props.blockedReason === undefined ? 'Ctrl+Enter' : undefined}
+      aria-label={props.submission ? message(props.submission) : message('queue.runNamed', { title: props.runTitle ?? props.owner.title })}
+      data-tooltip-label={props.submission ? message(props.submission) : props.blockedReason ?? message('command.workflow.queue')}
+      data-tooltip-shortcut={!props.submission && props.blockedReason === undefined ? 'Ctrl+Enter' : undefined}
       disabled={!props.canQueue}
       onClick={() => onQueue()()}
     >
-      {message('appView.queue')}
+      {message(props.submission ?? 'appView.queue')}
     </ProductButton>}</Show>
   const runControl = children(() => props.runControl?.(runButton) ?? runButton())
   const [open, setOpen] = createSolidSignal(false)
@@ -85,7 +86,7 @@ export function WorkflowQueueControl(props: {
     return [
       ...(running > 0 ? [`${running} running`] : []),
       ...(waiting > 0 ? [`${waiting} queued`] : []),
-    ].join(', ') || message('queue.noActiveJobs')
+    ].join(', ') || message(props.submission ?? 'queue.noActiveJobs')
   }
   const rows = () => runOrder(props.executions)
 

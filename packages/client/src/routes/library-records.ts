@@ -28,10 +28,11 @@ export class LibraryRecordsRoutes implements RouteMethods<'libraryRecords'> {
     })
   }
 
-  get(recordId: string, scope: string): Promise<Response> {
+  get(recordId: string, scope: string, signal?: AbortSignal): Promise<Response> {
     return callRoute(this.transport, 'libraryRecords', 'get', {
       params: { recordId },
       query: { scope },
+      ...(signal ? { signal } : {}),
       expectedStatuses: [404],
     })
   }

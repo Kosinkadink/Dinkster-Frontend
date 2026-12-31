@@ -1581,11 +1581,24 @@ export class DinksterConnection {
         }
       } catch (error) {
         // A lost acknowledgement is not permission to enqueue a second run.
-        if (options?.remoteProject && error instanceof RequestFailure && error.status === undefined) {
+        // Browser approval owns its conditional cancellation and must never
+        // be bypassed by treating a pending approval as an admitted run.
+        if (!prepared.identityOrigin && error instanceof RequestFailure &&
+          (error.status === undefined || error.status === 502 || error.status === 504)) {
           principal.throwIfAborted();
-          const recovered = await this.api.execution.job(body.clientId, jobId);
-          if (!recovered.ok) throw error;
-          res = recovered;
+          const job = await requestWithDeadline(async signal => {
+            const response = await this.api.execution.job(body.clientId, jobId, signal);
+            if (!response.ok) return undefined;
+            return this.decodeJobRecord(await response.json(), jobId);
+          }, undefined, principal).catch(() => undefined);
+          principal.throwIfAborted();
+          if (!job) throw error;
+          this.replayJob(jobId, job);
+          return {
+            ok: true, execution: this.executionFor(jobId),
+            ...(typeof job.jobRef === "string" ? { jobRef: job.jobRef } : {}),
+            ...(job.submittedBy ? { submittedBy: job.submittedBy } : {}),
+          };
         } else {
           if (!(error instanceof RequestFailure) || error.status === undefined)
             throw error;
@@ -2704,9 +2717,10 @@ export class DinksterConnection {
   }
 
   /** Fetch asset bytes as text; undefined when not held (or no library). */
-  async fetchAssetText(digest: string): Promise<string | undefined> {
-    const signal = this.assetAuthority.observe(digest).get()?.controller.signal;
-    if (!signal || signal.aborted) return undefined;
+  async fetchAssetText(digest: string, caller?: AbortSignal): Promise<string | undefined> {
+    const authority = this.assetAuthority.observe(digest).get()?.controller.signal;
+    if (!authority || authority.aborted) return undefined;
+    const signal = caller ? AbortSignal.any([authority, caller]) : authority;
     const res = await this.api.assets.bytes(digest, { signal });
     if (res.status === 404 || res.status === 410) return undefined;
     if (!res.ok) throw await requestFailure(res);
@@ -3921,8 +3935,9 @@ export class DinksterConnection {
   getLibraryRecord(
     id: string,
     scope: string,
+    signal?: AbortSignal,
   ): Promise<LibraryRecord | undefined> {
-    return getLibraryRecordApi(this.libraryContext(), id, scope);
+    return getLibraryRecordApi(this.libraryContext(), id, scope, signal);
   }
 
   createLibraryRecord(args: {
