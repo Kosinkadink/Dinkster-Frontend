@@ -46,6 +46,7 @@ import { setupJobActive, type SetupJob } from '../setup-job.js'
 import { isLibraryPauseErrorText } from '../home-recovery.js'
 import { desktopBridge } from '../desktop-bridge.js'
 import { windowBarPlatform } from '../ShellChrome.js'
+import { installationUpdateRead } from '../installation-updates.js'
 import { WslModelCopy } from '../wsl-job.js'
 import ArchiveRestore from 'lucide-solid/icons/archive-restore'
 import CircleArrowUp from 'lucide-solid/icons/circle-arrow-up'
@@ -237,7 +238,7 @@ function InstallationSoftware(props: {
   })
   createEffect(() => {
     if (!page.pending() && !page.error() && facts()?.build?.source === 'published') {
-      void update.load(() => supervisorApi('').setup.planUpdate<UpdateReview>(props.root))
+      void update.load(installationUpdateRead(props.root))
     }
   })
   const available = createMemo(() => {
@@ -367,7 +368,7 @@ export function InstallationsView(props: {
     return message(`installations.${job.operation}.state.${job.state}`)
   }
   const jobs = createInstallationJobs((job) => {
-    dataChanged('', 'installation-usage', 'installation-history', 'installation-facts', 'installation-space', 'installation-sandbox', 'installation-sandbox-running', 'installation-sandbox-packs', 'installation-addresses')
+    dataChanged('', 'installation-usage', 'installation-history', 'installation-facts', 'installation-update', 'installation-space', 'installation-sandbox', 'installation-sandbox-running', 'installation-sandbox-packs', 'installation-addresses')
     dataChanged(source().readIdentity?.().owner ?? source(), 'installations')
     setRevisions((previous) => new Map(previous).set(job.root, (previous.get(job.root) ?? 0) + 1))
     if (job.operation === 'move' && job.state === 'completed' && job.installation && chosen() === job.root) {
