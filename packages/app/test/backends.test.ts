@@ -154,6 +154,7 @@ describe('default backend', () => {
     const ready = () => Response.json(nodesPayload)
     const cases = [
       { name: 'listener and revalidation startup', catalogs: [starting, composing, ready, starting, composing, ready], reads: 6 },
+      { name: 'slow managed startup', catalogs: [...Array.from({ length: 180 }, () => starting), composing, ready], reads: 183, advance: 46_000 },
       { name: 'ready check', catalogs: [ready], reads: 2, action: 'check' as const },
       ...['failed', 'stopped', 'unknown'].map(state => ({ name: state,
         catalogs: [() => Response.json({ error: 'engine-not-ready', state }, { status: 503 })], reads: 1, error: `state: ${state}` })),
@@ -162,7 +163,8 @@ describe('default backend', () => {
       { name: 'network', catalogs: [() => { throw new TypeError('offline') }], reads: 1, error: 'no answer' },
       { name: 'malformed', catalogs: [() => new Response('{')], reads: 1, error: 'JSON' },
       { name: 'incompatible', catalogs: [() => Response.json({ ...nodesPayload, dinkster: { schemaWire: 4 } })], reads: 1, error: 'wire version' },
-      { name: 'startup bound', catalogs: [starting], error: 'TimeoutError' },
+      { name: 'startup bound', catalogs: [starting], error: 'did not finish starting within 10 minutes', waitUntil: 599_999, advance: 2 },
+      { name: 'pending read after startup', catalogs: [starting, () => new Promise<Response>(() => {})], reads: 2, error: 'request timed out after 30 seconds' },
       { name: 'cancel startup', catalogs: [starting], reads: 1, cancel: true, error: 'AbortError' },
       { name: 'cancel pending read', catalogs: [() => new Promise<Response>(() => {})], reads: 1, cancel: true, error: 'AbortError' },
       { name: 'submitted refusal', catalogs: [ready], reads: 2, refused: true },
@@ -183,10 +185,17 @@ describe('default backend', () => {
             if (path === '/api/jobs/cli/once') return Response.json({ clientId: 'cli', jobId: 'once', jobRef: 'run', state: 'completed' })
             throw new Error(`${init?.method} ${url}`)
           } })
+        let settled = false
         const outcome = savedWorkflow(connection, raw, { kind: 'full' }, scenario.name, 'action' in scenario ? scenario.action : 'run', 'once')
           .then(result => ({ result, error: '' }), error => ({ result: undefined, error: String(error) }))
+          .finally(() => { settled = true })
         if ('cancel' in scenario) setTimeout(() => connection.disconnect(), 125)
-        await vi.advanceTimersByTimeAsync(31_000)
+        if ('waitUntil' in scenario) {
+          await vi.advanceTimersByTimeAsync(scenario.waitUntil)
+          expect(settled, scenario.name).toBe(false)
+          expect(posts + checks, scenario.name).toBe(0)
+        }
+        await vi.advanceTimersByTimeAsync('advance' in scenario ? scenario.advance : 31_000)
         const result = await outcome
         if ('error' in scenario) {
           expect(result.error, scenario.name).toContain(scenario.error)

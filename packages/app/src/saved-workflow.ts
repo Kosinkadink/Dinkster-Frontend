@@ -13,6 +13,7 @@ import { workflowReplacements } from './workflow-replacements.js'
 import { prepareWorkflow, queueCaptureTargets, virtualResolver, workflowCompileInput } from './workflow-preparation.js'
 
 function savedWorkflowSchemas(connection: DinksterConnection, ifNoneMatch?: string) {
+  // Match managed startup's readiness budget; fetchSchemas bounds each read separately.
   return requestWithDeadline(async signal => {
     for (;;) {
       signal.throwIfAborted()
@@ -29,7 +30,7 @@ function savedWorkflowSchemas(connection: DinksterConnection, ifNoneMatch?: stri
         if (signal.aborted) abort()
       })
     }
-  }, 'Engine did not finish starting within 30 seconds.', connection.assetAuthority.principalSignal)
+  }, 'Engine did not finish starting within 10 minutes.', connection.assetAuthority.principalSignal, 600_000)
 }
 
 export async function prepareSavedWorkflow(connection: DinksterConnection, raw: unknown, scope: ExecutionScope): Promise<CompileResult> {
