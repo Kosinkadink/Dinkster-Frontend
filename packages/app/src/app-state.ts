@@ -6288,7 +6288,8 @@ export class AppState {
           };
           // Startup metadata may invalidate preparation. Replan from the live
           // document, with a bound so continued edits cannot keep Run waiting.
-          for (let attempt = 0; attempt < 3; attempt++) {
+          let attempt = 0;
+          for (; attempt < 3; attempt++) {
             current = applicable();
             if (current === undefined) return;
             // Stored start keys settle before a blueprint copies their inputs.
@@ -6315,6 +6316,16 @@ export class AppState {
             break;
           }
           current = applicable();
+          if (attempt === 3 && current !== undefined) {
+            const rules = blueprintReplacements(registry);
+            const remaining = Object.values(current.store.doc.graphs).some(graph =>
+              Object.values(graph.nodes).some(node => !node.virtual && rules.has(node.type) &&
+                (onlyNodes === undefined || onlyNodes.has(JSON.stringify([graph.id, node.id])))));
+            // Removing the work completes it; abandoning a matching node does not.
+            if (remaining) this.problems.report(GLOBAL_PROBLEMS_OWNER, [appDiagnostic(
+              "error", "command", "command.candidate.stale", "diagnostic.workflowUpdateFailed", {},
+            )]);
+          }
         }
         if (current === undefined) return;
         this.reportUnresolvedTypes(current);
