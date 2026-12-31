@@ -112,10 +112,7 @@ function createDiscovery(bridge: DinksterDesktopBridge) {
     const wasEnabled = info?.automaticChecks === true
     info = next
     if (!next.automaticChecks && wasEnabled) generation++
-    if (next.automaticChecks && !wasEnabled) {
-      if (pending) rerun = true
-      else void scan()
-    }
+    if (next.automaticChecks && !wasEnabled) refresh()
   }
   return {
     available,
@@ -135,8 +132,9 @@ function createDiscovery(bridge: DinksterDesktopBridge) {
         void Promise.all([bridge.info(), bridge.windowContext?.()]).then(([value, context]) => {
           if (attempt !== lifetime || !users) return
           primary = context === undefined || context.kind === 'primary'
+          const wasEnabled = info?.automaticChecks === true
           receive(value as DesktopInfo)
-          if (Date.now() - lastCheck >= CHECK_INTERVAL) void scan()
+          if (wasEnabled && Date.now() - lastCheck >= CHECK_INTERVAL) refresh()
         }, () => {})
       }
       return () => {
