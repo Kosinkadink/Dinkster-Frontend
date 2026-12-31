@@ -26,7 +26,7 @@ async function capture(page: Page, name: string): Promise<void> {
 
 test('Advanced proxies restore endpoints and scalar-list sockets stay distinct', async ({ page }) => {
   if (proofDir !== undefined) mkdirSync(proofDir, { recursive: true })
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1,

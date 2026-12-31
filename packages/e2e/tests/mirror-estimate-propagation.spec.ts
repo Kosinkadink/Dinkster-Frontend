@@ -58,7 +58,7 @@ const previewOf = (page: Page, nodeId: string) => page.evaluate((id) => {
 test('represented estimates propagate and recompute after connect and reconnect', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/api/diagnostics', (route) => route.fulfill({ json: {} }))
   await page.route('**/api/assets/**', (route) => {

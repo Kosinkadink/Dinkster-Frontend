@@ -11,7 +11,7 @@ test('Trash acts on the selected output and restores without replacing another f
   let retained = false
   let seconds: number | null = 604800
   await page.routeWebSocket('**/api/events?*', () => {})
-  await page.route('/supervisor/status', route => route.fulfill({ status: 502 }))
+  await page.route('/supervisor/status', route => route.fulfill({ status: 404 }))
   await page.route('/api/**', route => route.fulfill({ status: 503 }))
   await mockProjectPacks(page)
   await page.route('/api/auth/authority*', route => route.fulfill({ json: { principalId: 'local', local: true, sessionId: null,

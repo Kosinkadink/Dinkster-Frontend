@@ -1,3 +1,5 @@
+import { t } from '@dinkster/core'
+
 /**
  * Boot indicator while fonts and desktop setup load before the shell.
  *
@@ -74,7 +76,8 @@ export function startBootIndicator(opts: BootIndicatorOptions = {}): () => void 
  */
 export function createBootIndicatorElement(): {
   el: HTMLElement
-  showWaitingMessage: (starting?: boolean) => void
+  showWaitingMessage: (starting?: boolean, checking?: boolean) => void
+  clock: HTMLElement
 } {
   const el = document.createElement('div')
   el.className = 'boot-indicator'
@@ -84,17 +87,17 @@ export function createBootIndicatorElement(): {
     '<img class="brand-on-dark" src="/branding/svg/dinkster-wordmark-color-dark.svg" alt="Dinkster" />',
     '<img class="brand-on-light" src="/branding/svg/dinkster-wordmark-color-light.svg" alt="Dinkster" />',
     '</div>',
-    '<div class="boot-indicator-waiting" hidden>Loading...</div>',
+    '<div class="boot-indicator-waiting" hidden><span role="status"></span><span></span></div>',
     '</div>',
   ].join('')
-  const waiting = el.querySelector<HTMLElement>('.boot-indicator-waiting')
+  const waiting = el.querySelector<HTMLElement>('.boot-indicator-waiting')!
   return {
     el,
-    showWaitingMessage: (starting = false) => {
-      if (waiting) {
-        waiting.textContent = starting ? 'Starting Dinkster...' : 'Loading...'
-        waiting.hidden = false
-      }
+    clock: waiting.lastElementChild as HTMLElement,
+    showWaitingMessage: (starting = false, checking = false) => {
+      const label = t(checking ? 'startup.checking' : starting ? 'startup.starting' : 'collection.state.loading')
+      if (waiting.firstElementChild!.textContent !== label) waiting.firstElementChild!.textContent = label
+      waiting.hidden = false
     },
   }
 }

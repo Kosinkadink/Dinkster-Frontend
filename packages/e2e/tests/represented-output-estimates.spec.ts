@@ -59,7 +59,7 @@ async function openImageEditor(page: Page): Promise<void> {
 test('an uploaded selected asset estimates its represented output before execution', async ({ page }, testInfo) => {
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/api/diagnostics', (route) => route.fulfill({ json: {} }))
   await page.route('/api/mounts*', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))

@@ -119,7 +119,7 @@ test.beforeEach(async ({ page }) => {
     nodes: {},
   } }))
   await page.route('/api/diagnostics', (route) => route.fulfill({ json: { diagnostics: [] } }))
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => route.fulfill({ status: 502, body: 'no v1 backend' }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.goto('/')

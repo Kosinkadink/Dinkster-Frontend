@@ -195,6 +195,27 @@ export function routeFailure<A extends RouteArea, N extends RouteName<A>>(
   return new RequestFailure(route.method, route.path, status, serverMessage)
 }
 
+// Bound the actual fetch (including body consumption), so retry cannot join a
+// stuck shared read. Jobs, media transfers and installation writes have their
+// own lifetimes. Starting sign-in only obtains the link, not browser approval.
+const interactiveRoutes = new Set<object>([
+  SUPERVISOR_ROUTES.supervisor.status,
+  SUPERVISOR_ROUTES.home.projectInstallation,
+  SUPERVISOR_ROUTES.installations.listInstallations,
+  SUPERVISOR_ROUTES.installations.facts,
+  SUPERVISOR_ROUTES.setup.planUpdate,
+  ENGINE_ROUTES.identity.account,
+  ENGINE_ROUTES.identity.startAccountSignIn,
+  ENGINE_ROUTES.identity.principals,
+  ENGINE_ROUTES.projects.listProjects,
+  ENGINE_ROUTES.projects.getProject,
+  ENGINE_ROUTES.projects.needs,
+  ENGINE_ROUTES.projects.outputs,
+  ENGINE_ROUTES.projects.usage,
+  ENGINE_ROUTES.libraryBrowse.listRecords,
+  ENGINE_ROUTES.catalog.nodes,
+])
+
 /**
  * Send a declared route. Answers outside 2xx and `expectedStatuses` throw
  * `RequestFailure` carrying the engine's error code and message.
@@ -210,6 +231,11 @@ export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
   )[name]!
   if (request.head && route.method !== 'GET')
     throw new Error('Only a declared GET route supports HEAD')
+  let signal = request.signal
+  if (interactiveRoutes.has(route)) {
+    const deadline = AbortSignal.timeout(30_000)
+    signal = signal ? AbortSignal.any([signal, deadline]) : deadline
+  }
   // Native browser fetch must not receive the transport object as its receiver.
   const { fetchFn } = transport
   const response = await fetchFn(
@@ -231,7 +257,7 @@ export async function callRoute<A extends RouteArea, N extends RouteName<A>>(
           ? {}
           : { body: request.rawBody }
         : { body: JSON.stringify(request.body) }),
-      ...(request.signal === undefined ? {} : { signal: request.signal }),
+      ...(signal === undefined ? {} : { signal }),
       ...(request.cache === undefined ? {} : { cache: request.cache }),
       ...(request.redirect === undefined ? {} : { redirect: request.redirect }),
       ...(request.keepalive === undefined

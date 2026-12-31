@@ -3,7 +3,7 @@ import { expect, test, waitForProductFonts } from '../visual.js'
 
 test('shared video buttons stay fixed through playback and time and frame digit changes', async ({ page }) => {
   await page.route('**/api/**', route => route.fulfill({ status: 404 }))
-  await page.route('**/supervisor/status', route => route.fulfill({ status: 502 }))
+  await page.route('**/supervisor/status', route => route.fulfill({ status: 404 }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.goto('/')
   const main = await (await page.request.get('/src/main.tsx')).text()
@@ -73,7 +73,7 @@ test('shared video buttons stay fixed through playback and time and frame digit 
 
 test('timeline seeks retain play or pause intent through dragging and delayed video loading', async ({ page, request }, info) => {
   await page.route('**/api/**', route => route.fulfill({ status: 404 }))
-  await page.route('**/supervisor/status', route => route.fulfill({ status: 502 }))
+  await page.route('**/supervisor/status', route => route.fulfill({ status: 404 }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('**/seek-fixture.webm', route => route.fulfill({ contentType: 'video/webm',
     body: readFileSync(new URL('../fixtures/media-overlay/visible-2s.webm', import.meta.url)) }))

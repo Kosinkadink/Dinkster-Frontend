@@ -27,7 +27,7 @@ test('authors multiple partial queue buttons, persists them, and reports executi
   let holdNextSubmission = false
   let releaseSubmission!: () => void
   const submissionRelease = new Promise<void>((resolve) => { releaseSubmission = resolve })
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: nativeTable }))
   await page.route('/api/assets', (route) => route.fulfill({ status: 200, json: { digest: `blake3:${'d'.repeat(64)}` } }))

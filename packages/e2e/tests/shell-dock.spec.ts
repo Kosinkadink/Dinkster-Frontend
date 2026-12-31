@@ -430,7 +430,7 @@ test('a panel floated and docked back finishes loading and keeps reacting', asyn
   // The Assets panel only browses on a native Dinkster backend, so mock the
   // backend surface plus deterministic mount discovery, then reload so the
   // app detects the mocked protocol.
-  await page.route('/supervisor/status', (route) => void route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/supervisor/status', (route) => void route.fulfill({ status: 404, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => void route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/api/nodes*', (route) => void route.fulfill({ json: {
     schemaVersion: 1,

@@ -92,6 +92,7 @@ import {
   ProductMenu,
   createPageLoad,
   ProductPageLoad,
+  ProductWaitClock,
   ProductPanelMessage,
   ProductPath,
   ProductProjectFacts,
@@ -477,7 +478,9 @@ export function processSource(
       const [status, rows] = (await Promise.all([
         readSupervisorStatusRecord().catch(() => ({})),
         // A list the process cannot give fails the read, so the page never takes it for "no installations".
-        fetchSupervisorInstallations().then((r) => r.data ?? {}),
+        fetchSupervisorInstallations().then((r) => r.data ?? {}, (error) => {
+          throw pageLoadFailure(error, t("projects.facts.installationsReadFailed"));
+        }),
       ])) as [
         {
           homeId?: string;
@@ -1684,6 +1687,7 @@ export function ProjectsView(props: {
           <Show when={packs() || !needsPage.error()}>
             <span data-tooltip-label={packs()?.names || undefined}>
               {packs()?.value ?? message("projects.facts.reading")}
+              <Show when={!packs()}><ProductWaitClock /></Show>
               <Show when={packs()?.unchecked}>
                 <span class="dinkster-project-fact-detail">
                   {". "}
@@ -1796,6 +1800,7 @@ export function ProjectsView(props: {
                       ? "projects.facts.reading"
                       : "projects.facts.noInstallation",
                   )}
+                <Show when={installationPending()}><ProductWaitClock /></Show>
                 <Show when={installation()}>
                   <span class="dinkster-project-fact-detail">
                     {" - "}
@@ -2002,7 +2007,9 @@ export function ProjectsView(props: {
               </Show>
             }
             problem={
-              <Show when={unsavedPage.error()}>
+              <Show when={unsavedPage.error()} fallback={
+                <Show when={unsavedPage.pending() && !unsavedPage.value()}><ProductWaitClock /></Show>
+              }>
                 <ProductInlineProblem
                   message={message("projects.unsaved.failed")}
                   retryPresentation="text"
@@ -2057,11 +2064,8 @@ export function ProjectsView(props: {
                       <Show when={usagePage.value() || !usagePage.error()}>
                         <Show
                           when={usage()}
-                          fallback={message(
-                            usagePage.value()
-                              ? "projects.packs.unknown"
-                              : "projects.facts.reading",
-                          )}
+                          fallback={usagePage.value() ? message("projects.packs.unknown") :
+                            <>{message("projects.facts.reading")}<ProductWaitClock /></>}
                         >
                           {(value) => (
                             <>
@@ -2100,7 +2104,7 @@ export function ProjectsView(props: {
                     when={workflows() !== undefined}
                     fallback={
                       <ProductPanelMessage
-                        message={message("projects.workflows.loading")}
+                        message={<>{message("projects.workflows.loading")}<ProductWaitClock /></>}
                       />
                     }
                   >
@@ -2214,13 +2218,11 @@ export function ProjectsView(props: {
                   <Show
                     when={outputs() !== undefined}
                     fallback={
-                      <ProductPanelMessage
-                        message={
-                          outputPage.error()
-                            ? ""
-                            : message("projects.outputs.loading")
-                        }
-                      />
+                      <Show when={!outputPage.error()}>
+                        <ProductPanelMessage
+                          message={<>{message("projects.outputs.loading")}<ProductWaitClock /></>}
+                        />
+                      </Show>
                     }
                   >
                     <ProductEmptyState

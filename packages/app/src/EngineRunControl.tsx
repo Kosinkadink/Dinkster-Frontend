@@ -21,7 +21,9 @@ import {
   ProductDialog,
   ProductIcon,
   ProductLoading,
+  ProductRetryButton,
   ProductSpinner,
+  ProductWaitClock,
   ProductScrollbar,
 } from "@dinkster/ui";
 import CircleAlert from "lucide-solid/icons/circle-alert";
@@ -35,12 +37,14 @@ import {
 } from "./SandboxRemediation.js";
 import ScrollText from "lucide-solid/icons/scroll-text";
 import type { HomeRecovery } from "./home-recovery.js";
+import type { Backend } from "./app-state.js";
 
 export function EngineRunControl(props: {
   readonly status: SupervisorStatus;
   readonly recovery?: ReturnType<HomeRecovery["state"]> | undefined;
   readonly updating?: boolean | undefined;
-  readonly catalogPending?: boolean;
+  readonly catalogState?: ReturnType<Backend["schemaState"]["get"]> | undefined;
+  readonly onRetryCatalog?: () => Promise<void>;
   readonly baseUrl: string;
   readonly onRestart: () => Promise<void>;
   readonly onOpenInstallation?: (() => void) | undefined;
@@ -136,6 +140,8 @@ export function EngineRunControl(props: {
       return message("shell.library.updatingShort");
     if (props.recovery === "restarting")
       return message("shell.engine.restartingControl");
+    if (props.status.state === "ready" && props.catalogState?.status === "loading" && !props.status.progress)
+      return message("shell.engine.loadingNodes");
     return message("shell.engine.startingControl");
   };
 
@@ -159,6 +165,16 @@ export function EngineRunControl(props: {
             {message("shell.engine.notRespondingControl")}
           </span>
         </Match>
+        <Match when={props.status.state === "ready" && !props.status.libraryPause &&
+          !props.status.progress && (!props.recovery || props.recovery === "ready") &&
+          props.catalogState?.status === "error" && props.catalogState.failure}>
+          {(failure) => <span class="engine-run-starting">
+            <span role="alert">{message("shell.status.nodesNotLoaded")}</span>
+            <Show when={failure().retryable && props.onRetryCatalog}>
+              {(retry) => <ProductRetryButton onClick={() => retry()()} />}
+            </Show>
+          </span>}
+        </Match>
         <Match
           when={
             props.status.state === "starting" ||
@@ -166,13 +182,13 @@ export function EngineRunControl(props: {
             props.recovery === "restarting" ||
             props.recovery === "reconnecting" ||
             (props.status.state === "ready" &&
-              (props.catalogPending || props.status.progress !== undefined))
+              ((props.catalogState && props.catalogState.status !== "ready") || props.status.progress !== undefined))
           }
         >
           <span class="engine-run-starting" role="status" aria-live="polite">
             <ProductSpinner label={startingLabel()} />
             <span>{startingLabel()}</span>
-            <Show when={percent() !== undefined}>
+            <Show when={percent() !== undefined} fallback={<ProductWaitClock />}>
               <span class="engine-run-percent">{percent()}%</span>
             </Show>
           </span>

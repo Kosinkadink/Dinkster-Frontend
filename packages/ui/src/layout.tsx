@@ -766,15 +766,28 @@ export function ProductDialogEmptyState(props: {
   )
 }
 
+/** Keep live regions quiet while the visual clock advances. */
+export function ProductWaitClock() {
+  const [elapsed, setElapsed] = createSignal(0)
+  onMount(() => {
+    const start = performance.now()
+    const timer = setInterval(() => setElapsed(Math.floor((performance.now() - start) / 1000)), 1000)
+    onCleanup(() => clearInterval(timer))
+  })
+  return <Show when={elapsed() >= 3}>
+    <span aria-hidden="true"> {Math.floor(elapsed() / 60)}:{String(elapsed() % 60).padStart(2, '0')}</span>
+  </Show>
+}
+
 export function ProductLoading(props: { label: string; presentation?: 'value' }) {
   const label = () => `${props.label.trim().replace(/(?:\.{3}|\u2026)$/, '')}...`
   return (
     <Show when={props.presentation !== 'value'} fallback={
-      <span class="dinkster-description" role="status">{label()}</span>
+      <span class="dinkster-description" role="status">{label()}<ProductWaitClock /></span>
     }>
       <div class="dinkster-loading" role="status">
         <span class="dinkster-spinner" aria-hidden="true" />
-        <span>{label()}</span>
+        <span>{label()}<ProductWaitClock /></span>
       </div>
     </Show>
   )

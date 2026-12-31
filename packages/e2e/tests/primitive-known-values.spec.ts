@@ -66,7 +66,7 @@ const companions = (page: Page) => page.evaluate(() => structuredClone(
 ))
 
 async function serveSchemas(page: Page): Promise<void> {
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/api/diagnostics', (route) => route.fulfill({ json: {} }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {

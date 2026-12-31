@@ -18,7 +18,7 @@ test.beforeEach(async ({ context }) => {
     route.fulfill({ json: catalog }),
   )
   await context.route('**/supervisor/status', (route) =>
-    route.fulfill({ status: 502 }),
+    route.fulfill({ status: 404 }),
   )
   await context.routeWebSocket('**/api/events?*', () => {})
 })

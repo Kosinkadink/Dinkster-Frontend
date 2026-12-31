@@ -8,7 +8,7 @@ const AMBER_DIGEST = digest('b')
 
 test('the current Assets location opens its menu across the whole control', async ({ page }, testInfo) => {
   await page.routeWebSocket('**/api/events?*', () => {})
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404 }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'assets', schemaWire: 2 }, nodes: {},
   } }))
@@ -83,7 +83,7 @@ test('the current Assets location opens its menu across the whole control', asyn
 
 test('asset tabs share layout while single-layout Models preserves it and cached folders remain reachable', async ({ page }) => {
   await page.routeWebSocket('**/api/events?*', () => {})
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404 }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'assets', schemaWire: 2 }, nodes: {},
   } }))
@@ -144,7 +144,7 @@ const mounted = {
 test('global Assets browse surface is aggregated, persistent, and read-only', async ({ page }, testInfo) => {
   const PROOF = testInfo.outputPath('assets')
   await mkdir(PROOF, { recursive: true })
-  await page.route('/supervisor/status', (route) => void route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/supervisor/status', (route) => void route.fulfill({ status: 404, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => void route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/api/nodes*', (route) => void route.fulfill({ json: {
     schemaVersion: 1,

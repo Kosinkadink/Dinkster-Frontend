@@ -22,7 +22,7 @@ async function widgetPoint(page: Page): Promise<{ x: number; y: number }> {
 test('a pack-declared custom widget is left out until its extension kind registers, then uses it', async ({ page }) => {
   if (proofDir !== undefined) mkdirSync(proofDir, { recursive: true })
   await page.routeWebSocket('**/ws*', () => {})
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/api/diagnostics', (route) => route.fulfill({ json: { diagnostics: [] } }))
   await page.route('/api/composition', (route) => route.fulfill({ json: {} }))

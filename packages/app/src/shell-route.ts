@@ -363,7 +363,9 @@ async function fetchSupervisorSnapshot(
         : undefined;
     const probe = classifySupervisorBody(raw);
     return { home, probe, raw: record };
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.name !== "SyntaxError")
+      return { home: undefined, probe: classifySupervisorError(error), raw: undefined };
     return { home: undefined, probe: { kind: "absent" }, raw: undefined };
   }
 }
@@ -389,7 +391,7 @@ function recordSnapshot(
   schedulePoller(poller, true);
 }
 
-async function requestSupervisorSnapshot(
+export async function requestSupervisorSnapshot(
   baseUrl = "",
   signal?: AbortSignal,
   notify = false,
@@ -407,7 +409,8 @@ async function requestSupervisorSnapshot(
     return poller.inFlight;
   }
   const task = fetchSupervisorSnapshot(origin, signal).then((snapshot) => {
-    recordSnapshot(pollers, origin, snapshot, notify);
+    if (!signal?.aborted && pollers.get(origin) === poller)
+      recordSnapshot(pollers, origin, snapshot, notify);
     return snapshot;
   });
   if (!signal && poller !== undefined) {

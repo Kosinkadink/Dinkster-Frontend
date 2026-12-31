@@ -1,7 +1,7 @@
 import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 
 test('optional and maybe-absent pins keep their hollow identity when connected', async ({ page }, testInfo) => {
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'proof' }, devices: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1,

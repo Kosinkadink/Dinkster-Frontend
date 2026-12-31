@@ -451,7 +451,7 @@ const actionsTest = test.extend({
     await page.routeWebSocket('**/api/events?*', () => {})
     await page.route('**/api/**', (route) => route.fulfill({ status: 404 }))
     await page.route('**/supervisor/**', (route) =>
-      route.fulfill({ status: 502 }),
+      route.fulfill({ status: 404 }),
     )
     await page.route('**/api/nodes*', (route) =>
       route.fulfill({

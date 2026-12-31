@@ -142,7 +142,7 @@ test('Storage keeps an unfinished removal choice through same-mount scan progres
     ...(id === 'renders' && progress >= 3 ? { name: 'Current renders' } : {}),
     scanProgress: { filesDone: progress, filesTotal: 50, bytesDone: progress, bytesTotal: 50, elapsedSeconds: progress } }))
   await page.route('/api/**', (route) => route.fulfill({ status: 404 }))
-  await page.route('/supervisor/**', (route) => route.fulfill({ status: 503 }))
+  await page.route('/supervisor/**', (route) => route.fulfill({ status: 404 }))
   await page.route('/memory/**', (route) => route.fulfill({ status: 503 }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await mockProjectPacks(page)

@@ -9,7 +9,7 @@ test('node preview Info keeps its anchor and controls while reading file details
   const png = readFileSync(new URL('../fixtures/media-overlay/visible-2s.png', import.meta.url))
   const video = readFileSync(new URL('../fixtures/media-overlay/visible-2s.webm', import.meta.url))
   await page.route(/\/api\//, route => route.fulfill({ status: 404, json: { error: 'isolated Info fixture' } }))
-  await page.route('/supervisor/status', route => route.fulfill({ status: 502, body: 'isolated fixture' }))
+  await page.route('/supervisor/status', route => route.fulfill({ status: 404, body: 'isolated fixture' }))
   await page.route('/api/nodes*', route => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'info-test', schemaWire: 2 }, nodes: {},
   } }))

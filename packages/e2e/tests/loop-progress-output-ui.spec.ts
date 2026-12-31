@@ -6,7 +6,7 @@ const proofDir = process.env['DINKSTER_LOOP_UI_PROOF_DIR']
 if (proofDir !== undefined) mkdirSync(proofDir, { recursive: true })
 
 async function mockBackend(page: Page): Promise<void> {
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated proof' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'isolated proof' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'proof' }, devices: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'loop-proof', schemaWire: 2 }, nodes: {},

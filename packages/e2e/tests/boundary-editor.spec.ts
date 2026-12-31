@@ -179,6 +179,7 @@ async function blurControls(page: Page): Promise<void> {
 test.beforeEach(async ({ page }, testInfo) => {
   if (testInfo.annotations.some((annotation) => annotation.type === 'mock-boundary-dispatch')) {
     await page.route(/\/(supervisor|memory)\//, (route) => route.fulfill({ status: 503, json: {} }))
+    await page.route('/supervisor/status', (route) => route.fulfill({ status: 404 }))
     await page.route(/\/api\/.*/, (route) => route.fulfill({ status: 503, json: {} }))
     await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
       schemaVersion: 1, epoch: 1, dinkster: { version: 'boundary-fixture', schemaWire: 2 }, nodes: {},

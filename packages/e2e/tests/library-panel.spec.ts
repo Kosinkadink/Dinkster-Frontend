@@ -88,7 +88,7 @@ async function installFixture(page: Page): Promise<{
     }),
   );
   await page.route("/supervisor/status", (route) =>
-    route.fulfill({ status: 502, body: "fixture has no supervisor" }),
+    route.fulfill({ status: 404, body: "fixture has no supervisor" }),
   );
   await page.route("/api/diagnostics*", (route) =>
     route.fulfill({ json: { diagnostics: [] } }),

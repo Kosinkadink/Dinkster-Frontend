@@ -2,10 +2,10 @@ import { render } from 'solid-js/web'
 import { createEffect, createRoot, createSignal, onCleanup } from 'solid-js'
 import { syntheticWorkflow, t } from '@dinkster/core'
 import { fetchMediaBlob } from '@dinkster/client'
-import { setCanvasMediaBlobLoader } from '@dinkster/ui'
+import { ProductRetryButton, ProductWaitClock, setCanvasMediaBlobLoader } from '@dinkster/ui'
 import { App } from './App.js'
 import { projectsPage, Shell, type ShellNavigation } from './Shell.js'
-import { readHomeStatus, readInstallationFrontends, readProjectInstallation } from './shell-route.js'
+import { readHomeStatus, readInstallationFrontends, readProjectInstallation, requestSupervisorSnapshot } from './shell-route.js'
 import { AppState } from './app-state.js'
 import { createAppState, currentProjectPerson, restoreProjectEditor } from './project-editor.js'
 import { createBootIndicatorElement, startBootIndicator } from './boot-indicator.js'
@@ -43,16 +43,19 @@ const revealRoot = (): void => {
 let bootIndicator: ReturnType<typeof createBootIndicatorElement> | undefined
 let bootMessageTimer: ReturnType<typeof setTimeout> | undefined
 let bootMessageRead: AbortController | undefined
+let disposeClock: (() => void) | undefined
+const homeRead = homeSetup || projectsPage === undefined ? undefined : requestSupervisorSnapshot()
 const hideBoot = startBootIndicator({
   onShow: () => {
     bootIndicator = createBootIndicatorElement()
+    disposeClock = render(() => <ProductWaitClock />, bootIndicator.clock)
     document.body.appendChild(bootIndicator.el)
     revealRoot()
   },
   onShowMessage: () => {
     const indicator = bootIndicator
     if (!indicator || homeSetup) return
-    indicator.showWaitingMessage()
+    indicator.showWaitingMessage(false, !!homeRead)
     bootMessageRead = new AbortController()
     const signal = bootMessageRead.signal
     const update = async (): Promise<void> => {
@@ -61,10 +64,14 @@ const hideBoot = startBootIndicator({
       indicator.showWaitingMessage(home?.state === 'starting')
       bootMessageTimer = setTimeout(() => { void update() }, 500)
     }
-    void update()
+    // Follow the initial decision rather than issuing a second stalled probe.
+    void Promise.resolve(homeRead).then((snapshot) => {
+      if (!signal.aborted && snapshot?.probe.kind !== 'unreachable') void update()
+    })
   },
   onHide: () => {
     bootMessageRead?.abort()
+    disposeClock?.()
     clearTimeout(bootMessageTimer)
     bootIndicator?.el.remove()
     bootIndicator = undefined
@@ -95,7 +102,6 @@ async function bootstrap(): Promise<void> {
   }
   const shellSession = sharedShellSession()
   const project = new URLSearchParams(location.search).get(PROJECT_URL_PARAM)
-  const homeRead = projectsPage === undefined ? undefined : readHomeStatus()
   // These reads choose the route, not the project scope or the person on its engine.
   const installationRead = projectsPage !== undefined && validProjectId(project)
     ? readProjectInstallation(project).then((installation) => ({ projectId: project, installation })).catch(() => undefined) : undefined
@@ -112,7 +118,9 @@ async function bootstrap(): Promise<void> {
   const desktopWindow = desktop
     ? { context: await desktop.windowContext(), layout: await desktop.windowLayout() }
     : undefined
-  const home = await homeRead
+  const snapshot = await homeRead
+  if (snapshot?.probe.kind === 'unreachable') throw new Error(snapshot.probe.error)
+  const home = snapshot?.home
   const params = new URLSearchParams(location.search)
   if (params.has('dinksterHome') || params.has('dinksterUid')) {
     const original = home?.homeId && home.homeId === params.get('dinksterHome') && validProjectId(project)
@@ -271,10 +279,14 @@ async function startEditor(
 void bootstrap().catch((error: unknown) => {
   console.error('Dinkster startup failed', error)
   hideBoot()
-  const alert = document.createElement('div')
-  alert.className = 'boot-indicator'
-  alert.setAttribute('role', 'alert')
-  alert.textContent = t('startup.failed')
-  root.replaceChildren(alert)
+  root.replaceChildren()
+  render(() => <AppProductStringsProvider>
+    <div class="boot-indicator">
+      <div class="boot-indicator-inner">
+        <p role="alert">{t('startup.failed')}</p>
+        <ProductRetryButton onClick={() => location.reload()} />
+      </div>
+    </div>
+  </AppProductStringsProvider>, root)
   revealRoot()
 })

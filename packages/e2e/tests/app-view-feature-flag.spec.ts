@@ -50,7 +50,7 @@ test.beforeEach(async ({ page }) => {
   );
   await page.route("/api/diagnostics", (route) => route.fulfill({ json: {} }));
   await page.route("/supervisor/status", (route) =>
-    route.fulfill({ status: 502, body: "isolated fixture" }),
+    route.fulfill({ status: 404, body: "isolated fixture" }),
   );
   await page.route("/system_stats", (route) =>
     route.fulfill({ json: { system: { os: "test" }, devices: [] } }),

@@ -90,7 +90,7 @@ test('wire 44 pack presentation updates live with exact fallback and no schema r
   let nodeRequests = 0
   let englishCatalogAvailable = true
   const localeRequests: string[] = []
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated proof' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'isolated proof' }))
   await page.route('/api/nodes*', (route) => {
     nodeRequests += 1
     return route.fulfill({ json: {

@@ -98,7 +98,7 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
   await page.route('/memory/status', (route) => route.fulfill({ status: 404, json: { error: 'not used by persistence proof' } }))
   let events: WebSocketRoute
   await page.routeWebSocket('**/api/events?*', (socket) => { events = socket })
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: {}, devices: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: servedCatalog }))
   await page.route('/api/runs/*/journal*', (route) => {
