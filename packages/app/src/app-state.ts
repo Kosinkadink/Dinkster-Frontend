@@ -6268,32 +6268,66 @@ export class AppState {
               if (current !== undefined)
                 return this.upgradeOnOpen(current, yieldControl, onlyNodes);
             });
+      const automaticBlueprints = () => !this.settings.get<boolean>("execution.reviewUpgrades") && blueprintReplacements(registry).size > 0;
       const finish = async (): Promise<void> => {
-        const current = this.liveTabContinuing(store);
+        let current = this.liveTabContinuing(store);
         if (
           this.disposed ||
           current === undefined ||
           this.workflowCatalogPending(current)
         )
           return;
-        if (!this.settings.get<boolean>("execution.reviewUpgrades") && blueprintReplacements(registry).size) {
-          // Canonical replacements can promote an imported tab to a new store.
-          const live = current.store;
-          const before = live.doc;
-          const plan = await planBlueprintReplacements(before, registry, this.backendForTab(current).connection, onlyNodes);
-          const stale = () => this.disposed || this.liveTabContinuing(live) !== current || live.doc !== before ||
-            this.registryForTab(current) !== registry || this.workflowCatalogPending(current) ||
-            this.settings.get<boolean>("execution.reviewUpgrades") || isReadOnlyTab(current);
-          if (stale()) return;
-          if (plan.diagnostics.length) this.problems.report(GLOBAL_PROBLEMS_OWNER, plan.diagnostics);
-          if (plan.invocation) {
+        if (automaticBlueprints()) {
+          const backend = this.backendForTab(current);
+          const applicable = () => {
+            const live = this.liveTabContinuing(store);
+            return !this.disposed && live !== undefined && this.backendForTab(live) === backend &&
+              this.registryForTab(live) === registry && !this.workflowCatalogPending(live) &&
+              !this.settings.get<boolean>("execution.reviewUpgrades") && !isReadOnlyTab(live)
+              ? live : undefined;
+          };
+          // Startup metadata may invalidate preparation. Replan from the live
+          // document, with a bound so continued edits cannot keep Run waiting.
+          let attempt = 0;
+          for (; attempt < 3; attempt++) {
+            current = applicable();
+            if (current === undefined) return;
+            // Stored start keys settle before a blueprint copies their inputs.
+            await this.pendingStartStateProcessing.get(current.id);
+            current = applicable();
+            if (current === undefined) return;
+            const live = current.store;
+            const before = live.doc;
+            const plan = await planBlueprintReplacements(before, registry, backend.connection, onlyNodes);
+            const plannedFor = applicable();
+            if (plannedFor === undefined) return;
+            if (plannedFor !== current || current.store !== live || live.doc !== before) continue;
+            if (plan.diagnostics.length) this.problems.report(GLOBAL_PROBLEMS_OWNER, plan.diagnostics);
+            if (!plan.invocation) break;
             const prepared = await this.prepareEditInBackground(current, plan.invocation, "automatic");
-            if (stale()) return;
+            const preparedFor = applicable();
+            if (preparedFor === undefined) return;
+            if (preparedFor !== current || current.store !== live || live.doc !== before) continue;
             const outcome = prepared.ok ? prepared.commit() : prepared;
+            if (!outcome.ok && attempt < 2 && outcome.diagnostics.length > 0 &&
+              outcome.diagnostics.every(diagnostic => diagnostic.code === "command.candidate.stale")) continue;
             this.acceptPendingRedoBranch(current, plan.invocation, outcome);
             if (!outcome.ok) this.problems.report(GLOBAL_PROBLEMS_OWNER, outcome.diagnostics);
+            break;
+          }
+          current = applicable();
+          if (attempt === 3 && current !== undefined) {
+            const rules = blueprintReplacements(registry);
+            const remaining = Object.values(current.store.doc.graphs).some(graph =>
+              Object.values(graph.nodes).some(node => !node.virtual && rules.has(node.type) &&
+                (onlyNodes === undefined || onlyNodes.has(JSON.stringify([graph.id, node.id])))));
+            // Removing the work completes it; abandoning a matching node does not.
+            if (remaining) this.problems.report(GLOBAL_PROBLEMS_OWNER, [appDiagnostic(
+              "error", "command", "command.candidate.stale", "diagnostic.workflowUpdateFailed", {},
+            )]);
           }
         }
+        if (current === undefined) return;
         this.reportUnresolvedTypes(current);
         if (
           initial &&
@@ -6327,11 +6361,11 @@ export class AppState {
             );
         }
       };
-      if (upgrade === undefined) {
+      if (upgrade === undefined && !automaticBlueprints()) {
         completions.push(finish());
         continue;
       }
-      const completion = upgrade.then(finish).finally(() => {
+      const completion = (upgrade === undefined ? finish() : upgrade.then(finish)).finally(() => {
         if (this.pendingSchemaProcessing.get(tab.id) === completion)
           this.pendingSchemaProcessing.delete(tab.id);
         // A catalog may have arrived while the previous scan was in flight.

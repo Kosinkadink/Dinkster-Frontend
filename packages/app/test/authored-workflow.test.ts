@@ -80,7 +80,7 @@ it.each(['workflow', 'api'])('prepares the same linked ComfyUI %s in the editor 
   expect(cli.artifact.prompt.n3?.inputs).toMatchObject({ width: 83, height: 47 })
 })
 
-it('embeds the same editable blueprint on import and headless run and keeps its links on undo', async () => {
+it.each(['metadata', 'planning edits', 'preparation edits'])('settles editable blueprint replacement after %s without losing edits or links', async mode => {
   const backend = app.backends.get()[0]!
   const descriptor = { id: 'create', name: 'Create', digest: 'sha256:' + 'a'.repeat(64), replaces: 'Creator' }
   const registry = buildDinksterRegistry(backend.id, { ...nativePayload,
@@ -100,9 +100,45 @@ it('embeds the same editable blueprint on import and headless run and keeps its 
   const raw = { 3: { class_type: 'Creator', inputs: { width: 83, height: 47, batch_size: 1, color: 0 } },
     5: { class_type: 'PreviewImage', inputs: { images: ['3', 0] } } }
   const cli = await prepareSavedWorkflow(app.connection, raw, { kind: 'full' })
+  const prepare = app.prepareEditInBackground.bind(app)
+  let startupChanged = false
+  let edits = 0
+  const editDuringReplacement = () => {
+    const owner = app.activeTab()!
+    if (owner.store.doc.graphs.g0?.nodes.n3?.type !== 'Creator') return
+    edits++
+    expect(owner.store.dispatch({ command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'n3', inputId: 'width', value: 83 + edits,
+    } }).ok).toBe(true)
+  }
+  fetchBody.mockImplementation(async () => {
+    if (mode === 'planning edits') editDuringReplacement()
+    return body
+  })
+  vi.spyOn(app, 'prepareEditInBackground').mockImplementation((owner, command, origin, ...rest) => {
+    const pending = prepare(owner, command, origin, ...rest)
+    if (origin === 'automatic' && command.command === 'batch') {
+      if (mode === 'preparation edits') editDuringReplacement()
+      if (mode === 'metadata' && !startupChanged) {
+        startupChanged = true
+        backend.lookupGeneration.update(value => value + 1)
+        backend.fileFacts.reset()
+      }
+    }
+    return pending
+  })
   expect(await app.openDocument(raw, 'Editable')).toEqual([])
   const tab = app.activeTab()!
-  await vi.waitFor(() => expect(tab.store.doc.graphs.g0!.nodes.n3!.type).toMatch(/^#/))
+  await app.settleWorkflow(tab)
+  if (mode !== 'metadata') {
+    expect(edits).toBe(3)
+    expect(tab.store.doc.graphs.g0!.nodes.n3).toMatchObject({ type: 'Creator', values: { width: 86, height: 47 } })
+    expect(app.problems.get()).toContainEqual(expect.objectContaining({ code: 'command.candidate.stale', severity: 'error' }))
+    return
+  }
+  expect(startupChanged).toBe(true)
+  expect(tab.store.doc.graphs.g0!.nodes.n3!.type).toMatch(/^#/)
+  expect(app.problems.get().filter(problem => problem.code === 'command.candidate.stale')).toEqual([])
   const gui = app.compileTab(tab)
   if (!cli.ok || !gui?.ok) throw new Error(JSON.stringify([cli, gui]))
   expect(cli.artifact.prompt).toEqual(gui.artifact.prompt)
