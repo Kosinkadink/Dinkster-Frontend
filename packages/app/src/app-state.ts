@@ -13250,7 +13250,12 @@ export class AppState {
           set: (status) => backend.supervisor.set(status),
           retryReady: () => {
             const state = backend.schemaState.get();
-            return state.status === "error" && state.reason === "unanswered";
+            if (state.status !== "error" || state.reason !== "unanswered") return false;
+            // A healthy status does not resolve a stalled catalog. Leave Retry
+            // available until the user acts or the engine actually transitions.
+            const error = state.failure.cause;
+            return !(error instanceof Error && (error.name === "TimeoutError" ||
+              (error.cause instanceof Error && error.cause.name === "TimeoutError")));
           },
           onReady: () => {
             // A supervisor probe can predate the stream's pack progress.

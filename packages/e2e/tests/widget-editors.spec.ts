@@ -18,7 +18,7 @@ catalogTest('file rows keep their names whole beside shortened stored and wired 
       }
     }
   })
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404 }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await mockProjectPacks(page)
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
@@ -77,7 +77,7 @@ catalogTest('file rows keep their names whole beside shortened stored and wired 
 })
 
 catalogTest('file rows and previews follow two wires and source changes, and unwiring restores dormant files', async ({ page }) => {
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404 }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await mockProjectPacks(page)
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
@@ -222,7 +222,7 @@ catalogTest('file rows and previews follow two wires and source changes, and unw
 
 catalogTest('a value preview follows every drag and resize frame, including release', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404 }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await mockProjectPacks(page)
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
@@ -328,7 +328,7 @@ catalogTest('a value preview follows every drag and resize frame, including rele
 })
 
 catalogTest('empty Crop and Trim picture spaces keep their height across populated documents', async ({ page }) => {
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404 }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await mockProjectPacks(page)
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {

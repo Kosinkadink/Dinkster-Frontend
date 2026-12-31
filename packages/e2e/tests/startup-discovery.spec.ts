@@ -24,6 +24,18 @@ const NATIVE_TABLE = {
   },
 }
 
+test('a failed Home probe cannot open an unrelated standalone editor', async ({ page }) => {
+  let unavailable = true
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: unavailable ? 503 : 404 }))
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: NATIVE_TABLE }))
+  await page.goto('/')
+  await expect(page.getByRole('alert')).toContainText('Dinkster could not start')
+  await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
+  unavailable = false
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+})
+
 test('slow font startup shows the boot message before the native shell', async ({ page }, testInfo) => {
   await page.addInitScript(() => {
     const load = document.fonts.load.bind(document.fonts)
@@ -49,7 +61,7 @@ test('slow font startup shows the boot message before the native shell', async (
     await page.locator('.boot-indicator img:visible').evaluate((img) => (img as HTMLImageElement).decode())
     await expect(page.locator('.boot-indicator-waiting')).toBeHidden()
     const wordmarkPosition = await page.locator('.boot-indicator-name').boundingBox()
-    await expect(page.locator('.boot-indicator-waiting')).toHaveText('Loading...')
+    await expect(page.locator('.boot-indicator-waiting [role=status]')).toHaveText('Loading...')
     await expect(page.locator('.boot-indicator-waiting')).toBeVisible()
     expect(await page.locator('.boot-indicator-name').boundingBox()).toEqual(wordmarkPosition)
     await page.screenshot({ path: testInfo.outputPath('native-font-startup.png') })
@@ -58,10 +70,10 @@ test('slow font startup shows the boot message before the native shell', async (
     await page.reload({ waitUntil: 'domcontentloaded' })
     await expect(page.locator('.boot-indicator img:visible')).toHaveCount(1)
     await expect(page.locator('.boot-indicator img:visible')).toHaveAttribute('alt', 'Dinkster')
-    await expect(page.locator('.boot-indicator-waiting')).toHaveText('Starting Dinkster...')
+    await expect(page.locator('.boot-indicator-waiting [role=status]')).toHaveText('Starting Dinkster...')
     expect(await page.locator('.boot-indicator-name').boundingBox()).toEqual(wordmarkPosition)
     state = 'ready'
-    await expect(page.locator('.boot-indicator-waiting')).toHaveText('Loading...')
+    await expect(page.locator('.boot-indicator-waiting [role=status]')).toHaveText('Loading...')
     expect(await page.locator('.boot-indicator-name').boundingBox()).toEqual(wordmarkPosition)
   } finally {
     await page.evaluate(() => Reflect.get(window, 'releaseStartupFonts')())
@@ -75,7 +87,7 @@ test('same-origin native mode keeps submenu choices stable when execution scopes
   // The menu uses the mocked catalog, not the hosted engine's event stream.
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('/supervisor/status', (route) =>
-    route.fulfill({ status: 502, contentType: 'text/plain', body: 'no supervisor' }),
+    route.fulfill({ status: 404, contentType: 'text/plain', body: 'no supervisor' }),
   )
   await page.route('/api/nodes*', (route) => route.fulfill({ json: NATIVE_TABLE }))
   await page.route('/system_stats', (route) =>

@@ -35,7 +35,7 @@ test('declared pack settings are editable through the native connection', async 
   })
   await page.routeWebSocket('**/ws*', () => {})
   await page.route('/supervisor/status', (route) =>
-    route.fulfill({ status: 502, body: 'no supervisor' }),
+    route.fulfill({ status: 404, body: 'no supervisor' }),
   )
   await page.route('/system_stats', (route) =>
     route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }),

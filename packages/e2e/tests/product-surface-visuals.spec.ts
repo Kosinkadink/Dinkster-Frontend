@@ -23,7 +23,7 @@ test.beforeEach(async ({ page }) => {
     route.fulfill({ status: 502, body: "visual fixture unavailable" }),
   );
   await page.route("/supervisor/**", (route) =>
-    route.fulfill({ status: 502, body: "visual fixture unavailable" }),
+    route.fulfill({ status: 404, body: "visual fixture unavailable" }),
   );
   await page.routeWebSocket("**/api/events?*", () => {});
 });

@@ -53,7 +53,7 @@ const pinPresentation = async (page: Page, nodeId: string, portId: string, direc
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1,

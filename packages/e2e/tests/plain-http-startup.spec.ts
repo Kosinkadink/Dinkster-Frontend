@@ -10,6 +10,7 @@ test('the editor opens with a fallback when a bundled font fails', async ({ page
     return route.abort()
   })
   await page.route(/\/(?:api|supervisor)\//, (route) => route.fulfill({ status: 503 }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404 }))
   await page.goto('/')
   await expect(page.getByTestId('graph-canvas')).toBeVisible()
   expect(aborted).toBe(true)
@@ -21,6 +22,7 @@ test('production app does not expose mutable test handles', async ({ page }) => 
     status: 503,
     json: { error: 'backend-unavailable' },
   }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404 }))
   await page.goto('/?mode=test&__dinksterTest=true')
   await expect(page.getByTestId('dinkster-menu-button')).toBeVisible()
   expect(

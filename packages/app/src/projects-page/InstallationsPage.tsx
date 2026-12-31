@@ -7,6 +7,7 @@ import {
   PageLoadError,
   ProductButton,
   ProductRetryButton,
+  ProductWaitClock,
   ProductErrorBanner,
   ProductInlineProblem,
   ProductList,
@@ -247,11 +248,16 @@ function InstallationSoftware(props: {
     action={<ReviewAction />} onRestore={props.onRestore} />
   if (props.overview) return <ProductListRow dataAttributes={{ 'data-environment': '' }} title={props.overview.name} description={<>
       {facts()?.build?.channel ? `${message(`setup.channel.${facts()!.build!.channel}`)} \u00b7 ` : ''}
-      {props.overview.status ?? (page.pending() || update.pending() ? message('setup.checking') : page.error() || update.error() ? message('installations.update.failed')
+      {props.overview.status ?? (page.pending() || update.pending() ? <>{message('setup.checking')}<ProductWaitClock /></> : page.error() || update.error() ? message('installations.update.failed')
         : facts()?.build?.source !== 'published' ? facts()?.build?.label ?? message('installations.noSelectedBuild')
         : update.value()?.plan.refusal?.message ?? (update.value()?.plan.stale ? message('installations.update.cached')
           : available() || setupJobActive(update.value()?.activeJob) ? facts()?.build?.version : message('installations.update.same')))}
     </>} action={<div class="dinkster-actions">
+      <Show when={!props.overview.status && !page.pending() && !update.pending() && (page.error() ?? update.error())}>
+        {(error) => <Show when={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable}>
+          <ProductRetryButton disabled={props.disabled} onClick={() => page.load(read())} />
+        </Show>}
+      </Show>
       <ProductButton density="panel" aria-expanded={props.overview.history} onClick={props.overview.toggle}>{message('installations.history.title')}</ProductButton>
       <ReviewAction />
     </div>} status={<Show when={props.overview.history}><SelectedInstallationHistory root={props.root} revision={props.revision}
@@ -262,10 +268,10 @@ function InstallationSoftware(props: {
       retryPending={page.pending()} />}
   </Show>
   const FactValue = (props: { primary?: boolean; children: (value: InstallationFacts) => JSX.Element }) => <ProductPageAnswer page={page} arrival="none" fallback={
-    <Show when={page.error()} fallback={<span class="dinkster-project-fact-detail" role="status">{strings.loading}</span>}>
-      <Show when={props.primary} fallback={<span class="dinkster-project-fact-detail">{message('installations.factsNotLoaded')}</span>}><FactProblem /></Show>
+    <Show when={page.error()} fallback={<span class="dinkster-project-fact-detail" role="status">{strings.loading}<Show when={props.primary}><ProductWaitClock /></Show></span>}>
+      <span class="dinkster-project-fact-detail">{message('installations.factsNotLoaded')}</span>
     </Show>
-  }>{(value) => <>{props.children(value)}<Show when={page.error() && props.primary}>{' '}<FactProblem /></Show></>}</ProductPageAnswer>
+  }>{(value) => props.children(value)}</ProductPageAnswer>
   const SpaceProblem = () => <Show when={space.error()}>{(error) => <ProductInlineProblem message={error().message} retryPresentation="text"
     onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void space.load(readSpace()) } : undefined}
     retryPending={space.pending()} />}</Show>
@@ -273,7 +279,8 @@ function InstallationSoftware(props: {
         { label: message('installations.folder'), value: <ProductPath value={props.root} />, action: <Show when={props.openFolder && !openingFolder()}>
           <ProductButton density="panel" icon={ExternalLink} onClick={() => { void openFolder() }}>{message('projects.facts.showInFolder')}</ProductButton>
         </Show> },
-        { label: message('installations.host'), value: <FactValue primary>{(facts) => facts.host.kind === 'wsl' ? message('wsl.hostDescription') : message('resources.thisComputer')}</FactValue> },
+        { label: message('installations.host'), value: <FactValue primary>{(facts) => facts.host.kind === 'wsl' ? message('wsl.hostDescription') : message('resources.thisComputer')}</FactValue>,
+          get note() { return page.error() ? <FactProblem /> : undefined } },
         { label: message('setup.build'), value: <FactValue>{(facts) => facts.build?.label ?? message('installations.noSelectedBuild')}</FactValue> },
   ])
   const modelCopyFact = createMemo(() => ({ label: message('wsl.models'), value: message('wsl.modelsOnLinux'),

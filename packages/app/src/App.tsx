@@ -4466,14 +4466,12 @@ export function App(props: {
                                         app.backendForTab(tab()).id ===
                                           "local" && localUpdating()
                                       }
-                                      catalogPending={
+                                      catalogState={
                                         (backendsTick(),
-                                        !app.isOlderPage(tab()) &&
-                                          app
-                                            .backendForTab(tab())
-                                            .schemaState.get().status !==
-                                            "ready")
+                                        app.isOlderPage(tab()) ? undefined :
+                                          app.backendForTab(tab()).schemaState.get())
                                       }
+                                      onRetryCatalog={() => app.refreshBackendSchemas(app.backendForTab(tab()))}
                                       onOpenInstallation={
                                         props.shell &&
                                         status().role === "home" &&

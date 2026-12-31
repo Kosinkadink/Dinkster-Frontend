@@ -29,7 +29,7 @@ test('notes render, persist, copy atomically, and never reach the backend', asyn
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   let submitted: Record<string, unknown> | undefined
   await page.route('/supervisor/status', (route) =>
-    route.fulfill({ status: 502, body: 'no supervisor' }),
+    route.fulfill({ status: 404, body: 'no supervisor' }),
   )
   await page.route('/system_stats', (route) =>
     route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }),

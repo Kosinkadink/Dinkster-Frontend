@@ -1047,14 +1047,16 @@ Timing contract (`packages/app/src/boot-indicator.ts`):
 
 - The indicator appears only after **150ms**. A fast boot that loads
   and renders before then never flashes it.
-- After **3000ms** an additional line reads "Loading...". While the always-on
-  process confirms that Dinkster is starting, it reads "Starting Dinkster...";
-  the status is reread until the indicator is removed.
+- After **3000ms** a line names the pending status check or startup stage
+  and shows elapsed time. Status refreshes wait for the initial probe.
+- A failed status check or a **30-second** timeout offers Retry, which reloads
+  the same address. A standalone engine answers 404 or 410 for missing status;
+  a temporary server failure must not silently open an empty editor.
 - `hide()` cancels both timers and removes the element. It is called the
   moment the editor frame or projects page is mounted. Workflow recovery,
   node tables and the project name do not hold back the editor frame.
 
-The indicator is plain DOM/CSS (no framework, no new dependencies) and
+The indicator uses the shared loading clock and
 never blocks or delays startup - it is appended to the document body so
 rendering the shell cannot remove it before visible content is ready.
 

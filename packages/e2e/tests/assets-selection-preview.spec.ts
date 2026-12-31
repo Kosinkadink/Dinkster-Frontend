@@ -24,7 +24,7 @@ async function mockPreviewAssets(page: Page, browserName: string) {
   for (let offset = 44; offset < tone.length; offset += 2) tone.writeInt16LE(Math.round(Math.sin(offset / 7) * 10000), offset)
   let events: WebSocketRoute | undefined
   await page.routeWebSocket('**/api/events?*', (socket) => { events = socket })
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404 }))
   await page.route('/api/**', (route) => route.fulfill({ status: 503 }))
   await mockProjectPacks(page)
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {

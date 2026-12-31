@@ -147,7 +147,7 @@ async function sectionPoint(page: Page, nodeId: string): Promise<{ x: number; y:
 }
 
 test('node cards show intent controls without provider, arm, or pack leakage', async ({ page }, testInfo) => {
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: {}, devices: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: catalog }))
   await mockProjectPacks(page, ['dinkster-nodes-image', 'dinkster-nodes-generation', 'dinkster-vision-hed'])
@@ -291,7 +291,7 @@ test('node cards show intent controls without provider, arm, or pack leakage', a
 })
 
 test('unavailable vision capability identifies and anchors Preprocess Realistic Line Art', async ({ page }, testInfo) => {
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: {}, devices: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: catalog }))
   await page.route('/api/assets', (route) => route.fulfill({ status: 404, json: { error: 'no fixture library' } }))

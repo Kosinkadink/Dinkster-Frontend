@@ -80,6 +80,30 @@ describe('account control', () => {
     view.dispose()
   })
 
+  it('shows a stalled sign-in, retries failure and ignores a cancelled late link', async () => {
+    vi.useFakeTimers()
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const view = mount(signedOut)
+    await settle()
+    let release!: (value: Awaited<ReturnType<typeof view.connection.startAccountSignIn>>) => void
+    view.connection.startAccountSignIn.mockRejectedValueOnce(new Error('private detail'))
+      .mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+    view.root.querySelector<HTMLButtonElement>('button[aria-label="Sign in"]')!.click()
+    await settle()
+    expect(document.querySelector('dialog')?.textContent).toContain('Could not start sign-in')
+    const action = (name: string) => [...document.querySelectorAll('dialog button')].find((button) => button.textContent === name) as HTMLButtonElement
+    action('Retry').click()
+    await vi.advanceTimersByTimeAsync(4100)
+    expect(document.querySelector('dialog')?.textContent).toContain('Signing in... 0:04')
+    action('Cancel').click()
+    release({ ...signedOut, signIn: 'pending', authorizationUrl: 'https://identity.example.test/late' })
+    await settle()
+    expect(open).not.toHaveBeenCalled()
+    expect(document.querySelector('dialog')).toBeNull()
+    view.dispose()
+  })
+
   it('keeps sign-out visible when an earlier account poll finishes late', async () => {
     vi.useFakeTimers()
     const signedIn: AccountStatus = { ...signedOut, signedIn: true,

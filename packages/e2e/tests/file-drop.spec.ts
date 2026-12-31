@@ -132,7 +132,7 @@ async function installLatentDropBackend(page: Page): Promise<void> {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'none' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'none' }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: STARTUP_CATALOG }))
   await page.goto('/')
   await waitForWorkspaceReady(page, 4)

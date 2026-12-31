@@ -6,7 +6,7 @@ for (const kind of ['IMAGE', 'POINTS'] as const) for (const nested of kind === '
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.route(/\/api\//, (route) => route.fulfill({ status: 404, json: { error: 'Isolated fixture' } }))
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'isolated' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'test' }, devices: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'image-test', schemaWire: 2 }, nodes: {} } }))
   await page.routeWebSocket('**/api/events?*', () => {})
@@ -217,7 +217,7 @@ for (const kind of ['IMAGE', 'POINTS'] as const) for (const nested of kind === '
 
 test('Save Video plays the returned batch only until the saved file arrives', async ({ page }) => {
   await page.route(/\/api\//, (route) => route.fulfill({ status: 404, json: { error: 'Isolated fixture' } }))
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'isolated' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'test' }, devices: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'image-test', schemaWire: 2 }, nodes: {} } }))
   await page.routeWebSocket('**/api/events?*', () => {})

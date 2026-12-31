@@ -3,7 +3,7 @@ import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady } f
 
 for (const survivors of ['some', 'none', 'list', 'unstable'] as const)
   test(`Replace rematches a remote choice or refuses atomically: ${survivors}`, async ({ page }) => {
-    await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated replacement test' }))
+    await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'isolated replacement test' }))
     await page.route('/api/nodes*', (route) => route.fulfill({ json: {
       schemaVersion: 1, epoch: 1, dinkster: { version: 'replacement-test', schemaWire: 2 }, nodes: {},
     } }))
@@ -115,7 +115,7 @@ for (const [lossCount, mode] of [
   [0, 'unwired'],
 ] as const)
   test(`Replace ${mode} previews ${lossCount} losses, keeps compatible wires, cancels unchanged, and undoes once`, async ({ page }) => {
-    await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated replacement test' }))
+    await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'isolated replacement test' }))
     await page.route('/api/nodes*', (route) =>
       route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'replacement-test', schemaWire: 2 }, nodes: {} } }),
     )

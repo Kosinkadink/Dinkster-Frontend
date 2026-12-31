@@ -11,7 +11,7 @@ test('auth-off principals retain permission toggles through the production decod
   const keys = Object.keys(categories)
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'fixture', schemaWire: 2 }, nodes: {} } }))
   await page.route('**/api/sessions?*', (route) => route.fulfill({ json: { sessions: [] } }))
-  await page.route('**/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('**/supervisor/status', (route) => route.fulfill({ status: 404, body: 'no supervisor' }))
   await page.route('**/api/principals', (route) => route.fulfill({ json: [
     { principalId: 'local', kind: 'human', local: true, self: true, scopes: ['local'], categories },
     { principalId: 'agent:local', kind: 'agent', local: true, ownerId: 'local', categories: { ...categories, execute: false } },

@@ -5,7 +5,7 @@ import { desktopWindows } from './desktop-windows.js'
 test.beforeEach(async ({ context }) => desktopWindows(context))
 
 async function disableSupervisorDiscovery(page: Page): Promise<void> {
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'no supervisor' }))
 }
 
 async function waitForWorkspaceReady(page: Page): Promise<void> {

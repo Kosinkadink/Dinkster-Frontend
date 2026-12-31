@@ -53,7 +53,7 @@ async function accountFixture(page: Page) {
     deleted: false, environment: null, accountProject: state.link })
   const sibling = { ...project(), id: 'sibling', name: 'Other project', accountProject: null }
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$)))/, (route) => route.fulfill({ status: 404 }))
-  await page.route('/supervisor/**', (route) => route.fulfill({ status: 503, body: 'No supervisor in account fixture' }))
+  await page.route('/supervisor/**', (route) => route.fulfill({ status: 404, body: 'No supervisor in account fixture' }))
   await page.route('/memory/**', (route) => route.fulfill({ status: 503, body: 'No memory service in account fixture' }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('/api/principals', (route) => route.fulfill({ json: [

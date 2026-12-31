@@ -15,7 +15,7 @@ test('reviews the same import note for installed and registry replacements witho
   ] }
   const schema = { schemaVersion: 2, displayName: 'Reviewed Text', body, replacements: [rule] }
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 503 }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404 }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await mockProjectPacks(page)
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
@@ -77,7 +77,7 @@ test('keeps installed conversions and editable missing-pack placeholders during 
   const installed = { schemaVersion: 2, displayName: 'Installed Text', body: [stringPort],
     replacements: [{ from: 'InstalledLegacy', cases: [{ to: 'dinkster.text.installed', inputs: { text: { kind: 'copy', input: 'text' } }, outputs: {} }] }] }
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 503 }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404 }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     dinkster: { version: 'test', schemaWire: 2 }, nodes: { 'dinkster.text.installed': installed },
   } }))
@@ -136,7 +136,7 @@ test('refuses an unscoped import review and preserves edits as the active regist
   let installed = false
   let installationRequests = 0
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 503 }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404 }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     dinkster: { version: 'test', schemaWire: 2 }, epoch: installed ? 2 : 1, nodes: installed ? {
       'dinkster.image.save_image': { schemaVersion: 2, displayName: 'SaveImage', body: [] },

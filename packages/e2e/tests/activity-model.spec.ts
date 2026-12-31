@@ -33,7 +33,7 @@ const records = Array.from({ length: 27 }, (_, index) => ({
 async function installFixture(page: Page): Promise<void> {
   await mockProjectPacks(page)
   await page.routeWebSocket('**/api/events?*', () => {})
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'fixture has no supervisor' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'fixture has no supervisor' }))
   await page.route('/api/diagnostics*', (route) => route.fulfill({ json: { diagnostics: [] } }))
   await page.route('/api/mounts', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {

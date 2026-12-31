@@ -4,7 +4,7 @@ import type { LookupClient } from '@dinkster/client'
 test('lookup scenes cross the worker boundary, refresh and retain validation', async ({ page }, info) => {
   let answer: unknown = 3
   let options: unknown = ['first', 'second']
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated test' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'isolated test' }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, nodes: {},
   } }))
@@ -57,7 +57,7 @@ test('lookup scenes cross the worker boundary, refresh and retain validation', a
 })
 
 test('automatic numbers keep their label and marking with a whole value or none at minimum width', async ({ page }, info) => {
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated test' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'isolated test' }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, nodes: {},
   } }))

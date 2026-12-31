@@ -756,7 +756,7 @@ for (const scenario of [
       await expect(
         page
           .getByTestId("engine-run-control")
-          .getByText("Starting...", { exact: true })
+          .getByText("Loading nodes...", { exact: true })
           .last(),
       ).toBeVisible();
       await expect(page.getByTestId("queue-button")).toHaveCount(0);

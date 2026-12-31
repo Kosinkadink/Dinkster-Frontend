@@ -24,7 +24,7 @@ for (const missingIndices of [[0, 1, 2, 3], [2], [3]]) {
       await page.screenshot({ path: join(proofDir, `${missingIndices.join('-')}-${state}.png`), animations: 'disabled' })
     }
     await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
-    await page.route('/supervisor/status', (route) => route.fulfill({ status: 503 }))
+    await page.route('/supervisor/status', (route) => route.fulfill({ status: 404 }))
     await page.route('/memory/status', (route) => route.fulfill({ status: 503 }))
     await page.routeWebSocket('**/api/events*', () => {})
     await mockProjectPacks(page)

@@ -21,7 +21,7 @@ function mount(initial: SupervisorStatus, onRestart: () => Promise<void> = async
   const [catalogPending, setCatalogPending] = createSignal(false)
   const root = document.createElement('div')
   document.body.append(root)
-  unmount = render(() => <EngineRunControl status={status()} recovery={recovery()} catalogPending={catalogPending()}
+  unmount = render(() => <EngineRunControl status={status()} recovery={recovery()} catalogState={catalogPending() ? { status: 'loading' } : undefined}
     baseUrl="http://engine.test" onRestart={onRestart}>Run</EngineRunControl>, root)
   const button = (label: string) => [...root.querySelectorAll('button')].find((item) => item.textContent === label)!
   return { root, setStatus, setRecovery, setCatalogPending, button }
@@ -84,7 +84,7 @@ describe('EngineRunControl', () => {
     setStatus({ protocol: 1, state: 'ready' })
     expect(root.textContent).toBe('Run')
     setCatalogPending(true)
-    expect(root.textContent).toContain('Starting')
+    expect(root.textContent).toContain('Loading nodes')
     expect(root.textContent).not.toContain('Run')
     setCatalogPending(false)
     setStatus({ protocol: 1, state: 'ready', progress: { done: 1, total: 4 } })

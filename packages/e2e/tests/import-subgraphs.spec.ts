@@ -43,7 +43,7 @@ async function expectSchemasReady(page: Page): Promise<void> {
 }
 
 nativeTest('does not paint migrating legacy nodes as missing but keeps unavailable nodes marked', async ({ page }) => {
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'no supervisor' }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'import-replacement-test', schemaWire: 2 }, packs: {},
     nodes: { CurrentImage: { displayName: 'Empty image', body: [
@@ -96,7 +96,7 @@ nativeTest('retains unattached typed boundary slots without phantom destinations
   await page.setViewportSize({ width: 1600, height: 1400 })
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'no supervisor' }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'unbound-scene-test', schemaWire: 2 }, packs: {},
     nodes: { Relay: { displayName: 'Relay', category: 'test', body: [
@@ -146,7 +146,7 @@ nativeTest('retains unattached typed boundary slots without phantom destinations
 })
 
 nativeTest('draws, rebinds, and extracts an imported input boundary with mixed direct and reroute fanout', async ({ page }, testInfo) => {
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'no supervisor' }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'junction-scene-test', schemaWire: 2 }, packs: {},
     nodes: { Relay: { displayName: 'Relay', category: 'test', body: [
@@ -340,7 +340,7 @@ nativeTest.describe('native structural output boundaries', () => {
       route.fulfill({ status: 503, body: 'Frontend contract fixture' }),
     )
     await page.route('/supervisor/status', (route) =>
-      route.fulfill({ status: 503 }),
+      route.fulfill({ status: 404 }),
     )
     await page.route('/api/nodes*', (route) =>
       route.fulfill({

@@ -3,7 +3,7 @@ import type { DinksterConnection } from '@dinkster/client'
 
 test('asset chooser gaps and preview resize and remember their sizes across windows and reloads', async ({ page }, testInfo) => {
   await page.routeWebSocket('**/api/events?*', () => {})
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404 }))
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
   await page.route(/\/api\/assets\/blake3[^/]+(?:\/thumbnail)?(?:\?.*)?$/, (route) => route.fulfill({
     contentType: 'image/png', path: new URL('../fixtures/media-overlay/with_metadata.png', import.meta.url).pathname,

@@ -44,7 +44,7 @@ async function addNodeAndOpenHelp(page: Page, type: string): Promise<void> {
 test('documented node context Help renders its immutable Markdown page', async ({ page }) => {
   await page.routeWebSocket('**/api/events*', () => {})
   await page.route('/supervisor/status', (route) =>
-    route.fulfill({ status: 502, contentType: 'text/plain', body: 'no supervisor' }),
+    route.fulfill({ status: 404, contentType: 'text/plain', body: 'no supervisor' }),
   )
   await page.route('/system_stats', (route) =>
     route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }),

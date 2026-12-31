@@ -14,7 +14,7 @@ const imageOutput = (names: readonly string[]) => ({
 })
 
 async function mockBackend(page: Page): Promise<void> {
-  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated proof' }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'isolated proof' }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'output-proof', schemaWire: 2 }, nodes: {},
   } }))
