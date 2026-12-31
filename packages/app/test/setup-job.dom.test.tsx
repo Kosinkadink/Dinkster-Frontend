@@ -96,7 +96,7 @@ it.each(['completed', 'cancelled'] as const)('keeps cancellation pending until c
   const installation = vi.fn()
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === 'DELETE') state = { ...running, state: 'cancelling' }
-    return answer(url.endsWith('/supervisor/setup') ? { plan, activeJob: state } : state)
+    return answer(new URL(url, 'http://localhost').pathname === '/supervisor/setup' ? { plan, activeJob: state } : state)
   }))
   const setup = controller({ onInstallation: installation })
   await tick()
@@ -142,7 +142,7 @@ it('waits for maintenance without presenting, cancelling or completing it as set
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === 'DELETE') deletes++
     if (url.endsWith('/active')) return answer({ activeJob: state })
-    return answer(url.endsWith('/supervisor/setup') ? { plan, activeJob: state } : state)
+    return answer(new URL(url, 'http://localhost').pathname === '/supervisor/setup' ? { plan, activeJob: state } : state)
   }))
   const setup = controller({ onInstallation: installation })
   await tick()

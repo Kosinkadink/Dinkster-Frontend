@@ -761,6 +761,37 @@ it('keeps a failed setup error visible without a dismiss action and removes acti
   expect(button('Set up').disabled).toBe(false)
 })
 
+it('makes the location and build editable before an estimate can authorize setup', async () => {
+  vi.useFakeTimers()
+  let resolve!: (response: Response) => void
+  const posts: string[] = []
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    if (url.includes('/folders/places')) return Promise.resolve(answer({ places: [] }))
+    if (init?.method === 'POST') posts.push(String(init.body))
+    return new Promise<Response>((done) => { resolve = done })
+  })
+  dispose = render(() => <SetupForm surface="projects" />, document.body)
+  resolve(answer({ location: { root: plan.root, channel: plan.channel }, activeJob: null }))
+  await vi.advanceTimersByTimeAsync(200)
+  expect(document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')?.value).toBe(plan.root)
+  resolve(answer({ preview: 'first', build: { ...plan, id: undefined }, activeJob: null }))
+  await vi.advanceTimersByTimeAsync(300)
+  expect(document.body.textContent).toContain('Estimating download size')
+  expect(button('Set up').disabled).toBe(true)
+  const late = resolve
+  button('Change build').click()
+  document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="CPU only"]')!.click()
+  late(answer({ plan, activeJob: null }))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(button('Set up').disabled).toBe(true)
+  expect(document.body.textContent).not.toContain('NVIDIA graphics card build')
+  resolve(answer({ plan: { ...plan, buildLabel: 'CPU only', variant: 'cpu' }, activeJob: null }))
+  await vi.advanceTimersByTimeAsync(500)
+  expect(button('Set up').disabled).toBe(false)
+  expect(document.body.textContent).toContain('CPU only')
+  expect(posts).toEqual([])
+})
+
 it.each(['browser', 'win32'])('keeps known setup boxes through delayed answers, local failure and retry without authorizing an unknown plan on %s', async (platform) => {
   vi.useFakeTimers()
   const toolbar = document.createElement('div')
@@ -794,7 +825,7 @@ it.each(['browser', 'win32'])('keeps known setup boxes through delayed answers, 
   await vi.advanceTimersByTimeAsync(199)
   expect(document.querySelector('[role="status"]')).toBeNull()
   await vi.advanceTimersByTimeAsync(1)
-  expect([...document.querySelectorAll('[role="status"]')].map((node) => node.textContent)).toEqual(['Checking...', 'Checking...'])
+  expect([...document.querySelectorAll('[role="status"]')].map((node) => node.textContent)).toEqual(['Finding the installation folder...', 'Checking compatible builds...'])
   expect(document.body.textContent).not.toContain(plan.root)
   expect(document.body.textContent).not.toContain('NVIDIA graphics card build')
   resolve(answer({ plan, activeJob: null }))
