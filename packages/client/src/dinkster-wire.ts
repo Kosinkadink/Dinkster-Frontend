@@ -3406,6 +3406,7 @@ export interface HistoryRunRecord {
   readonly clientId: string;
   readonly jobId: string;
   readonly state: "completed" | "failed" | "cancelled" | "interrupted";
+  readonly attemptId?: number;
   readonly priority: number;
   readonly submittedAt: number;
   readonly finishedAt: number;
@@ -3490,6 +3491,8 @@ export const decodeHistoryRun = (v: unknown): HistoryRunRecord | undefined => {
       typeof r["clientId"] === "string" &&
       typeof r["jobId"] === "string" &&
       (HISTORY_STATES as readonly string[]).includes(r["state"] as string) &&
+      (r["attemptId"] === undefined ||
+        (Number.isSafeInteger(r["attemptId"]) && (r["attemptId"] as number) >= 1)) &&
       typeof r["priority"] === "number" &&
       Number.isFinite(r["priority"]) &&
       typeof r["submittedAt"] === "number" &&

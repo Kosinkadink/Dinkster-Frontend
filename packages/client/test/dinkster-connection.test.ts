@@ -5244,6 +5244,24 @@ describe("result asset offers", () => {
       "http://test/api/library/terminal-results/job%2Fref?scope=team%2Fone",
     );
     expect(requests[0]!.init?.cache).toBe("no-store");
+    const history = {
+      runId: output.jobRef, jobRef: output.jobRef, jobId: "j1", clientId: "old-browser",
+      scope: request.scope, attemptId: 2, state: "completed" as const, priority: 0,
+      submittedAt: 1, finishedAt: 2, executed: 1, cached: 0, skipped: 0,
+    };
+    const { conn: retained } = submitHarness(() => jsonResponse(200, {
+      ...wire, identity: { clientId: history.clientId, jobId: history.jobId },
+    }));
+    await expect(retained.fetchHistoryResultAssets(history)).resolves.toMatchObject({ attemptId: 2, offers: [output, expect.anything()] });
+    const { attemptId: _attemptId, ...unstamped } = history;
+    for (const changed of [
+      { ...history, attemptId: 1 },
+      unstamped,
+      { ...history, state: "failed" as const },
+      { ...history, clientId: "wrong-browser" },
+      { ...history, scope: "wrong-scope" },
+      { ...history, jobId: "wrong-job" },
+    ]) await expect(retained.fetchHistoryResultAssets(changed)).rejects.toThrow();
     for (const mismatch of [
       { scope: "foreign" },
       { jobRef: "foreign" },
