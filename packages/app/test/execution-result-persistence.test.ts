@@ -123,9 +123,15 @@ describe('execution result persistence', () => {
     expect(loadExecutionResults(identity)).toEqual(quotaBounded)
   })
 
-  it('clears stale backend/runtime identity partitions and explicit backend state', () => {
+  it('retains historical references across engine versions for proof-checked restoration', () => {
+    saveExecutionResult(completed('job-1'), identity)
+    expect(loadExecutionResults({ ...identity, serverVersion: '2.0.0' }).map(result => result.jobRef)).toEqual(['run-job-1'])
+    expect(loadExecutionResults(identity).map(result => result.jobRef)).toEqual(['run-job-1'])
+  })
+
+  it('clears stale backend identity partitions and explicit backend state', () => {
     for (const changed of [{ ...identity, baseUrl: 'http://different' }, { ...identity, clientId: 'different-client' },
-      { ...identity, serverVersion: '2.0.0' }, { ...identity, schemaWire: 2 }]) {
+      { ...identity, schemaWire: 2 }]) {
       saveExecutionResult(completed('job-1'), identity)
       expect(loadExecutionResults(changed)).toEqual([])
       expect(loadExecutionResults(identity)).toEqual([])

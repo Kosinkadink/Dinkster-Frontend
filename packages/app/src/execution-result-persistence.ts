@@ -207,7 +207,6 @@ export function loadExecutionResults(backend: ExecutionResultBackendIdentity): r
     result.backend.connection === backend.connection &&
     result.backend.baseUrl === backend.baseUrl &&
     result.backend.clientId === backend.clientId &&
-    result.backend.serverVersion === backend.serverVersion &&
     result.backend.schemaWire === backend.schemaWire
   const staleIdentity = results.some((result) =>
     result.backend.connection === backend.connection && !matches(result))

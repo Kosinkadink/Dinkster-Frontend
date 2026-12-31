@@ -59,7 +59,8 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
       return undefined;
     // The catalog hash includes installation metadata. Across a catalog
     // change, require the original source to attest every used interface.
-    const changedCatalog = result.proof.schemaHash !== registry.hash;
+    const changedCatalog = result.proof.schemaHash !== registry.hash ||
+      result.backend.serverVersion !== registry.server?.version;
     if (changedCatalog) {
       for (const graph of Object.values(document.graphs)) {
         for (const node of Object.values(graph.nodes)) {
@@ -137,11 +138,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
     // Never use browser descriptors or terminal output roots to revive intermediates.
     const terminal =
       job === undefined
-        ? await backend.connection.fetchTerminalResultAssets(
-            result.jobRef,
-            result.ref.prompt,
-            LIBRARY_SCOPE,
-          )
+        ? await backend.connection.fetchHistoryResultAssets(history)
         : undefined;
     if (!stillCurrent()) return null;
     if (

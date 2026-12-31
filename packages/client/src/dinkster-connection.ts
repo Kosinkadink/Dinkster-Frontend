@@ -2016,6 +2016,7 @@ export class DinksterConnection {
     jobRef: string,
     jobId: string,
     scope = "local",
+    clientId = this.clientId,
   ): Promise<TerminalResultAssets | undefined> {
     const res = await this.api.libraryRecords.terminalResult(jobRef, scope);
     if (res.status === 404) return undefined;
@@ -2037,7 +2038,7 @@ export class DinksterConnection {
       ) ||
       typeof value["complete"] !== "boolean" ||
       !record(value["identity"]) ||
-      value["identity"]["clientId"] !== this.clientId ||
+      value["identity"]["clientId"] !== clientId ||
       value["identity"]["jobId"] !== jobId ||
       !record(value["resultOffers"]) ||
       (value["artifacts"] !== null && !Array.isArray(value["artifacts"]))
@@ -2084,6 +2085,16 @@ export class DinksterConnection {
       complete: value["complete"],
       offers,
     };
+  }
+
+  /** Recover saved files only for the exact authorized history attempt. */
+  async fetchHistoryResultAssets(run: HistoryRunRecord): Promise<TerminalResultAssets | undefined> {
+    if (run.attemptId === undefined)
+      throw new Error("Stored run has no terminal attempt identity");
+    const terminal = await this.fetchTerminalResultAssets(run.jobRef, run.jobId, run.scope, run.clientId);
+    if (terminal !== undefined && (terminal.attemptId !== run.attemptId || terminal.state !== run.state))
+      throw new Error("Stored run terminal identity mismatch");
+    return terminal;
   }
 
   /**

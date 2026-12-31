@@ -118,7 +118,7 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
     if (jobId === '') return route.fulfill({ status: 404, json: { error: 'not found' } })
     return route.fulfill({ json: {
       runId, jobRef: runId, scope: 'local', clientId: CLIENT_ID, jobId,
-      state: 'completed', priority: 0, submittedAt: 100, finishedAt: runId === 'run-a' ? 110 : 210,
+      state: 'completed', attemptId: 1, priority: 0, submittedAt: 100, finishedAt: runId === 'run-a' ? 110 : 210,
       executed: runId === 'run-a' ? 3 : 1, cached: 0, skipped: 0,
       sourceDocument: SOURCE_DIGEST, principalId: servedPrincipalId, principalKind: PRINCIPAL.kind,
     } })
@@ -346,5 +346,9 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
 
   servedCatalog = { ...catalog, dinkster: { ...catalog.dinkster, version: 'different-runtime' } }
   await reloadSavedResults()
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.store.executions.get().size)).toBe(0)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.store.executions.get().size)).toBe(1)
+  expect(await page.evaluate(() => {
+    const run = [...window.__dinksterTest!.app.store.executions.get().values()][0]! as unknown as ExecutionState
+    return { artifacts: run.artifacts, outputs: run.outputs, nodes: run.nodes }
+  })).toEqual({ artifacts: [{ ...savedArtifact, index: 0 }], outputs: {}, nodes: { producer: { state: 'done' } } })
 })

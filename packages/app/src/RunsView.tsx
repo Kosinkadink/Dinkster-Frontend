@@ -694,14 +694,18 @@ export function createRunsView(host: RunsViewHost) {
           throw new Error("Stored run is no longer available");
         const job = await backend.connection.fetchHistoryJob(run);
         if (!current()) return;
-        if (job === undefined) {
-          // An interrupted run never finished, so the engine kept no outputs to load; its reason line says so.
-          if (run.state === "interrupted") return;
+        // Interrupted runs never sealed outputs. Other retained runs may
+        // outlive the queue, but must still prove their publication identity.
+        if (job === undefined && run.state === "interrupted") return;
+        const terminal = job === undefined
+          ? await backend.connection.fetchHistoryResultAssets(run)
+          : undefined;
+        if (!current()) return;
+        if (job === undefined && terminal === undefined)
           throw new Error("Retained outputs are no longer available");
-        }
-        if (job.state === "queued" || job.state === "running")
+        if (job?.state === "queued" || job?.state === "running")
           throw new Error("Stored run is no longer terminal");
-        const rawOutputs = job.outputs;
+        const rawOutputs = job?.outputs;
         if (
           rawOutputs !== undefined &&
           (typeof rawOutputs !== "object" ||
@@ -716,11 +720,15 @@ export function createRunsView(host: RunsViewHost) {
         ) {
           throw new Error("Stored run outputs are malformed");
         }
+        const artifacts = job?.artifacts ?? terminal?.offers.flatMap(offer =>
+          offer.complete && offer.artifact !== undefined ? [offer.artifact] : []) ?? [];
         const execution: ExecutionState = {
           ...storedRunSummary(backend.id, run),
-          nodes: nodeStatesFromDinksterJob(job),
+          nodes: job === undefined
+            ? Object.fromEntries(artifacts.map(artifact => [artifact.nodeId, { state: "done" as const }]))
+            : nodeStatesFromDinksterJob(job),
           outputs: (rawOutputs as ExecutionState["outputs"]) ?? {},
-          artifacts: job.artifacts ?? [],
+          artifacts,
           artifactsHydrated: true,
         };
         const values = backend.connection.historyValues(run);
