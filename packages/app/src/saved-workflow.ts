@@ -4,13 +4,33 @@ import {
   resolvePreviewPolicy, t, type JsonObject,
   type CommandInvocation, type CompileResult, type Diagnostic, type ExecutionScope, type Json, type LookupAnswerState,
 } from '@dinkster/core'
-import { ExecutionRequestError, RequestFailure, type DinksterConnection, type LookupCall } from '@dinkster/client'
+import { EngineNotReadyError, ExecutionRequestError, RequestFailure, requestWithDeadline, type DinksterConnection, type LookupCall } from '@dinkster/client'
 import { load3dKind, webcamKind } from '@dinkster/widgets'
 import { fileFactAnswer } from './file-fact-answer.js'
 import { importTranslations } from './import-translations.js'
 import { planBlueprintReplacements } from './blueprint-replacements.js'
 import { workflowReplacements } from './workflow-replacements.js'
 import { prepareWorkflow, queueCaptureTargets, virtualResolver, workflowCompileInput } from './workflow-preparation.js'
+
+function savedWorkflowSchemas(connection: DinksterConnection, ifNoneMatch?: string) {
+  return requestWithDeadline(async signal => {
+    for (;;) {
+      signal.throwIfAborted()
+      try { return await connection.fetchSchemas({ signal, ifNoneMatch }) }
+      catch (error) {
+        signal.throwIfAborted()
+        if (!(error instanceof EngineNotReadyError) || error.state !== 'starting') throw error
+      }
+      // Only catalog reads wait for startup. No submitted work enters this loop.
+      await new Promise<void>((resolve, reject) => {
+        const abort = () => { clearTimeout(timer); reject(signal.reason) }
+        const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve() }, 250)
+        signal.addEventListener('abort', abort, { once: true })
+        if (signal.aborted) abort()
+      })
+    }
+  }, 'Engine did not finish starting within 30 seconds.', connection.assetAuthority.principalSignal)
+}
 
 export async function prepareSavedWorkflow(connection: DinksterConnection, raw: unknown, scope: ExecutionScope): Promise<CompileResult> {
   const principal = connection.assetAuthority.principalSignal
@@ -21,7 +41,7 @@ export async function prepareSavedWorkflow(connection: DinksterConnection, raw: 
   }
   const native = legacy ? undefined : loadDocument(raw)
   if (native && !native.document) return { ok: false, diagnostics: native.diagnostics }
-  const registry = await connection.fetchSchemas()
+  const registry = await savedWorkflowSchemas(connection)
   const { replacements } = registry
   const decoded = replacements && (!native?.document || documentNeedsReplacementRules(native.document, replacements.sources, registry.schemas))
     ? await connection.fetchReplacementRules(replacements.hash) : undefined
@@ -132,7 +152,7 @@ export async function savedWorkflow(connection: DinksterConnection, raw: unknown
   const options = { workflowName, previews: resolvePreviewPolicy(artifact.snapshot, artifact.provenance, 'off') }
   const summary = { semanticHash: artifact.semanticHash, schemaHash: artifact.schemaHash, scope,
     choices: artifact.choices, listCountChoices: artifact.listCountChoices, diagnostics: artifact.diagnostics }
-  await connection.fetchSchemas({ ifNoneMatch: connection.schemasEtag })
+  await savedWorkflowSchemas(connection, connection.schemasEtag)
   principal.throwIfAborted()
   if (action === 'check') return { ...summary, ...await connection.checkWorkflow(artifact, options) }
   let jobRef: string | undefined
