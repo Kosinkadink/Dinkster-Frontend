@@ -9,6 +9,7 @@ test("portable projects retain unresolved work without an engine and remember on
     uid: "12345678-1234-4234-8234-123456789abc",
     name: "Travelling studio",
     created: "2026-01-01T00:00:00Z",
+    lastOpenedAt: null as string | null,
     revision: 7,
     deleted: false,
     environment: {
@@ -51,6 +52,7 @@ test("portable projects retain unresolved work without an engine and remember on
   let available = true;
   let bindingWrites = 0;
   let engineStarts = 0;
+  let opened = 0;
   let engineRoot: string | undefined;
   let actualEnvironmentId = "explicit-environment";
   const submissions: Record<string, unknown>[] = [];
@@ -160,6 +162,12 @@ test("portable projects retain unresolved work without an engine and remember on
       });
     if (path === "/api/projects")
       return route.fulfill({ json: { items: [project], cursor: null } });
+    if (path === "/api/projects/portable/opened") {
+      expect(route.request().method()).toBe("POST");
+      opened++;
+      project.lastOpenedAt = new Date().toISOString();
+      return route.fulfill({ json: { project } });
+    }
     if (path === "/api/projects/portable")
       return route.fulfill({ json: { project } });
     if (path === "/api/projects/portable/needs")
@@ -227,6 +235,7 @@ test("portable projects retain unresolved work without an engine and remember on
     )
     .toEqual(original);
   await expect(page.getByTestId("graph-canvas")).toBeVisible();
+  await expect.poll(() => opened).toBe(1);
   await expect
     .poll(() =>
       page.evaluate(
@@ -346,6 +355,7 @@ test("portable projects retain unresolved work without an engine and remember on
   await page.getByRole("menuitem", { name: "Nightly experiments", exact: true }).click();
   await expect(page.getByTestId("app-shell")).toHaveAttribute("data-view", "editor");
   await expect(page.getByTestId("queue-button")).toBeEnabled();
+  await expect.poll(() => opened).toBe(2);
   expect(preference).toBe("stable-id");
   expect(bindingWrites).toBe(1);
   actualEnvironmentId = "replacement-environment";
@@ -365,4 +375,16 @@ test("portable projects retain unresolved work without an engine and remember on
   expect(preference).toBe("stable-id");
   expect(bindingWrites).toBe(1);
   await page.screenshot({ path: testInfo.outputPath("run-once-reselected.png") });
+  available = true;
+  await page.goto("/");
+  const projectRow = page.getByRole("option").filter({ hasText: project.name });
+  await expect(projectRow).toContainText("Opened");
+  await expect(projectRow).not.toContainText("Never opened");
+  await page.screenshot({ path: testInfo.outputPath("project-opened-history.png") });
+  await projectRow.click();
+  const previousOpens = opened;
+  await page.getByTestId("projects-open").click();
+  await expect(page.getByTestId("queue-button")).toBeEnabled();
+  await expect.poll(() => opened).toBe(previousOpens + 1);
+  expect(engineRoot).toBe("/stable");
 });
