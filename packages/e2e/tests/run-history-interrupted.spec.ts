@@ -124,6 +124,9 @@ const unstampedRecord = {
 async function installFixture(page: Page, records: readonly unknown[] = [stampedRecord, unstampedRecord]): Promise<{ submitted(): Record<string, unknown> | undefined }> {
   let submitted: Record<string, unknown> | undefined
   await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route('/api/auth/authority', (route) => route.fulfill({ json: {
+    principalId: 'history-user', local: true, grants: { local: ['history:read'] }, sessionId: null,
+  } }))
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: nativeTable }))
@@ -136,6 +139,8 @@ async function installFixture(page: Page, records: readonly unknown[] = [stamped
     route.fulfill({ json: { records } }))
   await page.route((url) => url.pathname === `/api/history/${stampedRecord.runId}`, (route) =>
     route.fulfill({ json: stampedRecord }))
+  await page.route((url) => url.pathname === `/api/jobs/by-ref/${stampedRecord.jobRef}`, (route) =>
+    route.fulfill({ status: 404 }))
   // Content-addressed vault: GET serves the producing document's bytes;
   // POST (the resubmission's stamp upload) acknowledges the same digest.
   // The client percent-encodes the digest (blake3%3A...) in the asset path.
@@ -282,6 +287,9 @@ test('visible stored rows load details once and keep image/video thumbnails when
 
   await page.route('**/thumbnail-owner/api/**', (route) => {
     const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/api/auth/authority')) return route.fulfill({ json: {
+      principalId: 'thumbnail-user', local: true, grants: { local: ['history:read'] }, sessionId: null,
+    } })
     if (path.endsWith('/api/nodes')) return route.fulfill({ json: nativeTable })
     if (path.endsWith('/api/history')) return route.fulfill({ json: { records } })
     if (path.endsWith(`${still}/thumbnail`)) return route.fulfill({

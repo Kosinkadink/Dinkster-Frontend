@@ -100,6 +100,9 @@ async function nativeSetup(added = app.addBackend('http://native:8000', 'Native'
   vi.spyOn(added.connection.api.identity, 'authority').mockResolvedValue({
     principalId: 'history-user', local: false, grants: { local: ['history:read', 'jobs:cancel'] }, sessionId: null,
   })
+  vi.spyOn(added.connection, 'getProject').mockImplementation(async id => ({
+    id, name: 'Project', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false, accountProject: null,
+  }))
   added.registry.set(buildDinksterRegistry(added.id, nodesPayload))
   app.registry.set(buildDinksterRegistry(app.connection.id, nodesPayload))
   expect((await app.openDocument(CHAIN_DOC, 'Chain'))).toEqual([])
@@ -200,6 +203,43 @@ describe('groupNoOpHistoryRuns', () => {
 })
 
 describe('runsSource', () => {
+  it('lists and reopens the exact producing workflow in its linked history scope', async () => {
+    const { backend } = await nativeSetup()
+    const accountProject = { issuer: 'https://identity.example', id: '11111111-2222-4333-8444-555555555555' }
+    const scope = `project:${accountProject.id}`
+    vi.mocked(backend.connection.api.identity.authority).mockResolvedValue({
+      principalId: 'history-user', local: false, grants: { [scope]: ['history:read'] }, sessionId: null,
+    })
+    vi.mocked(backend.connection.getProject).mockImplementation(async id => ({
+      id, name: 'Linked', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false, accountProject,
+    }))
+    vi.spyOn(backend.connection, 'listHistory').mockImplementation(async request => ({
+      records: request.scope === scope ? [run({ scope })] : [],
+    }))
+    vi.spyOn(backend.connection, 'getHistoryRun').mockImplementation(async (id, requestedScope) =>
+      requestedScope === scope && id === 'run-1' ? run({ scope }) : undefined)
+    vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(CHAIN_DOC))
+    const page = await runsSource(app).page({ query: '', limit: 24 })
+    expect(page.items.map(item => item.id)).toEqual(['run-1'])
+    expect(await app.openRunWorkflow(page.items[0]!.id, backend.id)).toBe(true)
+    expect(app.activeTab()?.store.doc.lineage).toBe(CHAIN_DOC.lineage)
+  })
+
+  it('discards an old page and its continuation when the project link changes', async () => {
+    const { backend } = await nativeSetup()
+    let release!: (page: { records: HistoryRunRecord[]; cursor: string }) => void
+    vi.spyOn(backend.connection, 'listHistory').mockImplementation(() => new Promise(resolve => { release = resolve }))
+    const source = runsSource(app)
+    const previous = source.readIdentity!()
+    const reading = source.page({ query: '', limit: 24 })
+    const refused = expect(reading).rejects.toMatchObject({ name: 'AbortError' })
+    await vi.waitFor(() => expect(release).toBeDefined())
+    backend.connection.ingest({ type: 'library_changed', kinds: ['project'] })
+    release({ records: [run()], cursor: 'old-project-page' })
+    await refused
+    expect(source.readIdentity!().key).not.toBe(previous.key)
+  })
+
   it('shows state and compact time without ids or seconds in durable and live runs', async () => {
     const { backend } = await nativeSetup()
     const today = new Date(2026, 10, 27, 16, 47, 17)
@@ -441,7 +481,7 @@ describe('delete and clear', () => {
     vi.mocked(backend.connection.api.identity.authority).mockResolvedValue({
       principalId: 'history-user', local: false, grants: { local: ['history:read'], other: ['jobs:cancel'] }, sessionId: null,
     })
-    await expect(app.deleteHistoryRun('run-2', backend.id)).rejects.toThrow('history.permissionDenied')
+    await expect(app.deleteHistoryRun('run-2', backend.id)).rejects.toMatchObject({ status: 403 })
     expect(retained).toBe(true)
     const refusal = app.problems.get().find((problem) => problem.code === 'history.deleteFailed')!
     expect(messagePlainText(compilerProblemMessage(refusal, undefined, undefined)!)).toBe('You do not have permission to delete run history.')

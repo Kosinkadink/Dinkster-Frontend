@@ -123,6 +123,14 @@ async function twoBackends(): Promise<{
   const b = app.addBackend("http://native-b:8000", "B", false, "dinkster");
   if (!a || a.protocol !== "dinkster" || !b || b.protocol !== "dinkster")
     throw new Error("addBackend rejected");
+  for (const backend of [a, b]) {
+    vi.spyOn(backend.connection.api.identity, "authority").mockResolvedValue({
+      principalId: "local", local: true, grants: { local: ["history:read"] }, sessionId: null,
+    });
+    vi.spyOn(backend.connection, "getProject").mockImplementation(async id => ({
+      id, name: "Project", created: "2026-01-01T00:00:00Z", revision: 1, deleted: false, accountProject: null,
+    }));
+  }
   a.templatesEnabled.set(true);
   b.templatesEnabled.set(true);
   a.registry.set(buildDinksterRegistry(a.id, nodesPayload));

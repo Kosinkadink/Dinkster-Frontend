@@ -15,6 +15,7 @@ import {
   t,
   type CollectionEntry,
   type CollectionSource,
+  type ReadonlySignal,
 } from "@dinkster/core";
 import {
   HISTORY_STATES,
@@ -48,6 +49,7 @@ function backendCollectionSource(
   source: CollectionSource,
   backend: () => Pick<Backend, "connection"> | undefined,
   scope: () => unknown = activeProjectId,
+  revision: () => ReadonlySignal<number> | undefined = () => backend()?.connection.principalGeneration,
 ): CollectionSource {
   return {
     ...source,
@@ -55,11 +57,11 @@ function backendCollectionSource(
       const connection = backend()?.connection;
       return {
         owner: connection ?? source,
-        key: JSON.stringify([connection?.principalGeneration.get(), scope()]),
+        key: JSON.stringify([revision()?.get(), scope()]),
       };
     },
     get readRevision() {
-      return backend()?.connection.principalGeneration;
+      return revision();
     },
   };
 }
@@ -852,13 +854,15 @@ export function runsSource(app: AppState): CollectionSource {
         const backend = app.libraryBackend();
         if (!backend)
           return { items: [], total: 0, disabledActions: ["clear"] };
+        const generation = backend.connection.historyGeneration.get();
+        const scope = await backend.connection.historyScope();
         const cursor = decodeOwnedCursor(backend.id, req.cursor);
         const filter = runsFilterOf(req.query);
         const listing: Promise<HistoryPage> =
           filter === undefined
             ? Promise.resolve({ records: [] })
             : backend.connection.listHistory({
-                scope: LIBRARY_SCOPE,
+                scope,
                 ...filter,
                 limit: req.limit,
                 ...(cursor !== undefined ? { cursor } : {}),
@@ -868,10 +872,14 @@ export function runsSource(app: AppState): CollectionSource {
           req.query.trim() === "" && cursor === undefined
             ? listing
             : backend.connection.listHistory({
-                scope: LIBRARY_SCOPE,
+                scope,
                 limit: 1,
               });
         const [page, unfiltered] = await Promise.all([listing, corpus]);
+        if (generation !== backend.connection.historyGeneration.get())
+          throw new DOMException("History context changed", "AbortError");
+        if (page.records.some(run => run.scope !== scope) || unfiltered.records.some(run => run.scope !== scope))
+          throw new Error("History returned another scope");
         const nextCursor = encodeOwnedCursor(backend.id, page.cursor);
         return {
           owner: backend.id,
@@ -885,6 +893,8 @@ export function runsSource(app: AppState): CollectionSource {
       },
     },
     () => app.libraryBackend(),
+    activeProjectId,
+    () => app.libraryBackend()?.connection.historyGeneration,
   );
 }
 

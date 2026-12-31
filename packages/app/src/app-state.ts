@@ -13,7 +13,7 @@ import { DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from "./d
 import { isLibraryErrorCode, isLibraryPauseError, type HomeRecovery } from "./home-recovery.js"
 import { buildAssetMissing, installBuildAssetFailureListeners } from "./shell-route.js"
 import { dataChanged, attachConnectionInvalidation, invalidateOnCompositionComplete, invalidateOnConnectionLifecycle, invalidateOnSchemaChanged, invalidateStoreDomains } from "./data-invalidation.js"
-import { backendAuthority, engineProvisionalNodesRead, engineSchemasRead } from "./engine-reads.js"
+import { engineProvisionalNodesRead, engineSchemasRead } from "./engine-reads.js"
 import { appDiagnostic } from "./locale.js"
 import { appFailure, AppFailureError, failureDiagnostic, failureMessage, schemaLoadFailure, subscribeFailureDetails, type AppFailure, type AppToastItem, type SchemaFailureReason } from "./request-failure.js"
 import { createAppPageTabs } from "./app-page-tabs.js"
@@ -4279,6 +4279,8 @@ export class AppState {
       const disposePrincipal = connection.principalGeneration.subscribe(
         (generation) => {
           principalGeneration = generation;
+          for (const piece of this.backendPieces)
+            piece.backendHistoryChanged?.(nativeBackend);
           this.backendServerLives.set(
             nativeBackend,
             (this.backendServerLives.get(nativeBackend) ?? 0) + 1,
@@ -4355,6 +4357,9 @@ export class AppState {
         invalidateFiles();
       });
       const disposeLibraryChanges = connection.onLibraryChanged((kinds) => {
+        if (classifyLibraryChange(kinds) === "authority" || kinds?.includes("project"))
+          for (const piece of this.backendPieces)
+            piece.backendHistoryChanged?.(nativeBackend);
         if (classifyLibraryChange(kinds) === "additions") invalidateFiles(true);
       });
       let catalogPrefix = this.settings.get<string>("search.registryUrl");
@@ -5143,8 +5148,11 @@ export class AppState {
     backendTranslationsLoaded: (backend, translations, current) =>
       this.completeTranslatedImports(backend, translations, current),
   };
+  readonly executionResults = new ExecutionResults(this);
+
   /** The pieces that keep per-backend state, in the order they hear connection events. */
   private readonly backendPieces: readonly BackendLifecycle[] = [
+    this.executionResults,
     this.projectNeeds,
     this.workflowChecks,
     this.documentSchemaChecks,
@@ -12152,14 +12160,18 @@ export class AppState {
    * came from but is NOT library-linked - saving creates a fresh record.
    */
   async openRunWorkflow(runId: string, owner: string, name?: string): Promise<boolean> {
-    const stillWanted = this.beginDocumentOpen();
+    const openWanted = this.beginDocumentOpen();
     const backend = this.ownedLibraryBackend(owner);
     if (!backend) return false;
+    const generation = backend.connection.historyGeneration.get();
+    const stillWanted = () => openWanted() && generation === backend.connection.historyGeneration.get();
     try {
-      const run = await backend.connection.getHistoryRun(runId, LIBRARY_SCOPE);
+      const scope = await backend.connection.historyScope();
+      if (!this.ownerStillLive(backend) || !stillWanted()) return false;
+      const run = await backend.connection.getHistoryRun(runId, scope);
       // Liveness BEFORE payload checks (see openFromLibrary).
-      if (!this.ownerStillLive(backend)) return false;
-      if (!run) return false;
+      if (!this.ownerStillLive(backend) || !stillWanted()) return false;
+      if (!run || run.scope !== scope) return false;
       name = run.workflowName?.trim() || name;
       if (run.sourceDocument === undefined) {
         this.problems.report(GLOBAL_PROBLEMS_OWNER, [
@@ -12249,12 +12261,20 @@ export class AppState {
         execution.jobRef !== undefined &&
         (runId === undefined || execution.jobRef === runId),
     );
+    if (!candidates.length) return;
+    const generation = backend.connection.historyGeneration.get();
+    let scope: string;
+    try {
+      scope = await backend.connection.historyScope();
+    } catch {
+      return;
+    }
     const removed = await Promise.all(
       candidates.map(async (execution) => {
         try {
           return (await backend.connection.getHistoryRun(
             execution.jobRef!,
-            LIBRARY_SCOPE,
+            scope,
           )) === undefined
             ? execution.key
             : undefined;
@@ -12263,7 +12283,7 @@ export class AppState {
         }
       }),
     );
-    if (!this.ownerStillLive(backend)) return;
+    if (!this.ownerStillLive(backend) || generation !== backend.connection.historyGeneration.get()) return;
     this.hiddenHistoryExecutions.update(
       (keys) =>
         new Set([...keys, ...removed.filter((key) => key !== undefined)]),
@@ -12277,15 +12297,16 @@ export class AppState {
   async deleteHistoryRun(runId: string, owner: string): Promise<boolean> {
     const backend = this.ownedLibraryBackend(owner);
     if (!backend) return false;
+    const generation = backend.connection.historyGeneration.get();
     try {
       dataChanged(backend.connection, "authority");
-      if (!await backendAuthority(backend, "jobs:cancel")())
-        throw new AppFailureError({ key: "history.permissionDenied", retryable: false });
-      if (!this.ownerStillLive(backend)) return false;
+      const scope = await backend.connection.historyScope("jobs:cancel");
+      if (!this.ownerStillLive(backend) || generation !== backend.connection.historyGeneration.get()) return false;
       const deleted = await backend.connection.deleteHistoryRun(
         runId,
-        LIBRARY_SCOPE,
+        scope,
       );
+      if (generation !== backend.connection.historyGeneration.get()) return false;
       if (deleted) {
         clearExecutionResultJobRef(backend.id, runId);
         dataChanged(backend.connection, "run-log");
@@ -12313,14 +12334,15 @@ export class AppState {
   async clearRunHistory(owner: string): Promise<number> {
     const backend = this.ownedLibraryBackend(owner);
     if (!backend) throw new AppFailureError({ key: "history.machineUnavailable", retryable: false });
+    const generation = backend.connection.historyGeneration.get();
     try {
       dataChanged(backend.connection, "authority");
-      if (!await backendAuthority(backend, "jobs:cancel")())
-        throw new AppFailureError({ key: "history.permissionDenied", retryable: false });
-      if (!this.ownerStillLive(backend)) return 0;
+      const scope = await backend.connection.historyScope("jobs:cancel");
+      if (!this.ownerStillLive(backend) || generation !== backend.connection.historyGeneration.get()) return 0;
       const deleted = await backend.connection.clearHistory({
-        scope: LIBRARY_SCOPE,
+        scope,
       });
+      if (generation !== backend.connection.historyGeneration.get()) return 0;
       clearExecutionResults(backend.id);
       dataChanged(backend.connection, "run-log");
       this.problems.clearAction("history.clearFailed", owner);
@@ -12932,8 +12954,6 @@ export class AppState {
       await this.schemaRefreshes.get(backend)?.();
     else await this.loadBackendSchemas(backend);
   }
-
-  readonly executionResults = new ExecutionResults(this);
 
   /** Retry one live backend's schema request without changing its connection. */
   async refreshBackendSchemas(backend: Backend): Promise<void> {

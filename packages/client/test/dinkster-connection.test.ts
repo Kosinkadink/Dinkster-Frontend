@@ -9791,6 +9791,13 @@ describe("workflow library wire", () => {
 
 describe("persistent history wire", () => {
   const DIGEST = "blake3:" + "b".repeat(64);
+  const projectId = "11111111-2222-4333-8444-555555555555";
+  const projectScope = `project:${projectId}`;
+  const project = {
+    id: "consent-proof", uid: "11111111-2222-4333-8444-666666666666", name: "Consent proof",
+    created: "2026-01-01T00:00:00Z", revision: 1, deleted: false,
+    accountProject: { issuer: "https://identity.example", id: projectId },
+  };
   const run = {
     runId: "run-1",
     jobRef: "run-1",
@@ -9807,6 +9814,67 @@ describe("persistent history wire", () => {
     startedAt: 1.5,
     sourceDocument: DIGEST,
   };
+
+  it("recovers the exact acknowledgement within the current linked project's grant", async () => {
+    const { conn, requests } = submitHarness(url => {
+      if (url.endsWith("/api/auth/authority")) return jsonResponse(200, {
+        principalId: "payer", local: false, sessionId: null,
+        grants: { "project:other": ["history:read"], [projectScope]: ["history:read"] },
+      });
+      if (url.endsWith("/api/projects/consent-proof")) return jsonResponse(200, { project });
+      if (url === `http://test/api/history/run-1?scope=${encodeURIComponent(projectScope)}`)
+        return jsonResponse(200, { ...run, scope: projectScope });
+      return jsonResponse(404, {});
+    }, "consent-proof");
+    expect(await conn.recordedJob("job-1", "run-1")).toEqual({ ...run, scope: projectScope });
+    expect(requests.filter(request => request.url.includes("/api/history"))).toHaveLength(1);
+  });
+
+  it.each([
+    { local: true, linked: true, expected: "local" },
+    { local: false, linked: false, expected: "local" },
+    { local: false, linked: true, expected: projectScope },
+  ])("selects history for local=$local and linked=$linked without searching grants", async ({ local, linked, expected }) => {
+    const { conn } = submitHarness(url => {
+      if (url.endsWith("/api/auth/authority")) return jsonResponse(200, {
+        principalId: "reader", local, sessionId: null,
+        grants: { local: ["history:read"], [projectScope]: ["history:read"] },
+      });
+      return jsonResponse(200, { project: { ...project, accountProject: linked ? project.accountProject : null } });
+    }, "consent-proof");
+    expect(await conn.historyScope()).toBe(expected);
+  });
+
+  it("refuses a linked project when only another project or local is granted", async () => {
+    const { conn, requests } = submitHarness(url => url.endsWith("/api/auth/authority")
+      ? jsonResponse(200, { principalId: "wrong-account", local: false, sessionId: null,
+          grants: { local: ["history:read"], "project:other": ["history:read"] } })
+      : jsonResponse(200, { project }), "consent-proof");
+    await expect(conn.recordedJob("job-1", "run-1")).rejects.toMatchObject({ status: 403 });
+    expect(requests.some(request => request.url.includes("/api/history"))).toBe(false);
+  });
+
+  it.each(["authority", "project"])("does not turn an unavailable %s lookup into local authority", async failed => {
+    const { conn } = submitHarness(url => {
+      if (url.endsWith("/api/auth/authority")) return failed === "authority" ? jsonResponse(401, {})
+        : jsonResponse(200, { principalId: "reader", local: false, sessionId: null,
+            grants: { [projectScope]: ["history:read"] } });
+      return jsonResponse(401, {});
+    }, "consent-proof");
+    await expect(conn.historyScope()).rejects.toMatchObject({ status: 401 });
+  });
+
+  it.each(["project", "permissions"])("discards pending scope selection after a %s change", async kind => {
+    let release!: (response: Response) => void;
+    const { conn } = submitHarness(() => new Promise(resolve => { release = resolve; }), "consent-proof");
+    const pending = conn.historyScope();
+    const refused = expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    await vi.waitFor(() => expect(release).toBeDefined());
+    conn.ingest({ type: "library_changed", kinds: [kind] });
+    release(jsonResponse(200, { principalId: "local", local: true, sessionId: null,
+      grants: { local: ["history:read"] } }));
+    await refused;
+  });
 
   it("decodes interrupted restart-sweep records and still drops unknown states", async () => {
     const interrupted = {

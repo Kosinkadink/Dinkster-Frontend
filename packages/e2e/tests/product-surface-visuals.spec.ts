@@ -540,7 +540,10 @@ const openModal = async (page: Page, id: string): Promise<void> => {
 
 const emptyVisualBackend = async (route: Route): Promise<void> => {
   const path = new URL(route.request().url()).pathname;
-  if (path.endsWith("/api/nodes")) {
+  if (path.endsWith("/api/auth/authority")) {
+    await route.fulfill({ json: { principalId: "local", local: true, sessionId: null,
+      grants: { local: ["history:read", "jobs:cancel"] } } });
+  } else if (path.endsWith("/api/nodes")) {
     await route.fulfill({
       json: {
         schemaVersion: 1,
@@ -1456,10 +1459,11 @@ test("HTTP metadata errors expose shell status and panel retries", async ({
     }
     await openRail(page, "Runs");
     await chooseRunScope(page, "all");
-    await expect(page.getByTestId("runs-panel")).toContainText("No runs yet");
     await expect(page.getByTestId("runs-panel")).toContainText(
       "Could not load runs",
     );
+    await expect(page.getByTestId("runs-panel")).not.toContainText("No runs yet");
+    await expect(page.getByTestId("runs-panel").getByRole("button", { name: "Retry", exact: true })).toBeEnabled();
     await page.screenshot({
       path: testInfo.outputPath(`engine-disconnected-runs-${width}.png`),
       animations: "disabled",

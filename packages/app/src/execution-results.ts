@@ -1,9 +1,9 @@
 
 import { canonicalJson, regionOutputMetadataOf, automaticValuesOfJob, compile, loadDocument, nodeStatesFromDinksterJob, subgraphDefIdOf, type NodeOutputSummary, type NodeProgress, type WorkflowDocument } from "@dinkster/core"
-import { hydrateDinksterTerminalExecution, type ExecutionStore, type ExecutionState, type PrepareExecutionHydration, type SchemaRegistry } from "@dinkster/client"
+import { hydrateDinksterTerminalExecution, type ExecutionStore, type ExecutionState, type HistoryRunRecord, type PrepareExecutionHydration, type SchemaRegistry } from "@dinkster/client"
 import { activeProjectId } from "./projects.js"
 import { executionResultsKey, loadExecutionResults, persistedCompileProof, removeExecutionResult, type ExecutionResultBackendIdentity, type PersistedExecutionResult } from "./execution-result-persistence.js"
-import { workspaceRecord, LIBRARY_SCOPE } from "./app-state-workspace-events.js"
+import { workspaceRecord } from "./app-state-workspace-events.js"
 import { type Backend } from "./app-state-persistence.js"
 import type { AppState } from "./app-state.js";
 import { AppStatePiece } from "./app-state-piece.js";
@@ -28,6 +28,11 @@ type ExecutionResultsHost = Pick<
  * finished runs that come back from a reconnect without them.
  */
 export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
+  backendHistoryChanged(backend: Backend): void {
+    this.app.store.invalidateRestored(backend.id);
+    this.refreshPersistedExecutionResults();
+  }
+
   executionResultIdentity(
     backend: Backend,
     registry: SchemaRegistry | undefined = backend.registry.get(),
@@ -49,6 +54,8 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
     result: PersistedExecutionResult,
     stillCurrent: () => boolean,
     document: WorkflowDocument,
+    historyScope: string,
+    history: HistoryRunRecord,
   ): Promise<
     Parameters<ExecutionStore["restoreCompleted"]>[0] | null | undefined
   > {
@@ -71,12 +78,8 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
         }
       }
     }
-    const history = await backend.connection.getHistoryRun(
-      result.jobRef,
-      LIBRARY_SCOPE,
-    );
     if (
-      history === undefined ||
+      history.scope !== historyScope ||
       history.state !== "completed" ||
       history.jobRef !== result.jobRef ||
       history.clientId !== result.backend.clientId ||
@@ -140,7 +143,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
         ? await backend.connection.fetchTerminalResultAssets(
             result.jobRef,
             result.ref.prompt,
-            LIBRARY_SCOPE,
+            historyScope,
           )
         : undefined;
     if (!stillCurrent()) return null;
@@ -316,6 +319,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
     const identity = this.executionResultIdentity(backend, registry);
     if (identity === undefined || !schemasCurrent()) return previewTrace("restore", "not-ready");
     const scope = executionResultsKey();
+    const generation = backend.connection.historyGeneration.get();
     let connectionChanged = false;
     const unsubscribe = backend.connection.status.subscribe(() => {
       connectionChanged = true;
@@ -325,6 +329,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
       return (
         !this.app.disposed &&
         !connectionChanged &&
+        generation === backend.connection.historyGeneration.get() &&
         executionResultsKey() === scope &&
         this.app.backends.get().includes(backend) &&
         schemasCurrent() &&
@@ -336,6 +341,8 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
     try {
       const results = loadExecutionResults(identity);
       if (!results.length) previewTrace("restore", "empty");
+      if (!results.length) return;
+      const historyScope = await backend.connection.historyScope();
       for (const result of results) {
         if (!current()) return previewTrace("restore", "obsolete");
         if (!this.app.store.canRestoreCompleted(result.ref)) {
@@ -346,6 +353,11 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
         const resultCurrent = (): boolean =>
           current() && this.app.store.get(result.ref) === held;
         try {
+          const history = await backend.connection.getHistoryRun(result.jobRef, historyScope);
+          if (!resultCurrent()) return previewTrace("restore", "obsolete");
+          // Absence in this authority says nothing about a reference saved
+          // under another scope. Do not read its source or retire it here.
+          if (history === undefined || history.scope !== historyScope) continue;
           const source = await backend.connection.fetchAssetText(
             result.sourceDocument,
           );
@@ -375,6 +387,8 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
             result,
             resultCurrent,
             document,
+            historyScope,
+            history,
           );
           if (restored === null || !resultCurrent()) {
             previewTrace("restore", restored === null ? "deferred" : "obsolete");
@@ -391,7 +405,7 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
             // Hydrated results do not enter reconnect reconciliation; recover
             // their coded warnings from the optional durable journal here.
             void backend.connection
-              .backfillRunLog(restored.jobRef, LIBRARY_SCOPE)
+              .backfillRunLog(restored.jobRef, historyScope)
               .catch(() => {});
           } else previewTrace("restore", "occupied");
         } catch {
@@ -399,6 +413,9 @@ export class ExecutionResults extends AppStatePiece<ExecutionResultsHost> {
           previewTrace("restore", "retry");
         }
       }
+    } catch {
+      // Unavailable authority does not disprove a saved result.
+      previewTrace("restore", "retry");
     } finally {
       this.pendingResultRestorations -= 1;
       unsubscribe();

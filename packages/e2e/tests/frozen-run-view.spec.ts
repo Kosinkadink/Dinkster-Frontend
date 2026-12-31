@@ -114,6 +114,9 @@ test.beforeEach(async ({ page }, info) => {
     })
   }
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('**/api/auth/authority', (route) => route.fulfill({ json: {
+    principalId: 'frozen-user', local: true, grants: { local: ['history:read'] }, sessionId: null,
+  } }))
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'frozen-view', schemaWire: 2 }, nodes: {},
   } }))
