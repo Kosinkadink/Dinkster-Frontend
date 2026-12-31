@@ -74,7 +74,7 @@ const DATA_DOMAINS = {
   // These identities already carry the source attempt, choice authority,
   // or desktop bridge lifetime. Engine events do not retire them.
   "git-refs": { on: [] },
-  "run-log": { on: ["reconnect", "library-authority"] },
+  "run-log": { on: ["reconnect", "library-authority", "library-projects"] },
   "remote-choices": { on: [] },
   "home-setup": { on: ["home-restart"] },
   "workflow-search": { on: ["reconnect", "library-authority", "library-view", "library-additions"] },

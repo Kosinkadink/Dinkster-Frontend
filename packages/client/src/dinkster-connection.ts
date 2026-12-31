@@ -512,6 +512,8 @@ export class DinksterConnection {
   readonly status: ReadonlySignal<ConnectionStatus>;
   private readonly principalChanges = createSignal(0);
   readonly principalGeneration: ReadonlySignal<number> = this.principalChanges;
+  private readonly historyChanges = createSignal(0);
+  readonly historyGeneration: ReadonlySignal<number> = this.historyChanges;
   private readonly secretChanges = createSignal(0);
   readonly secretRevision: ReadonlySignal<number> = this.secretChanges;
   private principalRevision: string | undefined;
@@ -635,7 +637,13 @@ export class DinksterConnection {
       },
     });
     this.status = this.socket.status;
+    this.historyChanges.subscribe(() => {
+      this.runLogBackfills.clear();
+      this.runLogCursors.clear();
+    });
+    this.principalChanges.subscribe(() => this.historyChanges.update((value) => value + 1));
     this.status.subscribe((status) => {
+      this.historyChanges.update((value) => value + 1);
       this.valuesClient = undefined;
       this.assetAuthority.suspend();
       this.invalidateMountSettings("abort", status === "connected");
@@ -836,6 +844,8 @@ export class DinksterConnection {
           kinds.every((kind): kind is string => typeof kind === "string")
             ? kinds
             : undefined;
+        if (classifyLibraryChange(checked) === "authority" || checked?.includes("project"))
+          this.historyChanges.update((value) => value + 1);
         if (classifyLibraryChange(checked) === "authority") {
           this.invalidateMountSettings();
           for (const listener of [...this.mountListeners]) listener(false);
@@ -1674,10 +1684,12 @@ export class DinksterConnection {
 
   /** Recover one lost acknowledgement without repeating the submission. */
   async recordedJob(jobId: string, jobRef?: string): Promise<HistoryRunRecord | undefined> {
-    const scope = "local";
+    const generation = this.historyGeneration.get();
+    const scope = await this.historyScope();
     const run = jobRef === undefined
       ? (await this.listHistory({ scope, clientId: this.clientId })).records.find(item => item.jobId === jobId)
       : await this.getHistoryRun(jobRef, scope);
+    if (generation !== this.historyGeneration.get()) return undefined;
     if (run?.clientId === this.clientId && run.jobId === jobId && run.scope === scope &&
         (jobRef === undefined || run.jobRef === jobRef)) return run;
     return undefined;
@@ -1895,10 +1907,10 @@ export class DinksterConnection {
     after = 0,
     advance?: (seq: number) => void,
   ): Promise<void> {
-    const principal = this.principalGeneration.get();
+    const generation = this.historyGeneration.get();
     for (let pages = 0; pages < RUN_JOURNAL_MAX_PAGES; pages++) {
       const page = await this.fetchRunJournal(runId, scope, after);
-      if (principal !== this.principalGeneration.get() || page === undefined)
+      if (generation !== this.historyGeneration.get() || page === undefined)
         return;
       for (const record of page.records) {
         if (record.name !== "log") continue;
@@ -3948,6 +3960,30 @@ export class DinksterConnection {
 
   deleteLibraryRecord(id: string, scope: string): Promise<boolean> {
     return deleteLibraryRecordApi(this.libraryContext(), id, scope);
+  }
+
+  /** History follows the current project's authority, never another available grant. */
+  async historyScope(capability: "history:read" | "jobs:cancel" = "history:read"): Promise<string> {
+    const generation = this.historyGeneration.get();
+    const authority = await this.api.identity.authority();
+    if (!record(authority) || typeof authority["principalId"] !== "string" || !authority["principalId"] ||
+      typeof authority["local"] !== "boolean" || !record(authority["grants"]) ||
+      !Object.values(authority["grants"]).every(caps => Array.isArray(caps) && caps.every(cap => typeof cap === "string")) ||
+      !(authority["sessionId"] === null || typeof authority["sessionId"] === "string"))
+      throw new Error("Malformed effective authority");
+    const grants = authority["grants"] as Record<string, readonly string[]>;
+    let scope = "local";
+    if (!authority["local"] && this.project !== undefined) {
+      const project = await this.getProject(this.project);
+      if (project.accountProject) scope = `project:${project.accountProject.id}`;
+    }
+    if (generation !== this.historyGeneration.get())
+      throw new DOMException("History context changed", "AbortError");
+    if (authority["sessionId"] !== null || !(authority["local"]
+      ? Object.values(grants).some(caps => caps.includes(capability))
+      : grants[scope]?.includes(capability)))
+      throw routeFailure("identity", "authority", 403, "History is unavailable for this project");
+    return scope;
   }
 
   listHistory(req: {

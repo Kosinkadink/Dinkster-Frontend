@@ -540,7 +540,10 @@ const openModal = async (page: Page, id: string): Promise<void> => {
 
 const emptyVisualBackend = async (route: Route): Promise<void> => {
   const path = new URL(route.request().url()).pathname;
-  if (path.endsWith("/api/nodes")) {
+  if (path.endsWith("/api/auth/authority")) {
+    await route.fulfill({ json: { principalId: "local", local: true, sessionId: null,
+      grants: { local: ["history:read", "jobs:cancel"] } } });
+  } else if (path.endsWith("/api/nodes")) {
     await route.fulfill({
       json: {
         schemaVersion: 1,

@@ -1,6 +1,7 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import type { ExecutionState } from '@dinkster/client'
 import { expect, test, type WebSocketRoute } from '../visual.js'
+import { chooseRunScope, openRailPanel } from './fixtures.js'
 
 const SOURCE_DIGEST = `blake3:${'d'.repeat(64)}`
 const CLIENT_ID = 'issue-347-client:local'
@@ -66,13 +67,15 @@ const workflow = {
   } } } },
 }
 
-test('runtime scalar and coded warnings survive an unrelated branch and browser reload', async ({ page }, info) => {
+for (const scope of ['local', 'project:11111111-2222-4333-8444-555555555555']) {
+test(`runtime scalar and coded warnings survive browser reload in ${scope}`, async ({ page }, info) => {
   test.setTimeout(120_000)
   const PROOF_DIR = info.outputPath('proof')
   await mkdir(PROOF_DIR, { recursive: true })
   let servedCatalog: unknown = catalog
   let servedWorkflow: unknown = workflow
   let servedPrincipalId = PRINCIPAL.principalId
+  let authorityAvailable = true
   let assetAvailable = true
   let valuesMode: 'available' | 'unavailable' | 'evicted' = 'available'
   let jobMissing = false
@@ -87,12 +90,21 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
     ['job-a', 'run-a', 'producer'], ['job-a', 'run-a', 'math'],
     ['job-a', 'run-a', 'other'], ['job-b', 'run-b', 'other'],
   ].map(([jobId, jobRef, nodeId], index) => ({
-    jobId, token: (index + 1).toString(16).padStart(32, '0'), scope: 'local',
+    jobId, token: (index + 1).toString(16).padStart(32, '0'), scope,
     jobRef, nodeId, outputId: 'value', attemptId: 1, publication: 1, complete: true,
     digests: nodeId === 'producer' ? [SOURCE_DIGEST] : [],
   }))
   await page.addInitScript(() => localStorage.setItem('dinkster.workspaceClientId', 'issue-347-client'))
   await page.route('**/api/**', (route) => route.fulfill({ status: 404, json: { error: 'not used by persistence proof' } }))
+  await page.route('/api/auth/authority', route => authorityAvailable ? route.fulfill({ json: {
+    principalId: PRINCIPAL.principalId, local: scope === 'local', sessionId: null,
+    grants: { [scope]: ['history:read', 'jobs:read', 'assets:read'] },
+  } }) : route.fulfill({ status: 401, json: { error: 'sign-in-required' } }))
+  await page.route('/api/projects/default', route => route.fulfill({ json: { project: {
+    id: 'default', uid: '11111111-2222-4333-8444-666666666666', name: 'Default',
+    created: '2026-01-01T00:00:00Z', revision: 1, deleted: false,
+    accountProject: scope === 'local' ? null : { issuer: 'https://identity.example', id: scope.slice('project:'.length) },
+  } } }))
   await page.route('/api/composition', (route) => route.fulfill({ json: { packs: {} } }))
   await page.route('/api/diagnostics*', (route) => route.fulfill({ json: { diagnostics: [] } }))
   await page.route('/memory/status', (route) => route.fulfill({ status: 404, json: { error: 'not used by persistence proof' } }))
@@ -113,23 +125,27 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
     return route.fulfill({ json: { records, latestSeq: runId === 'run-a' ? 1 : 0, coalescedBelow: 0 } })
   })
   await page.route('/api/history/*', (route) => {
+    if (new URL(route.request().url()).searchParams.get('scope') !== scope)
+      return route.fulfill({ status: 404, json: { error: 'unknown-run' } })
     const runId = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-1)!)
     const jobId = runId === 'run-a' ? 'job-a' : runId === 'run-b' ? 'job-b' : ''
     if (jobId === '') return route.fulfill({ status: 404, json: { error: 'not found' } })
     return route.fulfill({ json: {
-      runId, jobRef: runId, scope: 'local', clientId: CLIENT_ID, jobId,
+      runId, jobRef: runId, scope, clientId: CLIENT_ID, jobId,
       state: 'completed', priority: 0, submittedAt: 100, finishedAt: runId === 'run-a' ? 110 : 210,
       executed: runId === 'run-a' ? 3 : 1, cached: 0, skipped: 0,
       sourceDocument: SOURCE_DIGEST, principalId: servedPrincipalId, principalKind: PRINCIPAL.kind,
     } })
   })
-  await page.route('/api/library/terminal-results/*?scope=local', async (route) => {
+  await page.route('/api/library/terminal-results/*?scope=*', async (route) => {
+    if (new URL(route.request().url()).searchParams.get('scope') !== scope)
+      return route.fulfill({ status: 404 })
     if (terminalMode === 'unavailable') return route.fulfill({ status: 503 })
     if (terminalMode === 'denied') return route.fulfill({ status: 403 })
     if (terminalMode === 'stale-registry') await page.evaluate(() =>
       window.__dinksterTest!.app.backends.get()[0]!.registry.set(undefined))
     const jobRef = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-1)!)
-    return route.fulfill({ json: { scope: 'local', jobRef, attemptId: 1,
+    return route.fulfill({ json: { scope, jobRef, attemptId: 1,
       state: terminalMode === 'failed-publication' ? 'failed' : 'completed', complete: !jobMissing,
       identity: { clientId: terminalMode === 'other-client' ? 'another-engine-client' : CLIENT_ID,
         jobId: terminalMode === 'other-job' ? 'another-job' : jobRef === 'run-a' ? 'job-a' : 'job-b' },
@@ -137,11 +153,11 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
         .map(({ jobId: _jobId, ...offer }) => [offer.nodeId, { [offer.outputId]:
           jobMissing && offer.nodeId === 'other' ? { ...offer, complete: false } : offer }])),
       artifacts: jobRef === 'run-a' ? [{
-        token: 'a'.repeat(32), scope: 'local', jobRef, attemptId: 1, nodeId: 'producer',
+        token: 'a'.repeat(32), scope, jobRef, attemptId: 1, nodeId: 'producer',
         publication: 1, complete: true, digests: [savedArtifact.digest, savedArtifact.preview.digest],
         artifact: { ...savedArtifact, index: 0 },
       }, ...(jobMissing ? [{
-        token: 'b'.repeat(32), scope: 'local', jobRef, attemptId: 1, nodeId: 'math',
+        token: 'b'.repeat(32), scope, jobRef, attemptId: 1, nodeId: 'math',
         publication: 1, complete: false, digests: [savedArtifact.digest, savedArtifact.preview.digest],
         artifact: { ...savedArtifact, nodeId: 'math', index: 1 },
       }] : [])] : [],
@@ -160,7 +176,7 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
       ? { producer: { value: { typeId: 'FLOAT', fingerprint: 'scalar-7-5', value: 7.5 } } }
       : { other: { value: { typeId: 'INT', fingerprint: 'scalar-3', value: 3 } } }
     return route.fulfill({ json: {
-      clientId: decodeURIComponent(parts.at(-2)!), jobId, jobRef: runId, runId, scope: 'local',
+      clientId: decodeURIComponent(parts.at(-2)!), jobId, jobRef: runId, runId, scope,
       state: 'completed', attemptId: 1, nodeStates, outputs, artifacts: [],
       unmadeOutputs: jobId === 'job-a' ? { producer: ['unused'] } : {},
       submittedBy: { ...PRINCIPAL, principalId: servedPrincipalId },
@@ -270,6 +286,12 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
       window.__dinksterTest?.app.backends.get()[0]?.schemaState.get().status === 'ready')
   }
 
+  authorityAvailable = false
+  await reloadSavedResults()
+  expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
+  expect(await page.evaluate(() => localStorage.getItem('dinkster.executionResults'))).toContain('run-a')
+  authorityAvailable = true
+
   jobMissing = true
   valuesMode = 'evicted'
   for (const mode of ['unavailable', 'other-client', 'other-job', 'denied', 'stale-registry', 'failed-publication'] as const) {
@@ -347,4 +369,74 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
   servedCatalog = { ...catalog, dinkster: { ...catalog.dinkster, version: 'different-runtime' } }
   await reloadSavedResults()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.store.executions.get().size)).toBe(0)
+})
+}
+
+test('linked history opens the original result and retires it when project authority changes', async ({ page }, info) => {
+  const projectId = '11111111-2222-4333-8444-555555555555'
+  const scope = `project:${projectId}`
+  let linkedProject = projectId
+  const reads: string[] = []
+  let submissions = 0
+  const record = {
+    runId: 'saved-run', jobRef: 'saved-run', scope, clientId: CLIENT_ID, jobId: 'original-job',
+    workflowName: 'Saved scalar result', state: 'completed', priority: 0, submittedAt: 100, finishedAt: 110,
+    executed: 3, cached: 0, skipped: 0, sourceDocument: SOURCE_DIGEST,
+    principalId: PRINCIPAL.principalId, principalKind: PRINCIPAL.kind,
+  }
+  await page.route('**/api/**', route => {
+    if (route.request().method() === 'POST' && new URL(route.request().url()).pathname === '/api/jobs') submissions++
+    return route.fulfill({ status: 404, json: { error: 'not used by history proof' } })
+  })
+  await page.route('/api/auth/authority', route => route.fulfill({ json: {
+    principalId: PRINCIPAL.principalId, local: false, sessionId: null,
+    grants: { [scope]: ['history:read', 'jobs:read', 'assets:read'] },
+  } }))
+  await page.route('/api/projects/default', route => route.fulfill({ json: { project: {
+    id: 'default', uid: '11111111-2222-4333-8444-666666666666', name: 'Default',
+    created: '2026-01-01T00:00:00Z', revision: 1, deleted: false,
+    accountProject: { issuer: 'https://identity.example', id: linkedProject },
+  } } }))
+  await page.route('/api/composition', route => route.fulfill({ json: { packs: {} } }))
+  await page.route('/api/diagnostics*', route => route.fulfill({ json: { diagnostics: [] } }))
+  await page.route('/supervisor/status', route => route.fulfill({ status: 502 }))
+  await page.route('/system_stats', route => route.fulfill({ json: { system: {}, devices: [] } }))
+  await page.route('/api/nodes*', route => route.fulfill({ json: catalog }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route('/api/history**', route => {
+    const url = new URL(route.request().url())
+    reads.push(`${url.pathname}?${url.searchParams}`)
+    if (url.searchParams.get('scope') !== scope)
+      return route.fulfill({ status: url.pathname === '/api/history' ? 200 : 404,
+        json: url.pathname === '/api/history' ? { records: [] } : { error: 'unknown-run' } })
+    return route.fulfill({ json: url.pathname === '/api/history' ? { records: [record] } : record })
+  })
+  await page.route('/api/jobs/by-ref/saved-run', route => route.fulfill({ json: {
+    clientId: CLIENT_ID, jobId: record.jobId, jobRef: record.jobRef, scope, sourceDocument: SOURCE_DIGEST,
+    state: 'completed', attemptId: 1, nodeStates: { producer: 'completed' },
+    outputs: { producer: { value: { typeId: 'FLOAT', fingerprint: 'original-scalar', value: 7.5 } } }, artifacts: [],
+  } }))
+  await page.route(`/api/assets/${encodeURIComponent(SOURCE_DIGEST)}`, route =>
+    route.fulfill({ contentType: 'application/json', body: JSON.stringify(workflow) }))
+  await page.goto('/')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()[0]?.registry.get()?.schemas.size)).toBe(3)
+  await page.evaluate(async document => { await window.__dinksterTest!.app.openDocument(document, 'History proof') }, workflow)
+  await openRailPanel(page, 'Runs')
+  await chooseRunScope(page, 'all')
+  const entry = page.getByTestId('collection-entry').filter({ hasText: record.workflowName })
+  await expect(entry).toHaveCount(1)
+  await entry.click()
+  await expect(entry.getByTestId('chosen-run-open')).toBeVisible()
+  await expect.poll(() => reads.some(read => read.startsWith('/api/history/saved-run?'))).toBe(true)
+  await entry.getByTestId('chosen-run-open').click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.activeTab()?.store.doc.lineage)).toBe(workflow.lineage)
+  expect(submissions).toBe(0)
+  await page.screenshot({ path: info.outputPath('linked-history-original-result.png') })
+
+  linkedProject = '99999999-2222-4333-8444-555555555555'
+  await page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.connection.ingest({ type: 'library_changed', kinds: ['project'] }))
+  await expect(entry).toHaveCount(0)
+  await expect(page.getByTestId('chosen-run-open')).toHaveCount(0)
+  expect(reads.every(read => new URL(`http://proof${read}`).searchParams.get('scope') === scope)).toBe(true)
+  expect(submissions).toBe(0)
 })

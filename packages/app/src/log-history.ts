@@ -2,7 +2,6 @@ import { createEffect, createMemo, type Accessor } from 'solid-js'
 import { asPromptId, DinksterNormalizer, type ConnectionId } from '@dinkster/core'
 import { emptyExecution, ExecutionStore, type DinksterConnection, type ExecutionState, type HistoryRunRecord } from '@dinkster/client'
 import { createPageLoad } from '@dinkster/ui'
-import { LIBRARY_SCOPE } from './app-state-workspace-events.js'
 import { dataRead } from './data-invalidation.js'
 import { MAX_PERSISTED_EXECUTION_RESULTS } from './execution-result-persistence.js'
 import { appDiagnostic } from './locale.js'
@@ -31,12 +30,14 @@ export function storedRunSummary(id: ConnectionId, run: HistoryRunRecord): Execu
 }
 
 async function workflowRuns({ connection, id, clientId, lineage }: LogHistorySource) {
-  const { records } = await connection.listHistory({ scope: LIBRARY_SCOPE, clientId, limit: MAX_PERSISTED_EXECUTION_RESULTS })
+  const generation = connection.historyGeneration.get()
+  const scope = await connection.historyScope()
+  const { records } = await connection.listHistory({ scope, clientId, limit: MAX_PERSISTED_EXECUTION_RESULTS })
   const matches = new Map<string, boolean>()
   const runs: ExecutionState[] = []
   for (const run of records) {
     const digest = run.sourceDocument
-    if (run.clientId !== clientId || run.scope !== LIBRARY_SCOPE || !digest) continue
+    if (run.clientId !== clientId || run.scope !== scope || !digest) continue
     // Revisions share a lineage, while unrelated workflows can have the same title.
     if (!matches.has(digest)) {
       const text = await connection.fetchAssetText(digest)
@@ -48,6 +49,8 @@ async function workflowRuns({ connection, id, clientId, lineage }: LogHistorySou
     }
     if (matches.get(digest)) runs.push(storedRunSummary(id, run))
   }
+  if (generation !== connection.historyGeneration.get())
+    throw new DOMException('History context changed', 'AbortError')
   return runs
 }
 
@@ -59,7 +62,7 @@ export function createLogHistory(source: Accessor<LogHistorySource | undefined>,
   const owner = createMemo(() => {
     const scope = identity()
     if (!scope) return
-    const generation = useSignal(scope.connection.principalGeneration)
+    const generation = useSignal(scope.connection.historyGeneration)
     return { scope, generation }
   })
   const history = createMemo(() => {
@@ -88,11 +91,14 @@ export function createLogHistory(source: Accessor<LogHistorySource | undefined>,
     createEffect(() => void page.load(dataRead(connection, 'run-log', [...result.key, jobRef], async () => {
       const store = new ExecutionStore()
       const normalizer = new DinksterNormalizer(id, () => run.queuedAt)
-      await connection.readRunLog(jobRef, LIBRARY_SCOPE, wire => {
+      const generation = connection.historyGeneration.get()
+      const scope = await connection.historyScope()
+      await connection.readRunLog(jobRef, scope, wire => {
         if (wire['jobId'] !== run.ref.prompt || (wire['clientId'] !== undefined && wire['clientId'] !== result.scope.clientId) ||
           (wire['jobRef'] !== undefined && wire['jobRef'] !== jobRef)) return
         for (const event of normalizer.normalize(wire)) if (event.kind === 'log') store.apply(event)
       })
+      if (generation !== connection.historyGeneration.get()) return
       return store.get(run.ref)
     }, { cacheable: () => false }), { retainValue: false }))
     return page

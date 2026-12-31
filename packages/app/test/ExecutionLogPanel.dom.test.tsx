@@ -15,6 +15,9 @@ describe('Log scope', () => {
     const id = asConnectionId('local')
     const clientId = 'project-a:local'
     const connection = new DinksterConnection({ id, clientId, baseUrl: '' })
+    vi.spyOn(connection.api.identity, 'authority').mockResolvedValue({
+      principalId: 'local', local: true, grants: { local: ['history:read'] }, sessionId: null,
+    })
     const run = {
       jobId: 'job', jobRef: 'saved', runId: 'saved', scope: 'local', clientId, workflowName: 'Portrait',
       state: 'completed' as const, submittedAt: 1, finishedAt: 2, executed: 1, cached: 0, skipped: 0, priority: 0,

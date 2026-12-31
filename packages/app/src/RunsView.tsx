@@ -3,6 +3,7 @@ import {
   createMemo,
   createSignal as createSolidSignal,
   For,
+  on,
   onCleanup,
   onMount,
   Show,
@@ -39,10 +40,8 @@ import {
   type PrincipalSummary,
 } from "@dinkster/client";
 import { failureMessage } from "./request-failure.js";
-import { backendAuthority } from "./engine-reads.js";
 import { dataRead } from "./data-invalidation.js";
 import {
-  LIBRARY_SCOPE,
   type AppState,
   type Backend,
   type Tab,
@@ -181,6 +180,16 @@ export function createRunsView(host: RunsViewHost) {
     selectionLineage();
     setSelectedRunKey(undefined);
     setSelectedStoredRun(undefined);
+  });
+  createEffect(() => {
+    for (const backend of backends()) {
+      const generation = useSignal(backend.connection.historyGeneration);
+      createEffect(on(generation, () => {
+        if (selectedStoredRun()?.ref.connection !== backend.id) return;
+        setSelectedRunKey(undefined);
+        setSelectedStoredRun(undefined);
+      }, { defer: true }));
+    }
   });
   const selectedRun = (): ExecutionState | undefined =>
     selectedRunKey() === null
@@ -667,6 +676,7 @@ export function createRunsView(host: RunsViewHost) {
         .find((candidate) => candidate.id === entry.owner);
       if (backend?.protocol !== "dinkster") return;
       const project = activeProjectId();
+      const generation = backend.connection.historyGeneration.get();
       let connectionChanged = false;
       unsubscribe = backend.connection.status.subscribe(() => {
         connectionChanged = true;
@@ -674,6 +684,7 @@ export function createRunsView(host: RunsViewHost) {
       const current = () =>
         alive &&
         !connectionChanged &&
+        generation === backend.connection.historyGeneration.get() &&
         p.entry.id === entry.id &&
         p.entry.owner === entry.owner &&
         activeProjectId() === project &&
@@ -681,14 +692,16 @@ export function createRunsView(host: RunsViewHost) {
       setLoading(true);
       try {
         const runId = runIdOfEntry(entry);
+        const scope = await backend.connection.historyScope();
+        if (!current()) return;
         const run = await backend.connection.getHistoryRun(
           runId,
-          LIBRARY_SCOPE,
+          scope,
         );
         if (!current()) return;
         if (
           run === undefined ||
-          run.scope !== LIBRARY_SCOPE ||
+          run.scope !== scope ||
           run.jobRef !== runId
         )
           throw new Error("Stored run is no longer available");
@@ -726,7 +739,7 @@ export function createRunsView(host: RunsViewHost) {
         const values = backend.connection.historyValues(run);
         setLoaded({ execution, values });
       } catch (error) {
-        if (alive)
+        if (current())
           setLoadError(failureMessage(error, message("runs.loadError")));
       } finally {
         if (alive) {
@@ -1049,11 +1062,13 @@ export function createRunsView(host: RunsViewHost) {
   const RunsPanel = () => {
     const authorities = createMemo(() =>
       backends().map((backend) => {
-        const principal = useSignal(backend.connection.principalGeneration);
+        const generation = useSignal(backend.connection.historyGeneration);
         const page = createPageLoad<boolean>();
         createEffect(() => {
-          principal();
-          void page.load(backendAuthority(backend, "jobs:cancel"), {
+          void page.load(dataRead(backend.connection, "authority", ["history-delete", generation()], async () => {
+            await backend.connection.historyScope("jobs:cancel");
+            return true;
+          }, { retainOnFailure: false }), {
             retainValue: false,
           });
         });

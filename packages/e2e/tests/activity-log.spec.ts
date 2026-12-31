@@ -24,6 +24,14 @@ const entries = (count: number): readonly ProofLogEntry[] => Array.from({ length
 }))
 
 async function installFixture(page: Page): Promise<void> {
+  await page.route('/api/auth/authority', route => route.fulfill({ json: {
+    principalId: 'local', local: true, sessionId: null, grants: { local: ['history:read'] },
+  } }))
+  await page.route('/api/mounts*', route => route.fulfill({ json: { mounts: [], mountChangesAllowed: false } }))
+  await page.route('/api/models/settings*', route => route.fulfill({ json: {
+    settings: { version: 1, locations: [], downloadLocation: null }, locations: [], revision: 'one',
+    project: 'default', changesAllowed: false, restartRequired: false, pendingRemovals: [],
+  } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, packs: {}, nodes: {} } }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/object_info', (route) => route.fulfill({ json: {} }))
