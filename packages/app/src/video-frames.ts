@@ -162,7 +162,9 @@ export function videoFramesEdit({ field, choice, params }: MediaEditorParts): Ex
     const value: Json | undefined = field(part)
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined
   }
-  const start = number('start_frame'), count = number('frame_count'), fps = number('fps')
+  const start = params?.['singleRange'] ? 0 : number('start_frame')
+  const count = params?.['singleRange'] ? 0 : number('frame_count')
+  const fps = number('fps')
   const width = number('width'), height = number('height')
   if (start === undefined || count === undefined || fps === undefined || width === undefined || height === undefined) return undefined
   const kind = choice('pick') ?? choice('frames.pick') ?? 'every-frame'

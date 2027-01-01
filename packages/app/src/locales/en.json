@@ -384,7 +384,7 @@
   "inNodeMedia.pause": "Pause",
   "inNodeCrop.incoming": "{width} x {height} in",
   "inNodeCrop.kept": "keeps {width} x {height}",
-  "inNodeCrop.bounds": "Keeps {width} x {height} at {x}, {y}",
+  "inNodeCrop.bounds": "Even-pixel crop: {width} x {height} at {x}, {y}",
   "inNodeCrop.lastRun": "Last run: {size}",
   "inNodeTrim.oneFrame": "Keeps 1 frame",
   "inNodeTrim.keptCount": "Keeps {count} frames",

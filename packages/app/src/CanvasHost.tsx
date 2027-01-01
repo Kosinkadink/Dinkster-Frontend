@@ -16192,7 +16192,7 @@ export function CanvasHost(props: {
                       : shown(row(part)!)) as Json | undefined,
               choice: (id: string) => {
                 const prefix = at.current.field.spec.options?.["videoEdits"] === true
-                  ? id === "unit" ? "trim." : id === "set_by" ? "crop." : ""
+                  ? id === "unit" && !at.current.field.spec.options["singleRange"] ? "trim." : id === "set_by" ? "crop." : ""
                   : "";
                 return node?.dynamic?.[prefix + id]?.selected;
               },
@@ -16738,6 +16738,7 @@ export function CanvasHost(props: {
                                   <TrimSpace
                                     source={pictureSource()}
                                     videoEdits={item()?.field.spec.options?.["videoEdits"] === true}
+                                    singleRange={item()?.field.spec.options?.["singleRange"] === true}
                                     navigation={hostFocused() && selectedNodeIds().has(item()!.nodeId) && wheelNavigationMode()}
                                     thumbnailCache={trimThumbnails}
                                     playback={editorPlayback()}

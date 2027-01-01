@@ -124,13 +124,15 @@ export function editorEdits(through: MediaPassThrough, parts: MediaEditorParts):
   }
   const edits: MediaEdit[] = []
   for (const [scope, kind] of [['trim', 'TRIM'], ['crop', 'CROP'], ['frames', 'VIDEO_FRAMES']] as const) {
-    if (parts.choice(scope) !== 'on') continue
+    const soleRange = scope === 'trim' && parts.params['singleRange'] === true
+    if (!soleRange && parts.choice(scope) !== 'on') continue
     const edit = passThroughs.get(kind)?.edit({
       ...parts,
       field: part => parts.field(scope === 'frames' ? `frames.${part}` : part),
-      choice: id => parts.choice(`${scope}.${id}`),
+      choice: id => parts.choice(soleRange ? id : `${scope}.${id}`),
     })
     if (edit === undefined) return undefined
+    if (soleRange && edit?.kind === 'trim' && edit.start === 0 && edit.length === 0) continue
     if (edit) edits.push(edit)
   }
   return edits

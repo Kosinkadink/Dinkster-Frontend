@@ -194,10 +194,11 @@ export function CropSpace(props: MediaSpaceProps) {
 export function TrimSpace(props: MediaSpaceProps & {
   thumbnailCache?: CanvasThumbnailCache
   videoEdits?: boolean
+  singleRange?: boolean
   navigation?: WheelNavigationMode | false
 }) {
   const message = useAppMessage()
-  const trimming = createMemo(() => !props.videoEdits || props.choice('trim') === 'on')
+  const trimming = createMemo(() => props.singleRange || !props.videoEdits || props.choice('trim') === 'on')
   const cropping = createMemo(() => props.videoEdits && props.choice('crop') === 'on')
   const crop = createMemo(() => cropping() ? createCropControls(props) : undefined)
   const preview = props.preview
@@ -239,16 +240,17 @@ export function TrimSpace(props: MediaSpaceProps & {
   const frameIndex = video.transport.frame
   const overlay = createVideoOverlay(video.transport.playing)
   // Crop handles need the entire picture, including its bottom edge.
-  const onPicture = () => trimming() && !cropping()
+  const onPicture = () => !props.singleRange && trimming() && !cropping()
   const failed = () => pictureFailed() || video.transport.error() !== undefined
   const draftValues = createMemo(() => {
     const moved = draft() ?? released()
     if (!moved || fixed()) return undefined
+    const full = props.singleRange && moved.start === 0 && moved.end >= total()!
     const length = moved.end - moved.start
     // Suppress subtraction noise only if the saved duration reconstructs the exact end.
     const rounded = Number(length.toFixed(9))
     return { ...(!props.fixed(startPart()) ? { [startPart()]: moved.start } : {}),
-      ...(!props.fixed(lengthPart()) ? { [lengthPart()]: moved.start + rounded === moved.end ? rounded : length } : {}) }
+      ...(!props.fixed(lengthPart()) ? { [lengthPart()]: full ? 0 : moved.start + rounded === moved.end ? rounded : length } : {}) }
   })
   createEffect(() => preview?.(draftValues()))
   onCleanup(() => preview?.(undefined))
@@ -296,6 +298,7 @@ export function TrimSpace(props: MediaSpaceProps & {
       </div>
     </CanvasEditorPicture>
     <CanvasEditorControls measured={props.measured}><Show when={props.source}>
+      <Show when={props.source?.video && !onPicture()}><EditorVideoControls transport={video.transport} source={props.source!} scrub={!trimming()} /></Show>
       <Show when={trimming()}><CanvasTrimStrip start={from()} end={to()} total={total() ?? 0} navigation={props.navigation}
         source={props.source?.thumbnailSource ?? props.source?.src}
         playhead={frames() ? frameIndex() : video.transport.position()}
@@ -326,7 +329,6 @@ export function TrimSpace(props: MediaSpaceProps & {
           const settle = () => { if (released() === moved) setReleased(undefined) }
           void Promise.resolve(accepted).then(settle, settle)
         }} /></Show>
-      <Show when={props.source?.video && !onPicture()}><EditorVideoControls transport={video.transport} source={props.source!} scrub={!trimming()} /></Show>
       <Show when={trimming()}><CanvasMediaSummary incoming={total() === undefined || frames() && props.source?.inspection?.frameCountKind !== 'exact'
         ? '' : message('inNodeTrim.incoming', { value: format(total()!) })} kept={note().kept} compact={note().compact} /></Show>
       {crop()?.summary()}
