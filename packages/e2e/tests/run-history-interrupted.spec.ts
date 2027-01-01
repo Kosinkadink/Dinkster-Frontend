@@ -191,12 +191,13 @@ test('cold workflow history pages across earlier clients without mixing same-nam
     workflowName: 'Same title', sourceDocument: `blake3:${String(index + 1).repeat(64)}`,
   }))
   const queries: Record<string, string>[] = []
+  let deduplicatedFirstPage = false
   await page.route(url => url.pathname === '/api/history', route => {
     const query = Object.fromEntries(new URL(route.request().url()).searchParams)
     queries.push(query)
     const lineage = query['workflowLineage']
-    const matching = lineage === producingDoc.lineage ? records.slice(0, 2)
-      : lineage === 'unrelated' ? records.slice(2) : records
+    const matching = lineage === producingDoc.lineage || lineage === 'deduplicated-page' ? (deduplicatedFirstPage ? [records[1], records[0]] : records.slice(0, 2))
+      : lineage === 'unrelated' ? records.slice(2) : []
     const offset = query['cursor'] === 'next' ? 1 : 0
     return route.fulfill({ json: {
       ...(lineage ? { project: query['project'], workflowLineage: lineage } : {}),
@@ -229,6 +230,27 @@ test('cold workflow history pages across earlier clients without mixing same-nam
   }, producingDoc)
   await expect(entryFor(page, 'cold-job-2')).toBeVisible()
   await expect(entryFor(page, 'cold-job-0')).toHaveCount(0)
+  await expect(entryFor(page, 'cold-job-1')).toHaveCount(0)
+  deduplicatedFirstPage = true
+  await chooseRunScope(page, 'all')
+  await expect(page.getByTestId('collection-entry')).toHaveCount(0)
+  await page.evaluate(async doc => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument({ ...doc, lineage: 'deduplicated-page' } as never, 'Same title')
+    const tab = app.activeTab()!, compiled = app.compileTab(tab)
+    if (!compiled?.ok) throw new Error('Deduplicated page control did not compile')
+    const ref = { connection: compiled.artifact.connection, prompt: 'deduplicated-live' }
+    app.registerRun(tab, ref, compiled.artifact)
+    app.store.register(ref, compiled.artifact, Date.now(), { jobRef: 'cold-1' })
+    app.store.apply({ kind: 'completed', execution: ref, timestamp: Date.now() })
+  }, producingDoc)
+  await chooseRunScope(page, 'workflow')
+  await expect(page.getByTestId('execution-row')).toHaveCount(1)
+  await expect(entryFor(page, 'cold-job-0')).toHaveCount(0)
+  await expect(entryFor(page, 'cold-job-1')).toHaveCount(0)
+  await expect(page.getByTestId('collection-more')).toBeVisible()
+  await page.getByTestId('collection-more').click()
+  await expect(entryFor(page, 'cold-job-0')).toBeVisible()
   await expect(entryFor(page, 'cold-job-1')).toHaveCount(0)
 })
 
