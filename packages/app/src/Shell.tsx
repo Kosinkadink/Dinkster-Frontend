@@ -545,11 +545,11 @@ export function Shell(props: {
       if (run !== attempt || destination === undefined) return;
       await cover(true);
       if (run !== attempt) return void cover(false);
-      const target = urlForView(destination, {
+      const target = urlForView(new URL(location.href), {
         kind: "editor",
         projectId,
         ...(workflowId ? { workflowId } : {}),
-      });
+      }, destination);
       recordOpened(projectId);
       (props.navigate ?? ((url) => location.assign(url)))(target.href);
     } catch (error) {
@@ -777,7 +777,7 @@ export function Shell(props: {
     if (sharedFrontend !== undefined && sharedFrontend.origin !== location.origin) {
       void cover(true).then(() => {
         if (run === attempt)
-          (props.navigate ?? ((url) => location.assign(url)))(urlForView(sharedFrontend, next).href);
+          (props.navigate ?? ((url) => location.assign(url)))(urlForView(new URL(location.href), next, sharedFrontend).href);
       });
       return;
     }

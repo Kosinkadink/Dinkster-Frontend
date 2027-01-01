@@ -609,7 +609,7 @@ describe("the one app shell", () => {
   });
 
   it("uses loaded build identity on reopen and returns to Home's authoritative origin", async () => {
-    history.replaceState(null, "", "/?dinksterProject=film");
+    history.replaceState(null, "", "/?dinksterProject=film&dinksterWindow=primary&dinksterWindowKind=primary&unrelated=private");
     let build = FRONTEND_BUILD;
     const reads = new Map<string, () => Promise<Response>>([
       [
@@ -658,7 +658,7 @@ describe("the one app shell", () => {
     view.shell.openProject("film", { root: "/same", engine: "main" });
     await vi.waitFor(() =>
       expect(view.navigated).toEqual([
-        `${location.origin}/?dinksterProject=film`,
+        `${location.origin}/?dinksterWindow=primary&dinksterWindowKind=primary&dinksterProject=film`,
       ]),
     );
     expect(view.editors).toEqual(["film"]);
@@ -673,15 +673,16 @@ describe("the one app shell", () => {
     view.shell.openProject("other-film", { root: "/same", engine: "main" });
     await vi.waitFor(() =>
       expect(view.navigated.at(-1)).toBe(
-        "http://127.0.0.1:3638/?dinksterProject=other-film",
+        "http://127.0.0.1:3638/?dinksterWindow=primary&dinksterWindowKind=primary&dinksterProject=other-film",
       ),
     );
     expect(view.editors).toEqual(["film"]);
     expect(editor?.isConnected).toBe(true);
 
+    history.replaceState(null, "", "/?dinksterProject=film&dinksterWindow=workflow-7&dinksterWindowKind=workflow&unrelated=private");
     view.shell.showProjects({ place: "updates" });
     await vi.waitFor(() =>
-      expect(view.navigated.at(-1)).toBe("http://127.0.0.1:3638/?updates="),
+      expect(view.navigated.at(-1)).toBe("http://127.0.0.1:3638/?dinksterWindow=workflow-7&dinksterWindowKind=workflow&updates="),
     );
     expect(view.disposed).toEqual([]);
   });
