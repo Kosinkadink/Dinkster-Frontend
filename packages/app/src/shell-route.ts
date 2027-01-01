@@ -371,7 +371,11 @@ async function fetchSupervisorSnapshot(
     return { home, probe, raw: record };
   } catch (error) {
     if (error instanceof Error && error.name !== "SyntaxError")
-      return { home: undefined, probe: classifySupervisorError(error), raw: undefined };
+      return {
+        home: undefined,
+        probe: classifySupervisorError(error),
+        raw: undefined,
+      };
     return { home: undefined, probe: { kind: "absent" }, raw: undefined };
   }
 }
@@ -541,13 +545,20 @@ export function viewFromUrl(url: URL): ShellView {
     kind: "projects",
     newProject: url.searchParams.has(NEW_PROJECT_PARAM),
     ...(installationRoot ? { installationRoot } : {}),
-    ...(url.searchParams.has("updates") ? { place: "updates" as const }
-      : url.searchParams.has("installations") ? { place: "installations" as const } : {}),
+    ...(url.searchParams.has("updates")
+      ? { place: "updates" as const }
+      : url.searchParams.has("installations")
+        ? { place: "installations" as const }
+        : {}),
   };
 }
 
 /** Keep local parameters in-document; carry only window identity to another origin. */
-export function urlForView(current: URL, view: ShellView, destination?: URL): URL {
+export function urlForView(
+  current: URL,
+  view: ShellView,
+  destination?: URL,
+): URL {
   const url = new URL(destination?.href ?? current.href);
   if (destination !== undefined) {
     for (const key of ["dinksterWindow", "dinksterWindowKind"]) {
@@ -563,7 +574,8 @@ export function urlForView(current: URL, view: ShellView, destination?: URL): UR
   url.searchParams.delete("installations");
   if (view.kind === "editor") {
     url.searchParams.set(PROJECT_URL_PARAM, view.projectId);
-    if (view.workflowId) url.searchParams.set("dinksterWorkflow", view.workflowId);
+    if (view.workflowId)
+      url.searchParams.set("dinksterWorkflow", view.workflowId);
   } else if (view.place) url.searchParams.set(view.place, "");
   else if (view.installationRoot)
     url.searchParams.set(INSTALLATION_PARAM, view.installationRoot);
@@ -600,8 +612,23 @@ export function openPath(
     reason:
       facts.selected !== null
         ? "development"
-        : supportsSchemaWire(facts.wire) ? "build" : "older",
+        : supportsSchemaWire(facts.wire)
+          ? "build"
+          : "older",
   };
+}
+
+function browserLocalHost(hostname: string): boolean {
+  const host = hostname.replace(/\.$/, "");
+  return (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    /^127\.\d+\.\d+\.\d+$/.test(host) ||
+    host === "[::1]" ||
+    host === "0.0.0.0" ||
+    host === "[::]" ||
+    /^\[::ffff:7f[0-9a-f]{2}:/.test(host)
+  );
 }
 
 /** Navigation authority comes from Home status, never from a return URL parameter. */
@@ -609,6 +636,13 @@ export function frontendOrigin(value: string | undefined): URL | undefined {
   if (value === undefined) return undefined;
   try {
     const url = new URL(value);
+    // A remote Home's loopback address points at the browser's machine.
+    // Do not probe it or substitute the remote hostname for a different listener.
+    if (
+      browserLocalHost(url.hostname) &&
+      !browserLocalHost(globalThis.location?.hostname ?? "")
+    )
+      return undefined;
     if (
       (url.protocol === "http:" || url.protocol === "https:") &&
       url.username === "" &&
@@ -639,7 +673,9 @@ export async function readInstallationFrontends(): Promise<
   const { data } = await fetchSupervisorInstallations<{
     installations: readonly { root: string; frontend: InstallationFrontend }[];
   }>();
-  return new Map((data?.installations ?? []).map((row) => [row.root, row.frontend]));
+  return new Map(
+    (data?.installations ?? []).map((row) => [row.root, row.frontend]),
+  );
 }
 
 export async function readProjectInstallation(

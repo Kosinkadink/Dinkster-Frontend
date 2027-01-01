@@ -712,7 +712,11 @@ describe("the one app shell", () => {
   });
 
   it("uses loaded build identity on reopen and returns to Home's authoritative origin", async () => {
-    history.replaceState(null, "", "/?dinksterProject=film&dinksterWindow=primary&dinksterWindowKind=primary&unrelated=private");
+    history.replaceState(
+      null,
+      "",
+      "/?dinksterProject=film&dinksterWindow=primary&dinksterWindowKind=primary&unrelated=private",
+    );
     let build = FRONTEND_BUILD;
     const reads = new Map<string, () => Promise<Response>>([
       [
@@ -782,13 +786,55 @@ describe("the one app shell", () => {
     expect(view.editors).toEqual(["film"]);
     expect(editor?.isConnected).toBe(true);
 
-    history.replaceState(null, "", "/?dinksterProject=film&dinksterWindow=workflow-7&dinksterWindowKind=workflow&unrelated=private");
+    history.replaceState(
+      null,
+      "",
+      "/?dinksterProject=film&dinksterWindow=workflow-7&dinksterWindowKind=workflow&unrelated=private",
+    );
     view.shell.showProjects({ place: "updates" });
     await vi.waitFor(() =>
-      expect(view.navigated.at(-1)).toBe("http://127.0.0.1:3638/?dinksterWindow=workflow-7&dinksterWindowKind=workflow&updates="),
+      expect(view.navigated.at(-1)).toBe(
+        "http://127.0.0.1:3638/?dinksterWindow=workflow-7&dinksterWindowKind=workflow&updates=",
+      ),
     );
     expect(view.disposed).toEqual([]);
   });
+
+  it.each(["192.0.2.10", "127.attacker.example"])(
+    "keeps a remote browser at %s away from server-advertised loopback editors",
+    async (host) => {
+      vi.stubGlobal("location", new URL(`http://${host}:3638/`));
+      const view = mount({
+        role: "home",
+        state: "ready",
+        sharedFrontend: "http://127.0.0.1:3638",
+      });
+      view.shell.openProject("bookshop", { root: "/older", engine: "main" });
+      await vi.waitFor(() => expect(view.opened).toHaveLength(1));
+      view.become({
+        state: "ready",
+        installationFrontend: "http://127.0.0.1:3637",
+      });
+      await vi.waitFor(() =>
+        expect(
+          view.navigated.length > 0 ||
+            view.shell.opening()?.failed !== undefined,
+        ).toBe(true),
+      );
+      expect(view.shell.opening()?.failed).toBeDefined();
+      expect(view.navigated).toEqual([]);
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(([input]) =>
+            String(input).startsWith("http://127."),
+          ),
+      ).toBe(false);
+      view.shell.showProjects();
+      expect(view.shell.view().kind).toBe("projects");
+      expect(view.navigated).toEqual([]);
+    },
+  );
 
   it("opens an installation on another wire version at its own address once its engine is ready", async () => {
     const view = mount();
