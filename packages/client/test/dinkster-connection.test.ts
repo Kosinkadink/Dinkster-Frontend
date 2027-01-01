@@ -10011,6 +10011,23 @@ describe("persistent history wire", () => {
     );
   });
 
+  it("requires the engine to confirm workflow lineage on every history page", async () => {
+    const req = { scope: "local", project: "project-a", workflowLineage: "workflow-a", limit: 2 };
+    const { conn, requests } = submitHarness(() => jsonResponse(200, {
+      project: req.project, workflowLineage: req.workflowLineage, records: [run], cursor: "next",
+    }));
+    expect(await conn.listHistory(req)).toEqual({ records: [run], cursor: "next" });
+    expect(Object.fromEntries(new URL(requests[0]!.url).searchParams)).toEqual({
+      scope: "local", project: "project-a", workflowLineage: "workflow-a", limit: "2",
+    });
+    for (const echoes of [{}, { project: "project-b", workflowLineage: "workflow-a" }, { project: "project-a", workflowLineage: "workflow-b" }]) {
+      for (const records of [[], [run]]) {
+        const { conn: unsupported } = submitHarness(() => jsonResponse(200, { ...echoes, records }));
+        await expect(unsupported.listHistory({ ...req, cursor: "next" })).rejects.toThrow("scope was not confirmed");
+      }
+    }
+  });
+
   it("listHistory throws on a rejected cursor (restart from page one)", async () => {
     const { conn } = submitHarness(() =>
       jsonResponse(400, { error: "cursor-query-mismatch" }),

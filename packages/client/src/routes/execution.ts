@@ -114,6 +114,8 @@ export class ExecutionRoutes implements RouteMethods<'execution'> {
   history(req: {
     readonly scope: string
     readonly clientId?: string
+    readonly project?: string
+    readonly workflowLineage?: string
     readonly sourceDocument?: string
     readonly state?: string
     readonly limit?: number
@@ -121,6 +123,8 @@ export class ExecutionRoutes implements RouteMethods<'execution'> {
   }): Promise<Response> {
     const query: Record<string, string> = { scope: req.scope }
     if (req.clientId !== undefined) query['clientId'] = req.clientId
+    if (req.project !== undefined) query['project'] = req.project
+    if (req.workflowLineage !== undefined) query['workflowLineage'] = req.workflowLineage
     if (req.sourceDocument !== undefined)
       query['sourceDocument'] = req.sourceDocument
     if (req.state !== undefined) query['state'] = req.state

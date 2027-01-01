@@ -304,6 +304,8 @@ export async function listHistoryApi(
   req: {
     readonly scope: string;
     readonly clientId?: string;
+    readonly project?: string;
+    readonly workflowLineage?: string;
     readonly sourceDocument?: string;
     readonly state?: string;
     readonly limit?: number;
@@ -311,7 +313,15 @@ export async function listHistoryApi(
   },
 ): Promise<HistoryPage> {
   const res = await new ExecutionRoutes(ctx).history(req);
-  const payload = (await res.json()) as { records?: unknown; cursor?: unknown };
+  const payload = (await res.json()) as {
+    records?: unknown; cursor?: unknown; project?: unknown; workflowLineage?: unknown;
+  };
+  // Older engines may ignore unknown filters, including on empty pages.
+  if ((req.project !== undefined || req.workflowLineage !== undefined) &&
+    (req.project === undefined || req.workflowLineage === undefined ||
+      payload.project !== req.project || payload.workflowLineage !== req.workflowLineage)) {
+    throw new Error(`${routeLabel("execution", "history")}: workflow history scope was not confirmed`);
+  }
   const records = Array.isArray(payload.records)
     ? payload.records.flatMap((row) => {
         const decoded = decodeHistoryRun(row);

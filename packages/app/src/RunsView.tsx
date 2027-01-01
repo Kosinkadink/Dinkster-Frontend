@@ -52,6 +52,7 @@ import {
   formatCollectionDate,
   historyRunOfEntry,
   runIdOfEntry,
+  runsSource,
 } from "./collections.js";
 import {
   ExecutionOpenButton,
@@ -177,6 +178,7 @@ export function createRunsView(host: RunsViewHost) {
     activeTabId();
     return activeTab()?.store.doc.lineage;
   });
+  const workflowStoredRuns = runsSource(app, selectionLineage);
   createEffect(() => {
     selectionLineage();
     setSelectedRunKey(undefined);
@@ -1074,6 +1076,32 @@ export function createRunsView(host: RunsViewHost) {
       );
       return authority?.page.value() === true && !authority.page.pending();
     };
+    const StoredRuns = () => (
+      <CollectionPanel
+        sources={[activeBackend().protocol === "dinkster"
+          ? shownRunScope() === "workflow" ? workflowStoredRuns : storedRuns
+          : browserHistory]}
+        listOnly
+        populatedTitle={shownRunScope() === "workflow" && workflowExecutions().some(execution => !runIsPending(execution))
+          ? "" : message("runs.section.finished")}
+        refreshTick={() => { selectionLineage(); return libraryTick(); }}
+        searchLabel={message("runs.search")}
+        renderState={(state) => state.kind === "empty" ? (
+          <Show when={runningRuns().length === 0 && queuedRuns().length === 0 &&
+            (shownRunScope() !== "workflow" || workflowExecutions().length === 0)}>
+            <ProductEmptyState title={message(shownRunScope() === "workflow" ? "runs.empty" : "runs.stored.empty")} />
+          </Show>
+        ) : undefined}
+        entryContent={(entry, selected, scope) => (
+          <StoredRun entry={entry()} selected={selected} onSelect={scope.activate} canDelete={canDelete(entry().owner)} />
+        )}
+        onAction={libraryEntryAction}
+        sourceActions={shownRunScope() === "all" ? [{
+          sourceId: "runs", id: "clear", label: message("runs.clear.action"), visible: canDelete,
+        }] : []}
+        onSourceAction={librarySourceAction}
+      />
+    );
     return (
       <div class="rail-panel-body runs-panel" data-testid="runs-panel">
         <Show when={props.projectOpening || activeTab()}>
@@ -1123,57 +1151,13 @@ export function createRunsView(host: RunsViewHost) {
           </Show>
           <Show
             when={shownRunScope() === "workflow"}
-            fallback={
-              <>
-                <CollectionPanel
-                  sources={[
-                    activeBackend().protocol === "dinkster"
-                      ? storedRuns
-                      : browserHistory,
-                  ]}
-                  listOnly
-                  populatedTitle={message("runs.section.finished")}
-                  refreshTick={libraryTick}
-                  searchLabel={message("runs.search")}
-                  renderState={(state) =>
-                    state.kind === "empty" ? (
-                      <Show
-                        when={
-                          runningRuns().length === 0 &&
-                          queuedRuns().length === 0
-                        }
-                      >
-                        <ProductEmptyState
-                          title={message("runs.stored.empty")}
-                        />
-                      </Show>
-                    ) : undefined
-                  }
-                  entryContent={(entry, selected, scope) => (
-                    <StoredRun
-                      entry={entry()}
-                      selected={selected}
-                      onSelect={scope.activate}
-                      canDelete={canDelete(entry().owner)}
-                    />
-                  )}
-                  onAction={libraryEntryAction}
-                  sourceActions={[
-                    {
-                      sourceId: "runs",
-                      id: "clear",
-                      label: message("runs.clear.action"),
-                      visible: canDelete,
-                    },
-                  ]}
-                  onSourceAction={librarySourceAction}
-                />
-              </>
-            }
+            fallback={<StoredRuns />}
           >
             <Show
               when={workflowExecutions().length > 0}
-              fallback={<ProductEmptyState title={message("runs.empty")} />}
+              fallback={<Show when={activeBackend().protocol !== "dinkster"}>
+                <ProductEmptyState title={message("runs.empty")} />
+              </Show>}
             >
               <Show
                 when={workflowExecutions().some(
@@ -1239,6 +1223,7 @@ export function createRunsView(host: RunsViewHost) {
                 </RunSection>
               </Show>
             </Show>
+            <Show when={activeBackend().protocol === "dinkster"}><StoredRuns /></Show>
           </Show>
         </Show>
       </div>

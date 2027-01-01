@@ -577,6 +577,16 @@ for (const scenario of [
       }
       if (path === "/api/library")
         return route.fulfill({ json: { records: [], cursor: null } });
+      if (path === "/api/history") {
+        const params = new URL(route.request().url()).searchParams;
+        return route.fulfill({
+          json: {
+            records: [],
+            project: params.get("project"),
+            workflowLineage: params.get("workflowLineage"),
+          },
+        });
+      }
       if (path === "/api/library/chosen") {
         recordRead();
         await recordGate;
