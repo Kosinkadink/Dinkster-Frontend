@@ -1016,7 +1016,11 @@ export interface EnvironmentNodeStamp {
  */
 export interface EnvironmentStamp {
   /** Backend identity at stamp time (/api/nodes "dinkster" header). */
-  readonly dinkster?: { readonly version: string; readonly schemaWire: number }
+  readonly dinkster?: {
+    readonly version: string
+    readonly schemaWire: number
+    readonly services?: { readonly name: 'production' | 'qa' | 'custom' }
+  }
   /** Frontend build that performed the stamping. */
   readonly frontend?: { readonly version: string }
   /** Used packs only. Key: pack id. */
