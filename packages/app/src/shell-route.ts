@@ -644,8 +644,11 @@ export async function readInstallationFrontends(): Promise<
 
 export async function readProjectInstallation(
   project: string,
+  expectedProjectUid?: string,
 ): Promise<ProjectInstallation | undefined> {
-  const { root, installationId, preferredEnvironmentId } = await fetchSupervisorProjectInstallation(project);
+  const { root, installationId, preferredEnvironmentId, project: selectedProject } = await fetchSupervisorProjectInstallation(project);
+  if (expectedProjectUid !== undefined && selectedProject?.uid !== expectedProjectUid)
+    return undefined;
   if (root === null) {
     // A missing remembered installation is not permission to run somewhere else.
     if (preferredEnvironmentId !== null) return undefined;

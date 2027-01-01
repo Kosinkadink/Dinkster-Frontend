@@ -95,6 +95,10 @@ export interface ShellNavigation {
   readonly recovery?: HomeRecovery;
   readonly runTarget?: {
     readonly expectedEnvironmentId: Accessor<string | undefined>;
+    readonly editorChange?: Accessor<{
+      readonly reason: string;
+      readonly reopen?: () => void;
+    } | undefined>;
     clear(): void;
   };
   readonly view: Accessor<ShellView>;
@@ -241,22 +245,36 @@ export function Shell(props: {
   const [opening, setOpening] = createSignal<ProjectOpening>();
   const [editorProject, setEditorProject] = createSignal<string>();
   const [editorProjectName, setEditorProjectName] = createSignal<string>();
+  let editorProjectUid: string | undefined;
+  let runTargetRevision = 0;
   const [expectedEnvironmentId, setExpectedEnvironmentId] = createSignal<string>();
   const [unresolvedProject, setUnresolvedProject] = createSignal<string>();
+  const [editorChange, setEditorChange] = createSignal<{
+    readonly reason: string;
+    readonly reopen?: () => void;
+  }>();
   const [readyInstallation, setReadyInstallation] = createSignal<ProjectInstallation | undefined>(undefined, {
     equals: (a, b) => a === b || sameInstallation(a, b),
   });
-  const captureRunTarget = async (installation: ShellInstallation | undefined): Promise<void> => {
+  const captureRunTarget = async (
+    installation: ShellInstallation | undefined,
+    current: () => boolean = () => true,
+  ): Promise<boolean> => {
     const selectionAttempt = attempt;
+    const revision = ++runTargetRevision;
     setExpectedEnvironmentId(undefined);
-    if (!installation) return;
+    if (!installation) return false;
     try {
       const facts = await supervisorApi("").installations.facts<{ environmentId?: string | null }>(installation.root);
-      if (selectionAttempt === attempt && typeof facts.environmentId === "string" && facts.environmentId !== "")
+      if (alive && selectionAttempt === attempt && revision === runTargetRevision && current() &&
+        typeof facts.environmentId === "string" && facts.environmentId !== "") {
         setExpectedEnvironmentId(facts.environmentId);
+        return true;
+      }
     } catch {
       // Unreadable identity blocks running, never portable editing or saving.
     }
+    return false;
   };
   const [notification, setNotification] = createSignal<{
     readonly message: string;
@@ -581,8 +599,10 @@ export function Shell(props: {
         })
       : message("shell.opening.here");
     setOpening({ projectId, line });
+    setEditorChange(undefined);
     setUnresolvedProject(installation === undefined ? projectId : undefined);
     let initialProjectName = projectName;
+    let projectUid: string | undefined;
     try {
       const waitedBefore = await waitLibraryPause(run);
       if (run !== attempt) return;
@@ -594,13 +614,13 @@ export function Shell(props: {
         if (run !== attempt) return;
         if (moved !== undefined) installation = moved;
       }
-      if (starting && initialProjectName === undefined) {
+      if (installation === undefined || (starting && initialProjectName === undefined)) {
         // Home serves the library now; during engine startup it may refuse project reads.
-        initialProjectName = (
-          await recovery.read(() =>
-            engineProjectRead(session.connection, projectId)(),
-          )
-        ).name;
+        const project = await recovery.read(() =>
+          engineProjectRead(session.connection, projectId)(),
+        );
+        initialProjectName ??= project.name;
+        projectUid = project.uid;
         if (run !== attempt) return;
       }
       await captureRunTarget(installation);
@@ -639,7 +659,10 @@ export function Shell(props: {
     }
     try {
       await recovery.read(() => mount(projectId, run, initialProjectName));
-      if (run === attempt) editorInstallation = openInstallation;
+      if (run === attempt) {
+        editorInstallation = openInstallation;
+        editorProjectUid = projectUid;
+      }
     } catch (error) {
       if (run !== attempt) return;
       console.warn("Project editor could not open", error);
@@ -826,7 +849,9 @@ export function Shell(props: {
           tone: "info",
         });
     },
-    runTarget: { expectedEnvironmentId, clear: () => {
+    runTarget: { expectedEnvironmentId, editorChange, clear: () => {
+      runTargetRevision += 1;
+      setEditorChange(undefined);
       setUnresolvedProject(undefined);
       setExpectedEnvironmentId(undefined);
     } },
@@ -881,7 +906,7 @@ export function Shell(props: {
       return;
     const run = attempt;
     try {
-      const installation = await readProjectInstallation(current.projectId);
+      const installation = await readProjectInstallation(current.projectId, editorProjectUid);
       if (run !== attempt || view() !== current) return;
       // Another client can remember a different run target. Keep this editor's
       // drafts mounted; only an explicit open or run may start that target.
@@ -911,14 +936,34 @@ export function Shell(props: {
   createEffect(() => {
     const projectId = unresolvedProject();
     const ready = readyInstallation();
-    if (!projectId || projectId !== editorProject() || !ready || opening() || expectedEnvironmentId()) return;
+    setEditorChange(undefined);
+    if (!projectId || projectId !== editorProject() || !editorProjectUid || !ready || opening() || expectedEnvironmentId()) return;
     const run = attempt;
-    void readProjectInstallation(projectId).then(async (installation) => {
-      if (!alive || run !== attempt || unresolvedProject() !== projectId ||
-        expectedEnvironmentId() !== undefined || !sameInstallation(readyInstallation(), ready) ||
-        !sameInstallation(installation, ready)) return;
-      await captureRunTarget(installation);
-      if (run === attempt && unresolvedProject() === projectId && expectedEnvironmentId()) {
+    let active = true;
+    onCleanup(() => { active = false; });
+    const current = () => active && alive && run === attempt && unresolvedProject() === projectId &&
+      expectedEnvironmentId() === undefined && sameInstallation(readyInstallation(), ready);
+    void readProjectInstallation(projectId, editorProjectUid).then(async (installation) => {
+      if (!current() || !sameInstallation(installation, ready)) return;
+      const frontend = (await recovery.read(readInstallationFrontends)).get(ready.root);
+      if (!current()) return;
+      const path = openPath(frontend, false, sharedDevelopment);
+      if (path.kind !== "here") {
+        setEditorChange({
+          reason: path.kind === "unavailable"
+            ? message("shell.opening.unavailable")
+            : message("shell.run.editorChange"),
+          ...(path.kind === "own" ? { reopen: () => {
+            if (!current()) return;
+            facts = undefined;
+            const shown = view();
+            const workflowId = shown.kind === "editor" ? shown.workflowId : undefined;
+            void open(projectId, undefined, editorProjectName(), workflowId);
+          } } : {}),
+        });
+        return;
+      }
+      if (await captureRunTarget(installation, current)) {
         openInstallation = installation;
         editorInstallation = installation;
         setUnresolvedProject(undefined);

@@ -7,6 +7,7 @@ import { Shell, type ShellNavigation } from "../src/Shell.js";
 import { initializeProjectScope, PROJECT_URL_PARAM } from "../src/projects.js";
 import {
   FRONTEND_BUILD,
+  requestSupervisorSnapshot,
   type HomeStatus,
   type InstallationFrontend,
 } from "../src/shell-route.js";
@@ -78,6 +79,7 @@ function mount(
         return Response.json({
           project: {
             id: decodeURIComponent(project[1]!),
+            uid: "11111111-1111-4111-8111-111111111111",
             name: decodeURIComponent(project[1]!),
             created: "2026-01-01T00:00:00Z",
             revision: 1,
@@ -182,15 +184,22 @@ describe("the one app shell", () => {
     document.body.replaceChildren();
   });
 
-  it("uses the only local installation after setup without remembering or replacing a refused target", async () => {
+  it.each(["here", "own", "unavailable"] as const)("resolves late setup through %s without replacing the editor or remembering a target", async (path) => {
     let ready = false;
+    const frontend = path === "here" ? installations["/same"] : {
+      wire: path === "unavailable" ? here + 1 : here,
+      selected: null,
+      available: path !== "unavailable",
+      build: "another-frontend-build",
+    };
     const view = mount(
       { role: "home", state: "stopped" },
       new Map([
         ["/supervisor/projects/film/installation", async () =>
-          Response.json({ root: null, preferredEnvironmentId: null })],
+          Response.json({ root: null, preferredEnvironmentId: null,
+            project: { uid: "11111111-1111-4111-8111-111111111111" } })],
         ["/supervisor/installations", async () => Response.json({
-          installations: ready ? [{ root: "/same", frontend: installations["/same"] }] : [],
+          installations: ready ? [{ root: "/same", frontend }] : [],
         })],
         ["/supervisor/installations/facts?root=%2Fsame", async () => Response.json({
           environmentId: "local-environment", host: { kind: "local" }, current: 1,
@@ -202,13 +211,78 @@ describe("the one app shell", () => {
     expect(view.shell.runTarget!.expectedEnvironmentId()).toBeUndefined();
     ready = true;
     view.become({ state: "ready", open: { root: "/same", engine: "main" } });
-    await vi.waitFor(() => expect(view.shell.runTarget!.expectedEnvironmentId()).toBe("local-environment"), { timeout: 4000 });
+    if (path === "here") {
+      await vi.waitFor(() => expect(view.shell.runTarget!.expectedEnvironmentId()).toBe("local-environment"), { timeout: 4000 });
+      expect(view.shell.runTarget!.editorChange?.()).toBeUndefined();
+    } else {
+      await vi.waitFor(() => expect(view.shell.runTarget!.editorChange?.()).toBeDefined(), { timeout: 4000 });
+      expect(view.shell.runTarget!.expectedEnvironmentId()).toBeUndefined();
+      expect(typeof view.shell.runTarget!.editorChange?.()?.reopen).toBe(path === "own" ? "function" : "undefined");
+      expect(view.opened).toEqual([]);
+      expect(view.navigated).toEqual([]);
+    }
     expect(view.editors).toEqual(["film"]);
     expect(view.recorded).toEqual(["film"]);
+    if (path === "own") {
+      view.shell.runTarget!.editorChange!()!.reopen!();
+      await vi.waitFor(() => expect(view.opened).toMatchObject([{ root: "/same", engine: "main" }]));
+      view.become({ state: "ready", installationFrontend: "http://127.0.0.1:3637" });
+      await vi.waitFor(() => expect(view.navigated).toEqual([`http://127.0.0.1:3637/?${PROJECT_URL_PARAM}=film`]));
+      expect(view.editors).toEqual(["film"]);
+    }
     view.shell.runTarget!.clear();
     window.dispatchEvent(new Event("focus"));
     expect(view.shell.runTarget!.expectedEnvironmentId()).toBeUndefined();
     expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  });
+
+  it.each(["refused", "ready-changed", "project-changed"] as const)("discards automatic run authority when %s while its read is pending", async (change) => {
+    let ready = false;
+    let factsReads = 0;
+    let choiceReads = 0;
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+    const view = mount({ role: "home", state: "stopped" }, new Map([
+      ["/supervisor/projects/film/installation", async () => {
+        choiceReads += 1;
+        return Response.json({ root: null, preferredEnvironmentId: null, project: {
+          uid: ready && change === "project-changed"
+            ? "22222222-2222-4222-8222-222222222222"
+            : "11111111-1111-4111-8111-111111111111",
+        } });
+      }],
+      ["/supervisor/installations", async () => Response.json({
+        installations: ready ? [{ root: "/same", frontend: installations["/same"] }] : [],
+      })],
+      ["/supervisor/installations/facts?root=%2Fsame", async () => {
+        if (++factsReads === 2) await barrier;
+        return Response.json({ environmentId: "old-environment", host: { kind: "local" }, current: 1 });
+      }],
+    ]));
+    view.shell.openProject("film");
+    await vi.waitFor(() => expect(view.shell.opening()).toBeUndefined());
+    expect(view.editors).toEqual(["film"]);
+    const retained = view.root.querySelector("main")!;
+    retained.textContent = "unsaved library A work";
+    ready = true;
+    view.become({ state: "ready", open: { root: "/same", engine: "main" } });
+    await requestSupervisorSnapshot("", undefined, true);
+    if (change === "project-changed") {
+      await vi.waitFor(() => expect(choiceReads).toBeGreaterThan(1));
+    } else {
+      await vi.waitFor(() => expect(factsReads).toBe(2));
+      if (change === "refused") view.shell.runTarget!.clear();
+      else {
+        view.become({ state: "ready", open: { root: "/other-developed", engine: "main" } });
+        await requestSupervisorSnapshot("", undefined, true);
+      }
+    }
+    release();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(view.shell.runTarget!.expectedEnvironmentId()).toBeUndefined();
+    expect(view.root.querySelector("main")).toBe(retained);
+    expect(retained.textContent).toBe("unsaved library A work");
+    expect(view.opened).toEqual([]);
   });
 
   it("preserves the mounted editor when another client changes installation", async () => {
