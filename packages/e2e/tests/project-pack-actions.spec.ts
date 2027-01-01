@@ -9,7 +9,7 @@ type PackBadgeApp = NonNullable<Window['__dinksterTest']>['app'] & {
   }
 }
 
-for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import-all-unknown', 'browser-import'] as const) {
+for (const entry of ['search', 'import', 'import-unknown', 'browser-import'] as const) {
   for (const scope of entry.endsWith('unknown') ? ['every-project'] as const
     : entry === 'browser-import' ? ['every-project', 'only-project', 'closed-workflow', 'closed-after-apply'] as const
     : entry === 'import' ? ['every-project', 'only-project', 'closed-workflow'] as const : ['every-project', 'only-project'] as const) {
@@ -24,9 +24,8 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
       let targetAccountReads = 0
       let targetRefusals = 0
       let badgePacks: { pack: string, version: string | null }[] = []
-      const all = entry.includes('all')
       const unknown = entry.endsWith('unknown')
-      const requested = [{ pack: 'image-tools', version: '1.2.0' }, ...(all ? [{ pack: 'video-tools', version: '2.4.0' }] : [])]
+      const requested = [{ pack: 'image-tools', version: '1.2.0' }]
       const enabled = requested.map(({ pack }) => pack)
       const errors: string[] = []
       page.on('pageerror', (error) => errors.push(error.message))
@@ -50,8 +49,6 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
       const wire = { ...catalog.nodes['comfy.EmptyImage'], displayName: 'Catalog Image', pack: 'image-tools', signature: 'image-v1' }
       const body = JSON.stringify({ packName: 'image-tools', version: '1.2.0', schemas: [{ nodeType: 'image.catalog', schemaVersion: 1,
         schemaWireVersion: 2, schemaSignature: 'image-v1', schema: wire }] })
-      const videoBody = JSON.stringify({ packName: 'video-tools', version: '2.4.0', schemas: [{ nodeType: 'video.catalog', schemaVersion: 1,
-        schemaWireVersion: 2, schemaSignature: 'video-v1', schema: { ...wire, pack: 'video-tools', signature: 'video-v1' } }] })
       if (entry !== 'browser-import') await page.addInitScript(() => {
         Object.assign(window, { dinksterDesktop: { fileCapabilities: async () => ({ nativeFolderChoice: true, reveal: true }) } })
       })
@@ -65,7 +62,7 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
       await page.route('**/api/nodes*', (route) => !targetSignedIn && route.request().url().includes('/targets/')
         ? route.fulfill({ status: 401, json: { error: 'target-sign-in-required' } }) : route.fulfill({ json: { ...catalog, epoch: activated ? 2 : 1,
         packs: extras.length > 0 ? { 'image-tools': { displayName: 'Image Tools', version: '1.2.0' } } : {},
-        nodes: extras.length > 0 ? { 'image.catalog': wire, ...(all ? { 'video.catalog': { ...wire, pack: 'video-tools' } } : {}) } : {},
+        nodes: extras.length > 0 ? { 'image.catalog': wire } : {},
       } }))
       await page.route('**/api/environment', (route) => {
         if (!targetSignedIn && route.request().url().includes('/targets/')) {
@@ -98,10 +95,14 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
       await page.route(/\/api\/projects\/(sibling|other)\/needs$/, (route) => route.fulfill({ json: {
         packs: [], extra: ['image-tools'], unknown: unknown ? [{ scope: 'workflow', id: 'unavailable' }] : [], installed: [],
       } }))
+      await page.route('/api/packs/install/providers', (route) => {
+        expect(route.request().postDataJSON()).toEqual({ nodeType: 'image.catalog' })
+        return route.fulfill({ json: { nodeType: 'image.catalog', providers: requested } })
+      })
       await page.route('/api/packs/install/prepare', async (route) => {
         preparations++
         const reviewedScope = preparations <= (entry === 'search' ? 1 : 2) ? 'every-project' : scope
-        expect(route.request().postDataJSON()).toEqual({ packs: entry === 'search' ? requested : requested.map(({ pack }) => ({ pack, version: null })),
+        expect(route.request().postDataJSON()).toEqual({ packs: requested,
           project: 'default', revision: 1, scope: reviewedScope })
         if (scope === 'closed-workflow') await preparationHeld
         return route.fulfill({ json: { preparation: 'retained', state: 'ready',
@@ -155,9 +156,7 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
         body: route.request().url().endsWith('index.json') ? JSON.stringify({ schemaVersion: 1, items: [{
           name: 'image-tools', publisher: 'dinkster', version: '1.2.0', displayName: 'Image Tools', platforms: ['linux'],
           url: 'packs/image-tools/1.2.0/schemas.json', digest: `sha256:${createHash('sha256').update(body).digest('hex')}`,
-        }, ...(all ? [{ name: 'video-tools', publisher: 'dinkster', version: '2.4.0', displayName: 'Video Tools', platforms: ['linux'],
-          url: 'packs/video-tools/2.4.0/schemas.json', digest: `sha256:${createHash('sha256').update(videoBody).digest('hex')}` }] : [])] })
-          : route.request().url().includes('/video-tools/') ? videoBody : body,
+        }] }) : body,
       }))
       await page.goto('/?dinksterProject=default')
       await waitForWorkspaceReady(page)
@@ -173,24 +172,19 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
         await preview.getByRole('button', { name: 'Review installation', exact: true }).click()
         await expect(preview).toHaveCount(0)
       } else {
-        await page.evaluate(async ({ all }) => {
+        await page.evaluate(async () => {
           const app = window.__dinksterTest!.app
           await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'saved-import', root: 'g0',
             ext: { 'importer.comfyWorkflow': { nodes: [{ id: 1, type: 'LegacyImage', pos: [0, 0] }], links: [] } },
             graphs: { g0: { id: 'g0', name: 'Root', nodes: { n0: { id: 'n0', type: 'image.catalog', values: {},
               ext: { 'importer.comfyTranslation': { pack: 'image-tools', version: '1.2.0', sourceClass: 'LegacyImage' } } },
-              ...(all ? { n1: { id: 'n1', type: 'video.catalog', values: {},
-                ext: { 'importer.comfyTranslation': { pack: 'video-tools', version: '2.4.0', sourceClass: 'LegacyVideo' } } },
-                n2: { id: 'n2', type: 'image.catalog', values: {},
-                  ext: { 'importer.comfyTranslation': { pack: 'image-tools', version: '99.0-unavailable', sourceClass: 'LegacyImage' } } },
-              } : {}),
             },
-            links: {}, nets: {}, reroutes: {}, nextOrdinal: all ? 3 : 1 } }, view: { graphs: {} },
+            links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} },
           }, 'Saved import')
-        }, { all })
+        })
         await openRailPanel(page, 'Problems')
         const report = page.getByTestId('problems-panel').locator('[data-group="packs"]')
-        await expect(report).toContainText('image-tools')
+        await expect(report).toContainText('image.catalog')
         await expect(report).not.toContainText('g0/n0')
         if (entry === 'browser-import' && scope === 'every-project') {
           await page.evaluate(async () => {
@@ -201,11 +195,11 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
               { severity: 'warning', origin: 'runtime', code: 'badge.unrelated', message: 'An unrelated warning still needs attention.' },
             ])
           })
-          await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.app as PackBadgeApp).projectNeeds.projectNeedsReview.get()?.changes.map(({ pack }) => pack))).toEqual(['image-tools'])
+          await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.app as PackBadgeApp).projectNeeds.projectNeedsReview.get()?.changes.map(({ pack }) => pack) ?? [])).toEqual([])
           await page.getByTestId('problems-panel').locator('[data-group="run"] summary').click()
           await expect(page.getByTestId('problems-panel').getByText('An unrelated warning still needs attention.')).toBeVisible()
           await page.screenshot({ path: info.outputPath('overlapping-pack-badge.png') })
-          await expect.soft(page.getByTestId('status-problems')).toHaveText('3 problems')
+          await expect(page.getByTestId('status-problems')).toHaveText('3 problems')
           badgePacks = [{ pack: 'video-tools', version: '2.4.0' }]
           await page.evaluate(async () => {
             const app = window.__dinksterTest!.app as PackBadgeApp
@@ -228,7 +222,7 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
           })
         }
         if (entry !== 'browser-import') {
-          await expect(report.getByRole('button', { name: 'Install all', exact: true })).toHaveCount(all ? 1 : 0)
+          await expect(report.getByRole('button', { name: 'Install all', exact: true })).toHaveCount(0)
           await report.locator('summary').click()
           await expect(report.locator('details')).not.toHaveAttribute('open')
           await expect(report.getByRole('button', { name: 'Install all', exact: true })).toHaveCount(0)
@@ -241,7 +235,11 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
           await expect(report.locator('details')).toHaveAttribute('open')
         }
         await page.screenshot({ path: info.outputPath('before-project-review.png') })
-        await report.getByRole('button', { name: all ? 'Install all' : 'Install', exact: true }).click()
+        expect(preparations).toBe(0)
+        await report.getByRole('button', { name: 'Find providers', exact: true }).click()
+        await expect(report.getByRole('button', { name: 'Review image-tools 1.2.0', exact: true })).toBeVisible()
+        expect(preparations).toBe(0)
+        await report.getByRole('button', { name: 'Review image-tools 1.2.0', exact: true }).click()
       }
       const needs = page.getByTestId('problems-panel').locator('[data-group="packs"]')
       await expect(needs).toBeVisible()
@@ -266,24 +264,20 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
       await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.registry.get()?.schemas.has('image.catalog') === false)).toBe(true)
       await expect(needs.getByRole('combobox')).toHaveCount(0)
       await expect(page.getByTestId('project-needs')).toHaveCount(0)
-      const subject = all ? 'both packs' : 'image-tools'
+      const subject = 'image-tools'
       await expect(needs).toContainText(unknown
         ? `Installing ${subject} changes this project's environment. Other projects may use the same environment.`
         : scope === 'only-project' ? `Installing ${subject} changes the environment that Other project, Sibling also use.`
         : `Installing ${subject} changes the environment that Sibling also uses.`)
       await page.screenshot({ path: info.outputPath('retained-project-review.png') })
       if (entry !== 'search') {
-        if (all) {
-          await expect(needs.locator('[data-key="pack:image-tools"]')).toContainText('2 nodes need it')
-          await expect(needs.locator('[data-key="pack:video-tools"]')).toContainText('1 node needs it')
-        }
         await page.evaluate(() => window.__dinksterTest!.app.shell.rightWidth.set(400))
         await expect(page.locator('aside.rail')).toHaveCSS('width', '400px')
         await page.getByTestId('problems-panel').screenshot({ path: info.outputPath('pressed-panel.png') })
         await page.evaluate(() => window.__dinksterTest!.app.shell.rightWidth.set(300))
         await expect(page.locator('aside.rail')).toHaveCSS('width', '300px')
         await page.getByTestId('problems-panel').screenshot({ path: info.outputPath('pressed-panel-300.png') })
-        const pressed = needs.getByRole('button', { name: all ? 'Install all' : 'Install', exact: true })
+        const pressed = needs.getByRole('button', { name: 'Install', exact: true })
         const sourceButton = needs.locator('button[aria-pressed="true"]')
         await expect(sourceButton).toHaveCount(1)
         await sourceButton.hover()
@@ -362,7 +356,7 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
         return { nodes: Object.values(app.activeTab()!.store.doc.graphs).flatMap((graph) => Object.values(graph.nodes)).map((node) => node.type),
           executions: app.store.executions.get().size }
       })
-      expect(facts.nodes).toEqual(entry === 'search' ? [] : all ? ['image.catalog', 'video.catalog', 'image.catalog'] : ['image.catalog'])
+      expect(facts.nodes).toEqual(entry === 'search' ? [] : ['image.catalog'])
       expect(facts.executions).toBe(0)
       expect(errors).toEqual([])
       await page.screenshot({ path: info.outputPath('project-only-enabled.png') })

@@ -175,6 +175,7 @@ export const ENGINE_ROUTES = {
     preparationCancel: { method: 'POST', path: '/api/packs/install/preparation/cancel' },
     preparationStatus: { method: 'POST', path: '/api/packs/install/preparation/status' },
     prepare: { method: 'POST', path: '/api/packs/install/prepare' },
+    providers: { method: 'POST', path: '/api/packs/install/providers' },
     reconnect: { method: 'POST', path: '/api/packs/install/preparation/reconnect' },
     settings: { method: 'GET', path: '/api/packs/{packId}/settings' },
     updateSettings: { method: 'PUT', path: '/api/packs/{packId}/settings' },
@@ -311,6 +312,7 @@ export const PERSON_ONLY_ROUTES = [
   'packs.preparationCancel',
   'packs.preparationStatus',
   'packs.prepare',
+  'packs.providers',
   'packs.reconnect',
   'runtimeSettings.answerSecurity',
 ] as const

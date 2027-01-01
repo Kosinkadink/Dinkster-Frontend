@@ -386,6 +386,8 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
             open: () => this.app.openFromLibrary(record.id, backend.id, owned, record.name),
           });
         }
+      const unresolvedHints = new Set<string>();
+      const livePacks = new Set<string>();
       for (const { tab, document, title } of documents) {
         for (const imported of resolveImportedNodePacks(
           document,
@@ -396,10 +398,18 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
           if (node.virtual === true || node.type.startsWith("#")) continue;
           const saved = document.environment?.nodes[node.type];
           const schema = registry?.resolve(node.type);
+          if (schema === undefined && (saved?.pack ?? imported.pack) !== undefined) {
+            if (saved?.pack !== undefined) unresolvedHints.add(saved.pack);
+            if (imported.pack !== undefined) unresolvedHints.add(imported.pack);
+            continue;
+          }
           const pack =
             schema?.pack ??
-            (schema === undefined ? saved?.pack ?? imported.pack : "core");
+            (schema === undefined ? undefined : "core");
           if (pack === undefined) {
+            // An explicit catalog choice can install partial assistance. Other
+            // missing node types remain unresolved after the reviewed change.
+            if (requested !== undefined && requested.length > 0) continue;
             if (title.trim()) {
               errors.add(title);
               if (
@@ -419,9 +429,12 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
             }
             continue;
           }
+          livePacks.add(pack);
           if (pack !== "core") add(pack);
         }
       }
+      for (const pack of unresolvedHints)
+        if (!livePacks.has(pack) && !needs.extra.includes(pack)) required.delete(pack);
       // Only a person's catalog selection pins a version. Workflow stamps are provenance.
       for (const selection of requested ?? []) required.set(selection.pack, selection);
       const installed = new Map(

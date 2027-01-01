@@ -40,7 +40,6 @@ test('reviews the same import note for installed and registry replacements witho
         { id: 3, type: 'UnknownImportExample', pos: [40, 350] },
       ], links: [] }, 'Import note delivery')
     })
-    if (!installed) await page.getByRole('button', { name: 'Close Project needs', exact: true }).click()
     await openRailPanel(page, 'Problems')
     const problems = page.getByTestId('problems-panel')
     await expect(problems).not.toContainText('Loading problems...')
@@ -50,7 +49,7 @@ test('reviews the same import note for installed and registry replacements witho
     await expect(problems).toContainText('UnknownImportExample')
     await expect(problems).toContainText('Not converted: Dinkster has no node for this.')
     await expect(problems).not.toContainText(note)
-    if (!installed) await expect(problems.locator('[data-key="pack:dinkster-review-example"]')).toContainText('2 nodes')
+    await expect(problems.getByRole('button', { name: 'Find providers', exact: true })).toHaveCount(0)
     expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((entry) => entry.code === 'replace.case.warning'))).toEqual([])
     const notice = page.getByTestId('fixes-notice')
     await notice.getByRole('button', { name: 'Review', exact: true }).click()
@@ -128,11 +127,12 @@ test('keeps installed conversions and editable missing-pack placeholders during 
   expect(online[0]).toMatchObject({ type: 'dinkster.text.installed', values: { text: 'Installed value retained' } })
   expect(online[1]).toMatchObject({ type: 'dinkster.missing.text', values: { text: 'Missing value retained' } })
   expect(online[2]).toMatchObject({ type: 'dinkster.missing.text', values: { text: 'Second missing value retained' } })
-  await expect(page.getByTestId('problems-panel').locator('[data-group="packs"]')).toContainText('missing')
+  await expect(page.getByTestId('problems-panel').locator('[data-group="packs"]')).toContainText('dinkster.missing.text')
+  await expect(page.getByTestId('problems-panel').getByRole('button', { name: 'Find providers', exact: true })).toHaveCount(0)
   if (evidence) await page.screenshot({ path: resolve(evidence, 'registry-reachable.png') })
 })
 
-test('refuses an unscoped import review and preserves edits as the active registry gains its nodes', async ({ page }) => {
+test('hides unscoped provider lookup and preserves edits as the active registry gains its nodes', async ({ page }) => {
   let installed = false
   let installationRequests = 0
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
@@ -180,9 +180,8 @@ test('refuses an unscoped import review and preserves edits as the active regist
   expect(opened).toEqual(['dinkster.image.save_image', 'dinkster.image.save_image', 'dinkster.sampling.k_sampler', 'UnknownExample'])
   await openRailPanel(page, 'Problems')
   const packs = page.getByTestId('problems-panel').locator('[data-group="packs"]')
-  const report = page.getByTestId('imported-packs-report')
   await expect(packs.getByTestId('problem-box-line')).toHaveCount(2)
-  await expect(packs.locator('[data-key="pack:dinkster-image"]')).toContainText('2 nodes')
+  await expect(page.getByTestId('problems-panel').getByRole('button', { name: 'Find providers', exact: true })).toHaveCount(0)
   await expect(page.getByTestId('problems-panel')).not.toContainText('g0/n2')
   await expect(page.getByTestId('problems-panel')).toContainText('UnknownExample')
   await expect(page.getByTestId('problems-panel')).toContainText('Not converted: Dinkster has no node for this.')
@@ -193,10 +192,9 @@ test('refuses an unscoped import review and preserves edits as the active regist
   }
   await capture('missing-packs')
   await page.setViewportSize({ width: 780, height: 900 })
-  await expect(packs.locator('[data-key="pack:dinkster-image"]')).toBeVisible()
+  await expect(packs.getByTestId('problem-box-line')).toHaveCount(2)
   await capture('missing-packs-narrow')
   await page.setViewportSize({ width: 1440, height: 900 })
-  const reviewImage = packs.locator('[data-key="pack:dinkster-image"]').getByRole('button', { name: 'Review this pack' })
   const edited = await page.evaluate(() => {
     const app = window.__dinksterTest!.app
     const tab = app.activeTab()!
@@ -204,9 +202,6 @@ test('refuses an unscoped import review and preserves edits as the active regist
     return { ok: result.ok, document: JSON.stringify(tab.store.doc) }
   })
   expect(edited.ok).toBe(true)
-  await reviewImage.click()
-  await expect(report).toContainText('Could not check which node packs this project needs. Nothing was changed.')
-  await expect(report.getByRole('button', { name: 'Confirm installation' })).toHaveCount(0)
   expect(installationRequests).toBe(0)
   await capture('unscoped-review-refused')
   installed = true
@@ -217,7 +212,6 @@ test('refuses an unscoped import review and preserves edits as the active regist
   await expect(packs.getByTestId('problem-box-line')).toHaveCount(1)
   expect(installationRequests).toBe(0)
   expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))).toBe(edited.document)
-  await expect(packs.locator('[data-key="pack:dinkster-sampling"]')).toBeVisible()
   await capture('one-pack-resolved')
   const after = await page.evaluate(() => {
     const app = window.__dinksterTest!.app
@@ -230,7 +224,6 @@ test('refuses an unscoped import review and preserves edits as the active regist
   })
   expect(after.document).toBe(edited.document)
   expect(after.canUndo).toBe(true)
-  await expect(report).toHaveCount(0)
   await expect(packs).toHaveCount(0)
   await expect(page.getByTestId('problems-panel')).not.toContainText('UnknownExample')
   await expect(page.getByTestId('problems-panel')).not.toContainText('dinkster.image.save_image')

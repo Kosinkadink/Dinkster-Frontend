@@ -2946,8 +2946,6 @@
   "problems.group.models": "找不到模型",
   "problems.group.packs": "未安装的节点包",
   "problems.group.run": "上次运行的问题",
-  "problems.packNode": "1 个节点需要它",
-  "problems.packNodes": "{count} 个节点需要它",
   "problems.modelsMissing": "此计算机上没有 {count} 个模型",
   "problems.modelsMissingOne": "此计算机上没有 1 个模型",
   "problems.action.modelManagement": "打开模型管理",
@@ -4830,5 +4828,11 @@
   "diagnostic.lastRunTapTwo": "上次运行中 {field} 的值为 {value}，但 {first} 和 {second} 收到的是 {actual}。",
   "diagnostic.lastRunTapMany": "上次运行中 {field} 的值为 {value}，但 {count} 个节点收到的是 {actual}。",
   "diagnostic.automaticDefault": "无法计算 {field}。使用默认值 {value}。",
-  "diagnostic.runLookupRequired": "{node}：运行前，{field} 需要当前查询结果。请在此目标上重试查询，然后再次运行。"
+  "diagnostic.runLookupRequired": "{node}：运行前，{field} 需要当前查询结果。请在此目标上重试查询，然后再次运行。",
+  "problems.providers.hint": "通过此安装配置的注册表查找声明提供此缺失节点的版本。查询不会安装任何内容。",
+  "problems.providers.lookup": "查找提供者",
+  "problems.providers.loading": "正在查找节点提供者...",
+  "problems.providers.empty": "配置的注册表没有提供此节点的包。",
+  "problems.providers.candidates": "请选择要审查的版本。安装仍需您的批准。安装后请检查节点及其选项。",
+  "problems.providers.review": "审查 {pack} {version}"
 }

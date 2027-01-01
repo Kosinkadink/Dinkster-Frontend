@@ -468,7 +468,7 @@ describe('workflow-open requirements', () => {
     })))
     expect(app.problems.get()).toContainEqual(expect.objectContaining({ owner: tab.id, code: 'env.node-missing', message: expect.stringContaining('std.b') }))
     const document = structuredClone(tab.store.doc)
-    await app.projectNeeds.checkProjectNeeds(backend)
+    await app.projectNeeds.checkProjectNeeds(backend, [{ pack: 'vhs.video', version: null }])
     const review = app.projectNeeds.projectNeedsReview.get()!
     expect(review.enable).toEqual(['vhs.video'])
     await app.projectNeeds.enableReviewedProjectPacks(review)
@@ -522,7 +522,7 @@ describe('workflow-open requirements', () => {
     expect(extras).toEqual(['kept', 'selected'])
   })
 
-  it('uses actual importer pack provenance but keeps truly unknown nodes blocking preparation', async () => {
+  it('requires explicit provider choice instead of trusting importer pack provenance', async () => {
     app = prepareWorkflowApp(new AppState())
     loadDinksterSchemas()
     const backend = app.backends.get()[0]!
@@ -534,15 +534,13 @@ describe('workflow-open requirements', () => {
       ext: { 'importer.comfyTranslation': { pack: 'image-tools', version: '1.2.0', sourceClass: 'LegacyImage' } } }
     await open(document)
     await app.projectNeeds.checkProjectNeeds(backend)
-    expect(app.projectNeeds.projectNeedsReview.get()).toMatchObject({ changes: [{ pack: 'image-tools', version: null }], errors: [] })
+    expect(app.projectNeeds.projectNeedsReview.get()).toBeUndefined()
     expect(backend.registry.get()?.resolve('translated.image')).toBeUndefined()
     await open(docJson('genuine-unknown', ['unidentified.image']))
     await app.projectNeeds.checkProjectNeeds(backend)
-    const review = app.projectNeeds.projectNeedsReview.get()!
-    expect(review.changes).toEqual([{ pack: 'image-tools', version: null }])
-    expect(review.errors).toEqual(['T'])
-    await expect(app.projectNeeds.reviewProjectPackInstallation(review, new AbortController().signal, () => undefined, 'only-project'))
-      .rejects.toThrow('Identify the workflow')
+    expect(app.projectNeeds.projectNeedsReview.get()).toBeUndefined()
+    await app.projectNeeds.checkProjectNeeds(backend, [{ pack: 'current-provider', version: '1.0' }])
+    expect(app.projectNeeds.projectNeedsReview.get()).toMatchObject({ changes: [{ pack: 'current-provider', version: '1.0' }], errors: [] })
   })
 
   it('separates missing workflow packs from exact catalog requests and project-only enablement', async () => {
