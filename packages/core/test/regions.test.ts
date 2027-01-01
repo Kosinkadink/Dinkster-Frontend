@@ -128,6 +128,70 @@ const compileDocument = (document: WorkflowDocument) => compile({
 })
 
 describe('region document format and invariants', () => {
+  it('omits an unwired optional invariant passed through a subgraph, while preserving wired and required inputs', () => {
+    for (const nested of [false, true]) for (const optional of [true, false]) for (const wired of [false, true]) {
+      const sampler: NodeSchema = {
+        type: 'Sampler', displayName: 'Sampler', category: 'test', source: 'v3', isOutputNode: false,
+        body: [
+          { kind: 'input', id: 'positive', type: TYPE, optional: false },
+          { kind: 'input', id: 'negative', type: TYPE, optional },
+          { kind: 'output', id: 'sample', type: TYPE },
+        ],
+      }
+      const document = {
+        format: 'dinkster-workflow', formatVersion: 1, lineage: 'optional-invariant', root: 'root',
+        graphs: {
+          root: { id: 'root', name: 'Root', nextOrdinal: 3, nets: {}, reroutes: {}, nodes: {
+            shell: { id: 'shell', type: '#outer', values: { positive: 7, ...(nested ? { $times: 3 } : {}) },
+              ...(nested ? { region: { kind: 'repeat', countPort: '$times', outputRoles: { result: { kind: 'last' } } } } : {}),
+            },
+            source: { id: 'source', type: 'Producer', values: {} },
+            sink: { id: 'sink', type: 'Sink', values: {} },
+          }, links: {
+            result: { id: 'result', from: { node: 'shell', port: 'result' }, to: { node: 'sink', port: 'in' } },
+            ...(wired ? { negative: { id: 'negative', from: { node: 'source', port: 'value' }, to: { node: 'shell', port: 'negative' } } } : {}),
+          } },
+          outer: { id: 'outer', name: 'Outer', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
+            repeat: { id: 'repeat', type: '#inner', values: { $times: 2 }, region: {
+              kind: 'repeat', countPort: '$times', outputRoles: { result: { kind: 'last' } },
+            } },
+          }, boundary: boundaryOf(
+            ['positive', 'negative'].map(id => ({ id: id as never, binds: { kind: 'port' as const, node: 'repeat' as never, port: id as never } })),
+            [{ id: 'result' as never, binds: { kind: 'port', node: 'repeat' as never, port: 'result' as never } }],
+          ) },
+          inner: { id: 'inner', name: 'Inner', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
+            sampler: { id: 'sampler', type: 'Sampler', values: {} },
+          }, boundary: boundaryOf(
+            ['positive', 'negative'].map(id => ({ id: id as never, binds: { kind: 'port' as const, node: 'sampler' as never, port: id as never } })),
+            [{ id: 'result' as never, binds: { kind: 'port', node: 'sampler' as never, port: 'sample' as never } }],
+          ) },
+        }, view: { graphs: {} },
+      } as unknown as WorkflowDocument
+      const result = compile({ document, revision: 1,
+        resolve: type => type === 'Sampler' ? sampler : type === 'Sink' ? sinkSchema : resolve(type),
+        scope: { kind: 'full' }, connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions', 'typedLiteral'],
+      })
+      expect(result.ok, JSON.stringify(result)).toBe(optional || wired)
+      if (!result.ok) {
+        expect(result.diagnostics.some(d => d.severity === 'error' && (d.code === 'compile.input.missing' || d.code === 'dinksterGraph.missingInput'))).toBe(true)
+        continue
+      }
+      const outer = result.artifact.dinksterGraph!.nodes['shell']
+      const entry = nested && outer && 'region' in outer ? outer.region.body.nodes['repeat']! : result.artifact.dinksterGraph!.nodes['shell.repeat']!
+      expect('region' in entry).toBe(true)
+      if (!('region' in entry)) continue
+      const region = entry.region
+      expect(region.inputs['positive']).toEqual(nested ? { $link: { node: '$region', output: 'positive' } } : 7)
+      expect(region.inputs['negative']).toEqual(wired ? { $link: nested ? { node: '$region', output: 'negative' } : { node: 'source', output: 'value' } } : undefined)
+      expect(Object.hasOwn(region.ports, 'negative')).toBe(wired)
+      const body = region.body.nodes['sampler']!
+      if ('region' in body) throw new Error('Expected the sampler leaf')
+      expect(body.inputs['positive']).toEqual({ $link: { node: '$region', output: 'positive' } })
+      expect(body.inputs['negative']).toEqual(wired ? { $link: { node: '$region', output: 'negative' } } : undefined)
+      expect(validateDinksterGraph(result.artifact.dinksterGraph!).filter(d => d.severity === 'error')).toEqual([])
+    }
+  })
+
   it.each([false, true])('checks resident origins through region state and exports (shared=%s)', (shared) => {
     const graph: DinksterGraphWire = { nodes: {
       source: { nodeType: 'Source', inputs: {} },

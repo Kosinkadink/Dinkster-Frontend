@@ -2,9 +2,9 @@ import {
   occurrenceWalker, type OccurrenceWalker,
   analyzeSelectionExecution, asNodeId, asPortId, boundaryItems, canonicalJson, changedWorkflowParts, compile, compilePart, defaultValuesOf,
   documentOfParts, documentResolver, uncounted, workflowPartsWith,
-  occurrencesForView, parseOccurrenceKey, schemaForEditorRole, scopeClosure, setLocale, subgraphDefIdOf, t,
+  inputsOf, messagePlainText, occurrencesForView, outputsOf, parseOccurrenceKey, schemaForEditorRole, scopeClosure, setLocale, subgraphDefIdOf, t,
   occurrenceKey, semanticHashOf,
-  type CompileArtifact, type NodeProgress, type CompileInput, type CompileResult, type ExecutionScope, type Json, type NodeId, type NodeSchema, type Occurrence,
+  type CompileArtifact, type Diagnostic, type NodeProgress, type CompileInput, type CompileResult, type ExecutionScope, type Json, type NodeId, type NodeSchema, type Occurrence,
   type PartRecipe, type Provenance, type SchemaResolver, type SelectionExecutionAnalysis, type WorkflowDocument, type WorkflowPart,
 } from '@dinkster/core'
 import type { ViewRead } from './workflow-view-worker.js'
@@ -15,6 +15,7 @@ import { videoTiming } from './video-preview.js'
 import { portableWorkflow, workerFor, type MachinePlan } from './run-machines.js'
 import { prepareWorkflow } from './workflow-preparation.js'
 import { runModelReferences } from './workflow-asset-locations.js'
+import { compilerProblemMessage, resolveNodeOccurrence } from './problem-display.js'
 
 declare const __DINKSTER_COMPARE_INTERFACES__: boolean
 const comparing = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__
@@ -492,22 +493,35 @@ export function selectionExecutionScopes(input: SelectionScopesInput, read?: (qu
   }
   const inspect = (candidate: ExecutionScope | undefined) => {
     if (!candidate) return undefined
-    const closure = scopeClosure({ ...compileInput, scope: candidate, inputFacts })
-    return closure ? { scope: candidate, cyclic: closureContainsCycle(closure.included) } : undefined
+    const diagnostics: Diagnostic[] = []
+    const closure = scopeClosure({ ...compileInput, scope: candidate, inputFacts }, diagnostics)
+    if (closure) return { scope: candidate, cyclic: closureContainsCycle(closure.included) }
+    const diagnostic = diagnostics.find((entry) => entry.severity === 'error')
+    if (diagnostic?.code === 'compile.scope.missingTarget' || diagnostic?.code === 'compile.scope.inactiveAncestor') return undefined
+    const message = diagnostic && compilerProblemMessage(diagnostic, document, { resolve })
+    if (!message) return undefined
+    const occurrence = diagnostic.anchor?.occurrence
+    const target = occurrence && resolveNodeOccurrence(document, occurrence)
+    const node = target && document.graphs[target.graphId]?.nodes[target.nodeId]
+    const schema = node && resolve(node.type)
+    const port = diagnostic.anchor?.port
+    const row = schema && port && [...inputsOf(schema), ...outputsOf(schema)].find((row) => row.id === port.port)
+    const names = [node?.title || schema?.displayName, row?.displayName].filter(Boolean)
+    return { reason: `${names.length > 0 ? `${names.join(' / ')}: ` : ''}${messagePlainText(message)}` }
   }
   const inspectedUpTo = inspect(scope(analysis.first))
   const inspectedBetween = inspect(analysis.contiguous ? scope(analysis.sinks) : undefined)
   const inspectedFromOnwards = inspect(scope(outputIds, true))
   const upToReason = analysis.first.length === 0 || selectedCycle ? t('canvas.hover.scope.selectionCycle')
     : upToRootCycle || inspectedUpTo?.cyclic ? t('canvas.hover.scope.upstreamCycle')
-      : !inspectedUpTo ? t('canvas.hover.scope.noTargets') : undefined
+      : inspectedUpTo?.reason ?? (!inspectedUpTo ? t('canvas.hover.scope.noTargets') : undefined)
   const fromOnwardsReason = outputIds.length === 0 ? t('canvas.hover.scope.noOutput')
     : outputRootCycle || inspectedFromOnwards?.cyclic ? t('canvas.hover.scope.downstreamCycle')
-      : !inspectedFromOnwards ? t('canvas.hover.scope.noTargets') : undefined
+      : inspectedFromOnwards?.reason ?? (!inspectedFromOnwards ? t('canvas.hover.scope.noTargets') : undefined)
   const betweenReason = selectedCycle ? t('canvas.hover.scope.rangeCycle')
     : !analysis.contiguous ? t('canvas.hover.scope.contiguous')
-      : !inspectedBetween ? t('canvas.hover.scope.noTargets')
-        : inspectedBetween.cyclic ? t('canvas.hover.scope.rangeCycle') : undefined
+      : inspectedBetween?.reason ?? (!inspectedBetween ? t('canvas.hover.scope.noTargets')
+        : inspectedBetween.cyclic ? t('canvas.hover.scope.rangeCycle') : undefined)
   return { analysis,
     ...(upToReason === undefined && inspectedUpTo ? { upTo: inspectedUpTo.scope } : {}),
     ...(betweenReason === undefined && inspectedBetween ? { between: inspectedBetween.scope } : {}),
