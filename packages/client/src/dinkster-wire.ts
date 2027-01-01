@@ -1574,6 +1574,9 @@ export type PackInstallPlan = {
   readonly confirmation: string;
   readonly scope: PackInstallSelection["scope"];
   readonly plan: Readonly<Record<string, unknown>> & {
+    readonly sources?: {
+      readonly packs: readonly { readonly pack: string; readonly version: string | null }[];
+    };
     readonly packChanges?:
       | readonly {
           readonly pack: string;

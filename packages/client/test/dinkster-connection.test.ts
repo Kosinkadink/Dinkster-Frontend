@@ -1023,6 +1023,31 @@ it.each([
   },
 );
 
+it('keeps workflow pack requests unpinned but binds review to the selected catalog sources', async () => {
+  const requested = [{ pack: 'image', version: null }, { pack: 'sampling', version: '2.1' }];
+  const selected = [{ pack: 'image', version: '3.2' }, { pack: 'sampling', version: '2.1' }];
+  let sources: unknown = { packs: selected };
+  const calls: { url: string; body: unknown }[] = [];
+  const connection = new DinksterConnection({
+    id: C0, baseUrl: '/selected', clientId: 'installer',
+    fetchFn: async (url, init) => {
+      calls.push({ url, body: JSON.parse(init!.body as string) });
+      return jsonResponse(200, url.endsWith('/cancel')
+        ? { preparation: 'preparation-1', state: 'cancelled', progress: null }
+        : preparedReview({ confirmation: 'opaque', plan: { format: 'dinkster.project-pack-plan/1', sources }, review: 'Trusted selections', expiresInSeconds: 900 }));
+    },
+    webSocketFactory: () => ({}) as WebSocketLike,
+  });
+  const review = await connection.api.packs.planInstall(requested, packSelection);
+  expect(calls[0]).toEqual({ url: '/selected/api/packs/install/prepare', body: { packs: requested, ...packSelection } });
+  expect(review.plan.sources?.packs).toEqual(selected);
+  for (sources of [undefined, { packs: [selected[1]] }, { packs: [...selected, selected[0]] },
+    { packs: [selected[0], { pack: 'sampling', version: '2.2' }] }]) {
+    await expect(connection.api.packs.planInstall(requested, packSelection)).rejects.toThrow(/selection/);
+  }
+  expect(calls.some(({ url }) => url.endsWith('/apply'))).toBe(false);
+});
+
 it.each(["every-project", "only-project"] as const)(
   "retains explicit %s consent and recovers a lost Apply acknowledgement without replay",
   async (scope) => {

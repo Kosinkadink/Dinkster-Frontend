@@ -273,7 +273,7 @@ describe('workflow-open requirements', () => {
     needs.mockResolvedValueOnce({ ...facts, packs: [{ pack: 'missing-pack', version: '2.0' }] })
     await app.projectNeeds.checkProjectNeeds(backend)
     const review = app.projectNeeds.projectNeedsReview.get()
-    expect(review?.changes).toEqual([{ pack: 'missing-pack', version: '2.0' }])
+    expect(review?.changes).toEqual([{ pack: 'missing-pack', version: null }])
     await expect(app.projectNeeds.checkProjectNeeds(backend)).rejects.toThrow('Could not check')
     expect(app.projectNeeds.projectNeedsReview.get()).toBe(review)
     needs.mockResolvedValueOnce(facts)
@@ -337,21 +337,21 @@ describe('workflow-open requirements', () => {
     needs.mockResolvedValue(realNeed)
     await app.projectNeeds.checkProjectNeeds(backend, undefined, undefined, true)
     expect(app.projectNeeds.projectNeedsReview.get()).toBeUndefined()
-    needs.mockResolvedValue({ ...realNeed, packs: [{ pack: 'new-pack', version: '3.0' }] })
+    needs.mockResolvedValue({ ...realNeed, packs: [{ pack: 'another-pack', version: null }] })
     await app.projectNeeds.checkProjectNeeds(backend, undefined, undefined, true)
-    expect(app.projectNeeds.projectNeedsReview.get()?.changes).toEqual([{ pack: 'new-pack', version: '3.0' }])
+    expect(app.projectNeeds.projectNeedsReview.get()?.changes).toEqual([{ pack: 'another-pack', version: null }])
     app.projectNeeds.projectNeedsReview.set(undefined)
     await app.projectNeeds.checkProjectNeeds(backend, undefined, undefined, true)
     expect(app.projectNeeds.projectNeedsReview.get()).toBeUndefined()
     await app.projectNeeds.checkProjectNeeds(backend)
-    expect(app.projectNeeds.projectNeedsReview.get()?.changes).toEqual([{ pack: 'new-pack', version: '3.0' }])
+    expect(app.projectNeeds.projectNeedsReview.get()?.changes).toEqual([{ pack: 'another-pack', version: null }])
     app.projectNeeds.projectNeedsReview.set(undefined)
     needs.mockResolvedValue({ packs: [], extra: [], unknown: [], installed: [] })
     await app.projectNeeds.checkProjectNeeds(backend)
     expect(app.problems.get().filter((entry) => entry.code === 'project.needs')).toEqual([])
   })
 
-  it('treats the recorded pack version as a minimum without hiding missing or older installations', async () => {
+  it('keeps working installed nodes usable across author versions while retaining missing pack assistance', async () => {
     app = prepareWorkflowApp(new AppState())
     loadDinksterSchemas()
     const backend = app.backends.get()[0]!
@@ -362,24 +362,36 @@ describe('workflow-open requirements', () => {
     const needs = vi.spyOn(backend.connection, 'projectNeeds').mockResolvedValue({
       packs: [{ pack: 'vhs.video', version: '0.0.20' }], extra: [], unknown: [], installed: [],
     })
-    await open(docJson('minimum-pack-version', ['std.b'], {
+    const first = await open(docJson('recipient-pack-version', ['std.b'], {
       packs: { 'vhs.video': { version: '0.0.20' } },
       nodes: { 'std.b': { pack: 'vhs.video', signature: 'sig-b-1' } },
     }))
+    await open(docJson('recipient-other-version', ['std.b'], {
+      packs: { 'vhs.video': { version: '99.0-unavailable' } },
+      nodes: { 'std.b': { pack: 'vhs.video', signature: 'old-signature' } },
+    }))
     for (const [version, asks] of [
-      ['0.0.21', false], ['0.0.20', false], ['0.0.19', true],
-      ['0.0.9', true], ['0.0.100', false], ['1.0.0', false],
-      ['0.0.20rc1', true], ['0.0.20.post1', false], ['0.0.20+local', false],
-      [null, true], [undefined, true],
+      ['0.0.19', false], ['0.0.21', false], [null, false], [undefined, true],
     ] as const) {
-      needs.mockResolvedValue({ packs: [{ pack: 'vhs.video', version: '0.0.20' }], extra: [], unknown: [],
+      needs.mockResolvedValue({ packs: [{ pack: 'vhs.video', version: '0.0.20' }, { pack: 'vhs.video', version: '99.0-unavailable' }], extra: [], unknown: [],
         installed: version === undefined ? [] : [{ pack: 'vhs.video', version }],
       })
       await app.projectNeeds.checkProjectNeeds(backend)
       expect(app.projectNeeds.projectNeedsReview.get()?.changes ?? [], String(version)).toEqual(asks
-        ? [{ pack: 'vhs.video', version: '0.0.20' }] : [])
+        ? [{ pack: 'vhs.video', version: null }] : [])
       expect(app.problems.get().some((entry) => entry.code === 'project.needs'), String(version)).toBe(asks)
     }
+    expect(first.store.doc.environment?.packs['vhs.video']?.version).toBe('0.0.20')
+    expect(app.activeTab()?.store.doc.environment?.packs['vhs.video']?.version).toBe('99.0-unavailable')
+    needs.mockResolvedValue({ packs: [], extra: ['vhs.video'], unknown: [], installed: [{ pack: 'vhs.video', version: '0.0.21' }] })
+    await open(docJson('recipient-new-provider', ['std.b'], {
+      packs: { 'old-provider': { version: '8.0' } },
+      nodes: { 'std.b': { pack: 'old-provider', signature: 'author-signature' } },
+    }))
+    await app.projectNeeds.checkProjectNeeds(backend)
+    expect(app.projectNeeds.projectNeedsReview.get()).toBeUndefined()
+    await app.projectNeeds.checkProjectNeeds(backend, [{ pack: 'vhs.video', version: '0.0.20' }])
+    expect(app.projectNeeds.projectNeedsReview.get()?.changes).toEqual([{ pack: 'vhs.video', version: '0.0.20' }])
   })
 
   it('reviews only workflow-used packs and preserves extras when enabling an installed pack', async () => {
@@ -522,18 +534,18 @@ describe('workflow-open requirements', () => {
       ext: { 'importer.comfyTranslation': { pack: 'image-tools', version: '1.2.0', sourceClass: 'LegacyImage' } } }
     await open(document)
     await app.projectNeeds.checkProjectNeeds(backend)
-    expect(app.projectNeeds.projectNeedsReview.get()).toMatchObject({ changes: [{ pack: 'image-tools', version: '1.2.0' }], errors: [] })
+    expect(app.projectNeeds.projectNeedsReview.get()).toMatchObject({ changes: [{ pack: 'image-tools', version: null }], errors: [] })
     expect(backend.registry.get()?.resolve('translated.image')).toBeUndefined()
     await open(docJson('genuine-unknown', ['unidentified.image']))
     await app.projectNeeds.checkProjectNeeds(backend)
     const review = app.projectNeeds.projectNeedsReview.get()!
-    expect(review.changes).toEqual([{ pack: 'image-tools', version: '1.2.0' }])
+    expect(review.changes).toEqual([{ pack: 'image-tools', version: null }])
     expect(review.errors).toEqual(['T'])
     await expect(app.projectNeeds.reviewProjectPackInstallation(review, new AbortController().signal, () => undefined, 'only-project'))
-      .rejects.toThrow('no unidentified workflow needs')
+      .rejects.toThrow('Identify the workflow')
   })
 
-  it('separates missing and version-conflicting packs from project-only enablement', async () => {
+  it('separates missing workflow packs from exact catalog requests and project-only enablement', async () => {
     app = prepareWorkflowApp(new AppState())
     loadDinksterSchemas()
     const backend = app.backends.get()[0]!
@@ -545,7 +557,7 @@ describe('workflow-open requirements', () => {
     })
     await app.projectNeeds.checkProjectNeeds(backend)
     expect(app.projectNeeds.projectNeedsReview.get()).toMatchObject({
-      enable: [], changes: [{ pack: 'different', version: '2.0' }, { pack: 'absent', version: '3.0' }], errors: [],
+      enable: [], changes: [{ pack: 'absent', version: null }], errors: [],
     })
     await app.projectNeeds.checkProjectNeeds(backend, [{ pack: 'absent', version: '3.0' }])
     expect(app.projectNeeds.projectNeedsReview.get()).toMatchObject({
@@ -573,13 +585,13 @@ describe('workflow-open requirements', () => {
       packs: [{ pack: 'different', version: '2.0' }, { pack: 'absent', version: '3.0' }], extra: ['kept'], unknown: [],
       installed: [{ pack: 'different', version: '1.0' }, { pack: 'kept', version: '4.0' }],
     })
-    await app.projectNeeds.checkProjectNeeds(backend)
+    await app.projectNeeds.checkProjectNeeds(backend, [{ pack: 'different', version: '2.0' }, { pack: 'absent', version: '3.0' }])
     const review = app.projectNeeds.projectNeedsReview.get()!
     const prepared = { plan: { format: 'dinkster.project-pack-plan/1' }, preparation: 'retained', scope, confirmation: 'opaque', review: 'Reviewed software', expiresInSeconds: 900 }
     const originalEnvironment = { id: 'a'.repeat(32), snapshot: '2' }
     let running = originalEnvironment
     vi.spyOn(backend.connection, 'activeEnvironment').mockImplementation(async () => running)
-    let selections: readonly { pack: string; version: string }[] = []
+    let selections: readonly { pack: string; version: string | null }[] = []
     let preparedScope: string | undefined
     let enabled: readonly string[] = ['kept']
     let installed = false
@@ -644,7 +656,7 @@ describe('workflow-open requirements', () => {
     vi.spyOn(source.connection, 'activeEnvironment').mockResolvedValue({ id: 'a'.repeat(32), snapshot: '2' })
     vi.spyOn(source.connection, 'projectNeeds').mockResolvedValue(missing)
     vi.spyOn(source.connection.api.packs, 'planInstall').mockResolvedValue({ preparation: 'retained', confirmation: 'opaque',
-      scope: 'only-project', plan: { format: 'dinkster.project-pack-plan/1' }, review: 'Review', expiresInSeconds: 900 })
+      scope: 'only-project', plan: { format: 'dinkster.project-pack-plan/1', sources: { packs: [{ pack: 'newpack', version: '2.1' }] } }, review: 'Review', expiresInSeconds: 900 })
     const other = await open(docJson('other', ['std.a']))
     const tab = await open(docJson('separate', ['std.a']))
     const document = tab.store.doc
@@ -760,7 +772,7 @@ describe('workflow-open requirements', () => {
         unknown: refreshed || activated && scenario === 'unknown-needs' ? [{ scope: 'local', id: 'unreadable' }] : [],
         installed: [{ pack: 'kept', version: '1.0' }, ...(activated ? [{ pack: 'newpack', version: scenario === 'wrong-version' ? '2.0' : '2.1' }] : [])],
       }))
-      vi.spyOn(backend.connection.api.packs, 'planInstall').mockResolvedValue({ plan: { format: 'dinkster.project-pack-plan/1' }, preparation: 'retained', scope: 'every-project',
+      vi.spyOn(backend.connection.api.packs, 'planInstall').mockResolvedValue({ plan: { format: 'dinkster.project-pack-plan/1', sources: { packs: [{ pack: 'newpack', version: '2.1' }] } }, preparation: 'retained', scope: 'every-project',
         confirmation: 'opaque', review: 'Reviewed software', expiresInSeconds: 900 })
       const tab = await open(docJson('apply-project', ['std.a']))
       await app.projectNeeds.checkProjectNeeds(backend, scenario === 'shared' ? [{ pack: 'newpack', version: '2.1' }] : undefined)
@@ -865,7 +877,7 @@ describe('workflow-open requirements', () => {
     ]
     let impact: typeof changes | null | undefined = changes
     vi.spyOn(backend.connection.api.packs, 'planInstall').mockImplementation(async () => ({
-      plan: { format: 'dinkster.project-pack-plan/1', ...(impact === undefined ? {} : { packChanges: impact }) },
+      plan: { format: 'dinkster.project-pack-plan/1', sources: { packs: [{ pack: 'added', version: '2.0' }] }, ...(impact === undefined ? {} : { packChanges: impact }) },
       preparation: 'retained', scope: 'every-project', confirmation: 'opaque', review: 'Reviewed software', expiresInSeconds: 900,
     }))
     await app.projectNeeds.checkProjectNeeds(backend)
@@ -907,7 +919,7 @@ describe('workflow-open requirements', () => {
     await expect(prepare()).rejects.toThrow(/expired/)
   })
 
-  it('refuses ambiguous or unknown project needs before preparing software', async () => {
+  it('refuses unknown project needs before preparing software', async () => {
     app = prepareWorkflowApp(new AppState())
     loadDinksterSchemas()
     const backend = app.backends.get()[0]!
@@ -915,22 +927,18 @@ describe('workflow-open requirements', () => {
     vi.spyOn(backend.connection, 'getProject').mockResolvedValue({ id: 'default', uid: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', name: 'Film', created: '2026-11-18T12:00:00Z', revision: 7, deleted: false })
     let prepared = false
     vi.spyOn(backend.connection.api.packs, 'planInstall').mockImplementation(async () => { prepared = true; throw new Error('unexpected preparation') })
-    for (const needs of [
-      { packs: [{ pack: 'absent', version: null }], unknown: [] },
-      { packs: [{ pack: 'conflict', version: '1.0' }, { pack: 'conflict', version: '2.0' }], unknown: [] },
-      { packs: [{ pack: 'absent', version: '3.0' }], unknown: [{ scope: 'local', id: 'unreadable' }] },
-    ]) {
-      vi.spyOn(backend.connection, 'projectNeeds').mockResolvedValue({ ...needs, extra: [], installed: [] })
-      await app.projectNeeds.checkProjectNeeds(backend)
-      await expect(app.projectNeeds.reviewProjectPackInstallation(app.projectNeeds.projectNeedsReview.get()!, new AbortController().signal, () => undefined)).rejects.toThrow('recorded version')
-    }
+    vi.spyOn(backend.connection, 'projectNeeds').mockResolvedValue({
+      packs: [{ pack: 'absent', version: null }], unknown: [{ scope: 'local', id: 'unreadable' }], extra: [], installed: [],
+    })
+    await app.projectNeeds.checkProjectNeeds(backend)
+    await expect(app.projectNeeds.reviewProjectPackInstallation(app.projectNeeds.projectNeedsReview.get()!, new AbortController().signal, () => undefined)).rejects.toThrow('Identify the workflow')
     vi.spyOn(backend.connection, 'projectNeeds').mockResolvedValue({
       packs: [{ pack: 'absent', version: '3.0' }], extra: [], installed: [], unknown: [],
     })
     await app.openDocument(docJson('unknown-document-needs', ['unidentified.node']), 'Unknown workflow')
     await app.projectNeeds.checkProjectNeeds(backend)
     expect(app.projectNeeds.projectNeedsReview.get()!.errors).toEqual(['Unknown workflow'])
-    await expect(app.projectNeeds.reviewProjectPackInstallation(app.projectNeeds.projectNeedsReview.get()!, new AbortController().signal, () => undefined)).rejects.toThrow('recorded version')
+    await expect(app.projectNeeds.reviewProjectPackInstallation(app.projectNeeds.projectNeedsReview.get()!, new AbortController().signal, () => undefined)).rejects.toThrow('Identify the workflow')
     expect(prepared).toBe(false)
     app.registerSchemas([{ ...backend.registry.get()!.resolve('std.a')!, type: 'unidentified.node' }])
     await vi.waitFor(() => expect(app.projectNeeds.projectNeedsReview.get()).toMatchObject({ errors: [] }))

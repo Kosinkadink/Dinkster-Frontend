@@ -80,7 +80,7 @@ export class PacksRoutes implements RouteMethods<'packs'> {
   }
 
   prepare(
-    packs: readonly { readonly pack: string; readonly version: string }[],
+    packs: readonly { readonly pack: string; readonly version: string | null }[],
     selection: PackInstallSelection,
     signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
@@ -259,7 +259,7 @@ export class PacksRoutes implements RouteMethods<'packs'> {
 
   /** Retain an exact, project-bound review. Home alone chooses separate destinations. */
   async planInstall(
-    packs: readonly { readonly pack: string; readonly version: string }[],
+    packs: readonly { readonly pack: string; readonly version: string | null }[],
     selection: PackInstallSelection,
     signal?: AbortSignal,
     onProgress?: (progress: PackPreparationProgress) => void,
@@ -309,6 +309,20 @@ export class PacksRoutes implements RouteMethods<'packs'> {
         (body['expiresInSeconds'] as number) <= 0
       )
         throw new Error('Malformed pack installation plan response')
+      const sources = plan['sources']
+      if (sources !== undefined || packs.some(({ version }) => version === null)) {
+        if (!record(sources) || !Array.isArray(sources['packs']))
+          throw new Error('Malformed pack installation selection')
+        const selected = new Map<string, string | null>()
+        for (const row of sources['packs']) {
+          if (!record(row) || typeof row['pack'] !== 'string' || !row['pack'] ||
+            (row['version'] !== null && typeof row['version'] !== 'string') || row['version'] === '' ||
+            selected.has(row['pack'])) throw new Error('Malformed pack installation selection')
+          selected.set(row['pack'], row['version'])
+        }
+        if (packs.some(({ pack, version }) => !selected.has(pack) || version !== null && selected.get(pack) !== version))
+          throw new Error('Pack installation selection does not match the request')
+      }
       const changes = plan['packChanges']
       if (
         changes != null &&
