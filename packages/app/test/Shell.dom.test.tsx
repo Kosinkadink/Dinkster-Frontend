@@ -630,6 +630,7 @@ describe("the one app shell", () => {
           }),
       ],
       [`${location.origin}/`, async () => new Response("")],
+      ["http://127.0.0.1:3638/", async () => new Response("")],
     ]);
     const view = mount(
       {
@@ -665,6 +666,18 @@ describe("the one app shell", () => {
     expect(view.shell.opening()?.reason).toBe(
       "This installation uses a different editor build.",
     );
+
+    // Returning directly from another build must find Home's existing drafts.
+    build = "shared-current-build";
+    view.become({ sharedFrontendBuild: build });
+    view.shell.openProject("other-film", { root: "/same", engine: "main" });
+    await vi.waitFor(() =>
+      expect(view.navigated.at(-1)).toBe(
+        "http://127.0.0.1:3638/?dinksterProject=other-film",
+      ),
+    );
+    expect(view.editors).toEqual(["film"]);
+    expect(editor?.isConnected).toBe(true);
 
     view.shell.showProjects({ place: "updates" });
     await vi.waitFor(() =>

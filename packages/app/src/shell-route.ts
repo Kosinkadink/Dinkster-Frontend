@@ -120,6 +120,8 @@ export interface HomeStatus {
   readonly installationFrontend?: string;
   /** Home's bound shared listener, supplied only on installation listeners. */
   readonly sharedFrontend?: string;
+  /** Build currently served by Home's shared listener, when known. */
+  readonly sharedFrontendBuild?: string;
   readonly frontendKind?: "installed" | "folder" | "dev";
   readonly selectionEpoch?: number;
   readonly openFolder?: boolean;

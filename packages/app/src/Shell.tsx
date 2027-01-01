@@ -11,9 +11,9 @@
  *
  * A project whose installation needs its own frontend shows the page's
  * opening state while its engine starts, then the screen fades to the frame
- * colour and the browser loads that frontend at the installation frontend
- * address, which starts on the same colour (index.html) and fades its first
- * frame in.
+ * colour and the browser loads that frontend at Home's shared address when
+ * its build matches, otherwise at the installation frontend address. The
+ * document starts on the same colour (index.html) and fades its first frame in.
  */
 import {
   createEffect,
@@ -497,6 +497,7 @@ export function Shell(props: {
     reason: "older" | "development" | "build",
     run: number,
     workflowId?: string,
+    build?: string,
   ): Promise<void> => {
     const name = nameOf(installation);
     const base = {
@@ -525,7 +526,14 @@ export function Shell(props: {
         });
         if (status?.state === "failed")
           throw routeFailure("supervisor", "status", 200, status.detail);
-        destination = frontendOrigin(status.installationFrontend);
+        // Prefer the same code at Home's origin, where its existing drafts live.
+        // The loaded document and the shared listener may be different builds.
+        const matchingHome =
+          build !== undefined && build !== "" && build !== "development" &&
+          build === status.sharedFrontendBuild
+            ? frontendOrigin(status.sharedFrontend)
+            : undefined;
+        destination = matchingHome ?? frontendOrigin(status.installationFrontend);
         if (status.state === "ready" && sameInstallation(status.open, installation)) {
           if (destination === undefined)
             throw routeFailure("supervisor", "status");
@@ -731,6 +739,7 @@ export function Shell(props: {
         path.reason,
         run,
         workflowId,
+        frontend?.build,
       );
     if (path.kind === "unavailable") {
       push({ kind: "projects", newProject: false });
