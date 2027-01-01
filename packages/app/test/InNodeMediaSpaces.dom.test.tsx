@@ -252,7 +252,7 @@ it('resizes the visible window without editing and preserves both edges across u
   expect(commit).not.toHaveBeenCalled()
 })
 
-it('previews both outward trim edges natively and restores committed bounds on cancellation', async () => {
+it.each([false, true])('previews outward trim edges and restores bounds on cancellation (single range: %s)', async singleRange => {
   let native!: HTMLMediaElement
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
     if (!this.getAttribute('src')) return
@@ -276,14 +276,29 @@ it('previews both outward trim edges natively and restores committed bounds on c
     },
   })!
   const element = root()
+  const [unit, setUnit] = createSignal('time')
+  const [fields, setFields] = createSignal<Record<string, number>>({ start_time: 0.25, duration: 1.25 })
+  let settle!: () => void
   dispose = render(() => <TrimSpace source={{ ...source, video: true, src: '/source.mp4', duration: 2, count: 48, inspection }}
-    field={(part) => part === 'start_time' ? 0.25 : 1.25} choice={() => 'time'} fixed={() => false}
+    singleRange={singleRange} settleUnit={() => new Promise<void>(resolve => { settle = resolve })}
+    field={part => fields()[part]} choice={unit} fixed={() => false}
     commit={() => { commits++ }} />, element)
   expect(element.querySelector('[aria-label="Video position"]')).toBeNull()
   const position = () => Number(element.querySelector('.dinkster-trim-ruler')!.getAttribute('aria-valuenow'))
   await vi.waitFor(() => expect(position()).toBe(0.25))
   const summary = element.querySelector('.dinkster-media-summary')!
   await vi.waitFor(() => expect(summary.textContent).toContain('30 frames'))
+  if (singleRange) {
+    const before = reads
+    for (const next of ['frames', 'time']) {
+      setUnit(next)
+      setFields({ start_frame: 6, frame_count: 30, start_time: 0.25, duration: 1.25 })
+      settle()
+      await Promise.resolve()
+      expect(position()).toBe(next === 'frames' ? 6 : 0.25)
+      expect(reads).toBe(before)
+    }
+  }
   for (const [handle, origin, target, expected] of [['end', 750, 900, 1.75], ['start', 125, 50, 0.0833333333]] as const) {
     const before = reads
     drag(element, `[data-handle="${handle}"]`, [origin, 10], [target, 10], () => {

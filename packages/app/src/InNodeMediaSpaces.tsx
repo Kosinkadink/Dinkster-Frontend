@@ -84,7 +84,7 @@ function EditorVideoControls(props: { transport: VideoTransport; source: MediaPi
   </div>
 }
 
-function createCropControls(props: MediaSpaceProps & { videoEdits?: boolean }) {
+function createCropControls(props: MediaSpaceProps) {
   const message = useAppMessage()
   const preview = props.preview
   const [draft, setDraft] = createSignal<CanvasCropBox>()
@@ -142,7 +142,6 @@ function createCropControls(props: MediaSpaceProps & { videoEdits?: boolean }) {
   const note = () => {
     const box = kept()
     if (known() && props.source) {
-      if (props.videoEdits && typeof box === 'object') return message('inNodeCrop.bounds', { ...box })
       const fitted = normalized(), dimensions = size()
       return fitted ? message('inNodeCrop.kept', { width: Math.round(fitted.width * dimensions.width), height: Math.round(fitted.height * dimensions.height) }) : message('inNodeMedia.notKnown')
     }
@@ -195,11 +194,12 @@ export function TrimSpace(props: MediaSpaceProps & {
   thumbnailCache?: CanvasThumbnailCache
   videoEdits?: boolean
   singleRange?: boolean
+  settleUnit?: () => Promise<unknown>
   navigation?: WheelNavigationMode | false
 }) {
   const message = useAppMessage()
   const trimming = createMemo(() => props.singleRange || !props.videoEdits || props.choice('trim') === 'on')
-  const cropping = createMemo(() => props.videoEdits && props.choice('crop') === 'on')
+  const cropping = createMemo(() => !props.singleRange && props.videoEdits && props.choice('crop') === 'on')
   const crop = createMemo(() => cropping() ? createCropControls(props) : undefined)
   const preview = props.preview
   const [draft, setDraft] = createSignal<{ start: number; end: number }>()
@@ -230,14 +230,34 @@ export function TrimSpace(props: MediaSpaceProps & {
   const from = createMemo(() => draft()?.start ?? released()?.start ?? start() ?? 0)
   // A rounded time draft can extend a few milliseconds beyond the last visible tick.
   const to = createMemo(() => Math.min(total() ?? Infinity, draft()?.end ?? released()?.end ?? end() ?? 0))
-  // Resolve exact range boundaries once after release, never on each drag tick.
-  const range = createMemo(() => ({ start: released()?.start ?? start() ?? 0, end: released()?.end ?? end() ?? 0,
-    unit: frames() ? 'frames' as const : 'seconds' as const }))
+  // Choice selection arrives before its conversion formulas. Keep the last cut
+  // until the new fields have settled, including on the first edit of a file.
+  const [settledFrames, setSettledFrames] = createSignal(frames())
+  createEffect(() => {
+    const next = frames()
+    if (!props.singleRange || !props.settleUnit || next === settledFrames()) return
+    let current = true
+    onCleanup(() => { current = false })
+    void props.settleUnit().then(() => { if (current) setSettledFrames(next) })
+  })
+  const range = createMemo<{ start: number; end: number; unit: 'frames' | 'seconds' } | undefined>(previous => {
+    if (props.singleRange && props.settleUnit && frames() !== settledFrames()) return previous
+    const lower = released()?.start ?? start() ?? 0, upper = released()?.end ?? end() ?? 0
+    // The loader executes frame cuts as time windows. Resolve the actual PTS
+    // at each boundary rather than treating an average rate as a frame index.
+    if (props.singleRange && frames() && fps()) return { start: lower / fps()!,
+      end: upper === total() && props.source?.duration !== undefined ? props.source.duration : upper / fps()!, unit: 'seconds' }
+    return { start: lower, end: upper, unit: frames() ? 'frames' : 'seconds' }
+  })
   const video = createEditorVideo(props, () => trimming() ? range() : undefined, () => {
     const moved = draft(), scale = frames() ? fps()! : 1
     return moved ? { start: moved.start / scale, end: moved.end / scale } : undefined
   })
-  const frameIndex = video.transport.frame
+  const scale = () => props.singleRange && frames() ? fps() ?? 1 : 1
+  const displayPlayhead = () => {
+    const value = video.transport.display()
+    return value === undefined ? undefined : value * scale()
+  }
   const overlay = createVideoOverlay(video.transport.playing)
   // Crop handles need the entire picture, including its bottom edge.
   const onPicture = () => !props.singleRange && trimming() && !cropping()
@@ -254,7 +274,7 @@ export function TrimSpace(props: MediaSpaceProps & {
   })
   createEffect(() => preview?.(draftValues()))
   onCleanup(() => preview?.(undefined))
-  const seek = (value: number) => { if (frames()) video.transport.seek(value); else video.transport.seekTime(value) }
+  const seek = (value: number) => { if (frames() && !props.singleRange) video.transport.seek(value); else video.transport.seekTime(value / scale()) }
   let scrubbed = 0
   const scrub = (value: number) => {
     scrubbed = value
@@ -301,9 +321,14 @@ export function TrimSpace(props: MediaSpaceProps & {
       <Show when={props.source?.video && !onPicture()}><EditorVideoControls transport={video.transport} source={props.source!} scrub={!trimming()} /></Show>
       <Show when={trimming()}><CanvasTrimStrip start={from()} end={to()} total={total() ?? 0} navigation={props.navigation}
         source={props.source?.thumbnailSource ?? props.source?.src}
-        playhead={frames() ? frameIndex() : video.transport.position()}
-        displayPlayhead={video.transport.display()}
-        thumbnails={thumbnails()} onWindow={window => { setThumbnails([]); setThumbnailWindow(window) }}
+        playhead={frames() && !props.singleRange ? video.transport.frame() : video.transport.position() * scale()}
+        displayPlayhead={displayPlayhead()}
+        thumbnails={thumbnails()} onWindow={window => {
+          const previous = thumbnailWindow()
+          if (previous?.start === window.start && previous.span === window.span) return
+          setThumbnails([])
+          setThumbnailWindow(window)
+        }}
         startFixed={props.fixed(startPart())} endFixed={props.fixed(lengthPart())}
         startKnown={start() !== undefined} endKnown={end() !== undefined}
         startColor={props.wireColor?.(startPart())} endColor={props.wireColor?.(lengthPart())}

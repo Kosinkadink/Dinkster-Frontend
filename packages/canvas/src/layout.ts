@@ -2068,26 +2068,6 @@ export function layoutNode(
   // Placement hints affect rows, never the elaborated interface or values.
   const adjacentRows = new Map<PendingRow, PendingRow[]>()
   const attached = new Set<PendingRow>()
-  // Keep the choices' normal command targets and option bodies. Only their
-  // switches move together, above the picture they control.
-  for (const editor of pending.filter(row => row.widget?.editor)) {
-    const ids = editor.widget?.spec.options?.['editSwitches']
-    if (!Array.isArray(ids) || ids.length < 2 || ids.length > 4 || new Set(ids).size !== ids.length) continue
-    const switches = ids.map(id => pending.find(row => row.widget?.selector?.construct === id &&
-      chainKey(row.boxes) === chainKey(editor.boxes))).filter((row): row is PendingRow => !!row)
-    if (switches.length !== ids.length) continue
-    const spec: WidgetSpec = { widgetType: 'BOOLEAN', default: false, options: { labelOn: 'on', labelOff: 'off' } }
-    const measure = widgetMeasure(spec)
-    if (!measure) continue
-    for (const row of switches) {
-      const { lead: _, ...widget } = row.widget!
-      row.widget = { ...widget, spec, viewId: measure.viewId, derivedValue: widget.derivedValue === true || widget.derivedValue === 'on' }
-      pending.splice(pending.indexOf(row), 1)
-    }
-    pending.splice(pending.indexOf(editor), 0, ...switches)
-    adjacentRows.set(switches[0]!, switches.slice(1))
-    for (const row of switches.slice(1)) attached.add(row)
-  }
   const lineKey = (row: PendingRow): string | undefined => row.widget?.inputId ??
     (row.note ? `note:${row.note.noteId}` : row.button ? `button:${row.button.buttonId}` : undefined)
   for (const item of items) {
@@ -2664,21 +2644,12 @@ export function layoutNode(
   // Resizing keeps the measured title and row words readable. The floor
   // also grows with nesting and shared fields; rows never compress.
   const depthExtra = (fieldInset(fieldDepth) - fieldInset(0)) * 2
-  const switchLine = (line: PendingRow[]) => line.length > 1 && line.every(row => row.widget?.viewId === 'core.toggle' && row.widget.selector)
-  const columns = Math.max(1, ...[...lines.values()].map(line => switchLine(line) ? 1 : line.length))
+  const columns = Math.max(1, ...[...lines.values()].map((line) => line.length))
   const cellGap = canvasPaintTokens.node.lineCellGap
   let minWidth = columns * tokens.nodeMinWidth + (columns - 1) * cellGap + depthExtra
   for (const line of new Set(lines.values())) {
     if (line.length < 2) continue
     const lineExtra = (fieldInset(rowDepth[rowIndex.get(line[0]!)!]!) - fieldInset(0)) * 2
-    if (switchLine(line)) {
-      // A switch has a fixed track instead of an editable value area.
-      const cell = Math.max(...line.map(row => measure(cellLabel(row), 'label'))) +
-        Math.max(measure('off', 'value'), measure('on', 'value')) + tokens.rowHeight +
-        canvasPaintTokens.node.widgetLabelPadding + tokens.padX * 2
-      width = Math.max(width, cell * line.length + (line.length - 1) * cellGap + lineExtra + tokens.padX * 2)
-      continue
-    }
     width = Math.max(width, line.reduce((sum, row) => sum + measure(cellLabel(row), 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth + tokens.padX * 2, 0) + (line.length - 1) * cellGap + lineExtra)
     if (line.some(row => row.widget !== undefined && isNumberWidget(row.widget.spec) &&
       (row.widget.spec.options['unit'] !== undefined || row.widget.spec.looked?.unit !== undefined))) {

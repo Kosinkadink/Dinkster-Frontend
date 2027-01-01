@@ -16739,6 +16739,7 @@ export function CanvasHost(props: {
                                     source={pictureSource()}
                                     videoEdits={item()?.field.spec.options?.["videoEdits"] === true}
                                     singleRange={item()?.field.spec.options?.["singleRange"] === true}
+                                    settleUnit={() => props.app.settleWorkflow(valueTarget()!.tab)}
                                     navigation={hostFocused() && selectedNodeIds().has(item()!.nodeId) && wheelNavigationMode()}
                                     thumbnailCache={trimThumbnails}
                                     playback={editorPlayback()}
