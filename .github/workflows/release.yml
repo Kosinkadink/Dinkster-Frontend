@@ -38,7 +38,7 @@ jobs:
       github.repository == 'Kosinkadink/Dinkster-Frontend' &&
       github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1' &&
       (inputs.project == 'dinkster-workflow' || inputs.project == 'dinkster-frontend') &&
-      inputs.inventory_sha256 == 'daede33a70d14affa850e0d36ab136329d3edaa6cf725a4dfc1f36ea886bb2fc'
+      inputs.inventory_sha256 == '6be7a9895e75984217a672439ae5a8fdceb1e14eb90cbc64a8091a928dd7a5d4'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: ${{ inputs.project == 'dinkster-workflow' && 'pypi-dinkster-workflow' || 'pypi-dinkster-frontend' }}
@@ -53,7 +53,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh run download 53070039048 --repo Kosinkadink/Dinkster-Frontend --dir inputs
+          gh run download 53071843080 --repo Kosinkadink/Dinkster-Frontend --dir inputs
       - name: Verify the retained editor and native compilers without rebuilding
         env:
           PROJECT: ${{ inputs.project }}
@@ -62,10 +62,10 @@ jobs:
           test "$(find inputs -type f -name "*.whl" | wc -l)" = 4
           mv inputs/*/*.whl .
           sha256sum -c - <<'SUMS'
-          c84830a12996fea78ecbd78f17a7b16e2bcfbe2e8fffe42863a2b5fb73e54c33  dinkster_frontend-0.1.4-py3-none-any.whl
-          287e88e0d780f61a691c60a026be34af5a95be3441bb3128320cf1058ed5ff12  dinkster_workflow-0.1.4-py3-none-macosx_13_0_arm64.whl
-          c3e567c8f20ba3686cbf1ed3cc03a7ffe07afa0a56aa0974c1017e6cb08e9da3  dinkster_workflow-0.1.4-py3-none-manylinux_2_28_x86_64.whl
-          4011ef954be1200563a24f7fdcfc6be752e2cdbce59806bbb33da9e5e6a082b4  dinkster_workflow-0.1.4-py3-none-win_amd64.whl
+          50614a47ad721aca942fd184782b1732799158ea312e715164ea159c51d5a009  dinkster_frontend-0.1.4-py3-none-any.whl
+          e095b7e80f8eca042b69b1794f403221f9fb684dbdc2cca71740a2aa2a2e348a  dinkster_workflow-0.1.4-py3-none-macosx_13_0_arm64.whl
+          644f302c01abcd7a86597a6afd2ba583654ac67ff7b4cbc27b3c71e50ebd9be1  dinkster_workflow-0.1.4-py3-none-manylinux_2_28_x86_64.whl
+          94ca3b48e891633e0b0fc2880663d8182233dd2094d71e4a79dcb1cac72e3fa4  dinkster_workflow-0.1.4-py3-none-win_amd64.whl
           SUMS
           mkdir dist
           case "$PROJECT" in
