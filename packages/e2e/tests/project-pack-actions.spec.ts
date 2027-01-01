@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import catalog from '../../core/fixtures/dinkster-nodes-comfy.json' with { type: 'json' }
-import { expect, nativeTest as test, openRailPanel } from './fixtures.js'
+import { expect, nativeTest as test, openRailPanel, waitForWorkspaceReady } from './fixtures.js'
 
 type PackBadgeApp = NonNullable<Window['__dinksterTest']>['app'] & {
   projectNeeds: {
@@ -55,6 +55,7 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
       if (entry !== 'browser-import') await page.addInitScript(() => {
         Object.assign(window, { dinksterDesktop: { fileCapabilities: async () => ({ nativeFolderChoice: true, reveal: true }) } })
       })
+      await page.route('**/supervisor/**', (route) => route.fulfill({ status: 404 }))
       await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$)))/, (route) => route.fulfill({ status: 404 }))
       await page.route('**/api/principals', (route) => route.fulfill({ json: [
         { principalId: 'alice', kind: 'person', categories: {}, self: true },
@@ -100,13 +101,14 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
       await page.route('/api/packs/install/prepare', async (route) => {
         preparations++
         const reviewedScope = preparations <= (entry === 'search' ? 1 : 2) ? 'every-project' : scope
-        expect(route.request().postDataJSON()).toEqual({ packs: requested,
+        expect(route.request().postDataJSON()).toEqual({ packs: entry === 'search' ? requested : requested.map(({ pack }) => ({ pack, version: null })),
           project: 'default', revision: 1, scope: reviewedScope })
         if (scope === 'closed-workflow') await preparationHeld
         return route.fulfill({ json: { preparation: 'retained', state: 'ready',
           progress: { stage: 'retaining-review', completed: 1, total: 1 }, result: {
             scope: reviewedScope,
             confirmation: 'retained-token', plan: { format: 'dinkster.project-pack-plan/1',
+              sources: { packs: requested },
               packChanges: requested.map(({ pack }) => ({ pack, kind: 'added', sourceChanged: true, dependenciesChanged: false })) },
             review: 'Install Image Tools 1.2.0', expiresInSeconds: 900,
           } } }).finally(preparationReturned)
@@ -158,6 +160,7 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
           : route.request().url().includes('/video-tools/') ? videoBody : body,
       }))
       await page.goto('/?dinksterProject=default')
+      await waitForWorkspaceReady(page)
       await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()[0]?.connection.status.get())).toBe('connected')
       await expect(page.locator('.shell')).toHaveAttribute('aria-busy', 'false')
       if (entry === 'search') {
@@ -179,7 +182,7 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
               ...(all ? { n1: { id: 'n1', type: 'video.catalog', values: {},
                 ext: { 'importer.comfyTranslation': { pack: 'video-tools', version: '2.4.0', sourceClass: 'LegacyVideo' } } },
                 n2: { id: 'n2', type: 'image.catalog', values: {},
-                  ext: { 'importer.comfyTranslation': { pack: 'image-tools', version: '1.2.0', sourceClass: 'LegacyImage' } } },
+                  ext: { 'importer.comfyTranslation': { pack: 'image-tools', version: '99.0-unavailable', sourceClass: 'LegacyImage' } } },
               } : {}),
             },
             links: {}, nets: {}, reroutes: {}, nextOrdinal: all ? 3 : 1 } }, view: { graphs: {} },

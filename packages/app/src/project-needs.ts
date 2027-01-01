@@ -1,4 +1,3 @@
-import { gte, valid as validVersion } from "@renovatebot/pep440"
 import { ProjectNeedsCheckError } from "./request-failure.js"
 import { canonicalJson, createSignal, diag, t, resolveImportedNodePacks } from "@dinkster/core"
 import { RequestFailure, PackInstallError, type LibraryProject, type ProjectNeeds, type PackPreparationProgress, type PackInstallResult } from "@dinkster/client"
@@ -55,6 +54,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
     {
       readonly review: ProjectNeedsReview;
       readonly environment: { readonly id: string; readonly snapshot: string };
+      readonly versions: ReadonlyMap<string, string | null>;
       readonly recheck: () => Promise<void>;
     }
   >();
@@ -75,6 +75,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
     prepared: ProjectPackInstallationReview,
     result: PackInstallResult,
     tab: ReturnType<ProjectNeedsHost["activeTab"]>,
+    expected: ReadonlyMap<string, string | null>,
   ): Promise<void> {
     if (!tab || !review.owned() || this.app.backendForTab(tab) !== review.backend) {
       this.projectPackInstallations.delete(review.backend);
@@ -144,10 +145,8 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
             latest.open.installationId === environment.id && generation === target!.connection.principalGeneration.get();
         };
         const installed = new Map(needs.installed.map(({ pack, version }) => [pack, version]));
-        const expected = new Map(review.needs.installed.map(({ pack, version }) => [pack, version]));
-        for (const { pack, version } of review.changes) expected.set(pack, version!);
         const selected = [...new Set([...review.enable, ...review.changes.map(({ pack }) => pack)])];
-        if (selected.some((pack) => installed.get(pack) !== expected.get(pack))) throw new Error(t("projectNeeds.activationChanged"));
+        if (selected.some((pack) => !expected.has(pack) || !installed.has(pack) || installed.get(pack) !== expected.get(pack))) throw new Error(t("projectNeeds.activationChanged"));
         await this.app.refreshBackendSchemas(target);
         if (!target.registry.get() || !owned()) throw new Error(t("projectNeeds.activationReconnect"));
         const latest = await target.connection.getProject(project.id);
@@ -352,12 +351,11 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
         string,
         { pack: string; version: string | null }
       >();
-      const add = (pack: string, version: string | null): void => {
-        required.set(JSON.stringify([pack, version]), { pack, version });
+      const add = (pack: string): void => {
+        required.set(pack, { pack, version: null });
       };
-      for (const pack of needs.packs) add(pack.pack, pack.version);
-      for (const pack of needs.extra) add(pack, null);
-      for (const pack of requested ?? []) add(pack.pack, pack.version);
+      for (const pack of needs.packs) add(pack.pack);
+      for (const pack of needs.extra) add(pack);
       const errors = new Set<string>();
       const unknownWorkflows: {
         name: string;
@@ -399,9 +397,8 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
           const saved = document.environment?.nodes[node.type];
           const schema = registry?.resolve(node.type);
           const pack =
-            saved?.pack ??
             schema?.pack ??
-            (schema === undefined ? imported.pack : "core");
+            (schema === undefined ? saved?.pack ?? imported.pack : "core");
           if (pack === undefined) {
             if (title.trim()) {
               errors.add(title);
@@ -422,15 +419,11 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
             }
             continue;
           }
-          const version =
-            saved?.pack !== undefined
-              ? document.environment?.packs[pack]?.version
-              : schema === undefined
-                ? imported.version
-                : registry?.packs?.get(pack)?.version;
-          if (pack !== "core") add(pack, version ?? null);
+          if (pack !== "core") add(pack);
         }
       }
+      // Only a person's catalog selection pins a version. Workflow stamps are provenance.
+      for (const selection of requested ?? []) required.set(selection.pack, selection);
       const installed = new Map(
         needs.installed.map(({ pack, version }) => [pack, version]),
       );
@@ -446,13 +439,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
       const changes = selected.filter(({ pack, version }) => {
         const current = installed.get(pack);
         if (current === undefined) return true;
-        if (version === null || current === version) return false;
-        return (
-          current === null ||
-          !validVersion(current) ||
-          !validVersion(version) ||
-          !gte(current, version)
-        );
+        return version !== null && current !== version;
       });
       const changing = new Set(changes.map(({ pack }) => pack));
       const enable = [...new Set(selected.map(({ pack }) => pack))]
@@ -618,18 +605,17 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
       review.errors.length > 0 ||
       review.needs.unknown.length > 0 ||
       review.changes.length === 0 ||
-      review.changes.some(({ version }) => version === null) ||
       new Set(review.changes.map(({ pack }) => pack)).size !==
         review.changes.length
     ) {
-      throw new Error(t("projectNeeds.exactVersionsRequired"));
+      throw new Error(t("projectNeeds.identifiedNeedsRequired"));
     }
     const environment =
       await review.backend.connection.activeEnvironment(signal);
     await recheck();
     const packs = review.changes.map(({ pack, version }) => ({
       pack,
-      version: version!,
+      version,
     }));
     const plan = await review.backend.connection.api.packs.planInstall(
       packs,
@@ -644,6 +630,14 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
     await recheck();
     if (performance.now() >= expiresAt)
       throw new Error(t("search.installExpired"));
+    const versions = new Map(review.needs.installed.map(({ pack, version }) => [pack, version]));
+    const selected = new Map(plan.plan.sources?.packs.map(({ pack, version }) => [pack, version]));
+    for (const [pack, version] of selected) versions.set(pack, version);
+    for (const { pack, version } of review.changes) {
+      if (selected.has(pack)) continue;
+      if (version === null) throw new Error(t("projectNeeds.changed"));
+      versions.set(pack, version);
+    }
     const prepared = {
       installation: plan,
       expiresAt,
@@ -658,7 +652,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
         plan.confirmation !== undefined &&
         plan.plan["format"] === "dinkster.project-pack-plan/1"
       ) {
-        this.projectPackReviews.set(result, { review, environment, recheck });
+        this.projectPackReviews.set(result, { review, environment, versions, recheck });
       }
       return result;
     };
@@ -778,7 +772,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
       acknowledged = true;
       if (prepared.scope === "only-project") {
         this.projectPackInstallations.set(backend, "installed");
-        await this.reconnectSeparateProject(review, prepared, result, initiatingTab);
+        await this.reconnectSeparateProject(review, prepared, result, initiatingTab, retained.versions);
         return;
       }
       if (backend.connection.status.get() !== "connected") {
@@ -802,11 +796,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
       const running = await backend.connection.activeEnvironment();
       if (needs.installed === undefined)
         throw new Error(t("projectNeeds.activationChanged"));
-      const expected = new Map(
-        review.needs.installed.map(({ pack, version }) => [pack, version]),
-      );
-      for (const { pack, version } of review.changes)
-        expected.set(pack, version!);
+      const expected = retained.versions;
       const selected = [
         ...new Set([
           ...review.enable,
@@ -834,7 +824,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
         needs.unknown.length > 0 ||
         selected.some(
           (pack) =>
-            !expected.has(pack) || installed.get(pack) !== expected.get(pack),
+            !expected.has(pack) || !installed.has(pack) || installed.get(pack) !== expected.get(pack),
         )
       ) {
         throw new Error(t("projectNeeds.activationChanged"));

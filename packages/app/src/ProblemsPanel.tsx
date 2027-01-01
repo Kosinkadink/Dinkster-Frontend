@@ -210,15 +210,10 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     setProgress(undefined)
     setInstall(request)
     try {
-      const packs = missingPacks().filter(([pack]) => selectedPack === undefined || pack === selectedPack).map(([pack, nodes]) => {
-        const versions = new Set(nodes.map((node) => node.version))
-        const review = projectNeeds()
-        const version = nodes[0]?.version ?? review?.changes.find((entry) => entry.pack === pack)?.version
-          ?? review?.needs.installed.find((entry) => entry.pack === pack)?.version
-        if (nodes.length === 0 && version) versions.add(version)
-        if (versions.size !== 1 || !version) throw new AppFailureError({ key: 'problems.importedPacks.versionConflict', retryable: false })
-        return { pack, version }
-      })
+      const previous = projectNeeds()
+      const packs = missingPacks().filter(([pack]) => selectedPack === undefined || pack === selectedPack)
+        .map(([pack]) => ({ pack, version: previous?.current()
+          ? previous.requested?.find((selection) => selection.pack === pack)?.version ?? null : null }))
       await props.app.projectNeeds.checkProjectNeeds(backend, packs, () => install() === request && current())
       if (install() === request && current()) {
         const needs = props.app.projectNeeds.projectNeedsReview.get()
