@@ -3791,7 +3791,7 @@ export class DinksterConnection {
         if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw invalid();
         const row = raw as Record<string, unknown>;
         if (typeof row["node"] !== "string" || !row["node"].trim() || seen.has(row["node"]) ||
-          !["available", "incompatible", "unknown"].includes(String(row["status"])) ||
+          typeof row["status"] !== "string" || !["available", "incompatible", "unknown"].includes(row["status"]) ||
           (row["status"] === "unknown" ? row["pack"] !== null
             : typeof row["pack"] !== "string" || !row["pack"].trim()) ||
           !Array.isArray(row["reasons"]) || !row["reasons"].every((reason: unknown) => typeof reason === "string"))

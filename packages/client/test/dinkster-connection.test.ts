@@ -9420,6 +9420,9 @@ describe("workflow library wire", () => {
       { node: "missing", pack: "saved-hint", status: "unknown", reasons: [] },
     ] },
     { packs: [], installed: [], extra: [], unknown: [], nodeNeeds: [
+      { node: "present", pack: "tools", status: ["available"], reasons: [] },
+    ] },
+    { packs: [], installed: [], extra: [], unknown: [], nodeNeeds: [
       { node: "same", pack: null, status: "unknown", reasons: [] },
       { node: "same", pack: "live", status: "available", reasons: [] },
     ] },

@@ -535,6 +535,8 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
         "Project or installed packs changed. Review its needs again.",
       );
     }
+    if (unreadableWorkflows(needs).length > 0)
+      throw new AppFailureError({ key: "projectNeeds.identifiedNeedsRequired", retryable: false });
     await review.backend.connection.setProjectExtraPacks(
       project.id,
       [...new Set([...needs.extra, ...review.enable])].sort(),

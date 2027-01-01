@@ -401,7 +401,7 @@ describe('workflow-open requirements', () => {
     vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
     const project = { id: 'default', uid: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', name: 'Film', created: '2026-11-18T12:00:00Z', revision: 7, deleted: false }
     vi.spyOn(backend.connection, 'getProject').mockResolvedValue(project)
-    vi.spyOn(backend.connection, 'projectNeeds').mockResolvedValue({
+    const readNeeds = vi.spyOn(backend.connection, 'projectNeeds').mockResolvedValue({
       packs: [], extra: ['already-enabled'], unknown: [],
       installed: [{ pack: 'vhs.video', version: '3.1.4' }, { pack: 'unused', version: '9.0' }, { pack: 'already-enabled', version: '1.0' }],
     })
@@ -434,6 +434,20 @@ describe('workflow-open requirements', () => {
     await app.projectNeeds.checkProjectNeeds(backend)
     await expect(app.projectNeeds.enableReviewedProjectPacks(app.projectNeeds.projectNeedsReview.get()!)).rejects.toThrow('changed')
     expect(savedExtra).toEqual(['other-window-choice'])
+
+    vi.spyOn(backend.connection, 'getProject').mockResolvedValue(project)
+    const readable = { ...review.needs, nodeNeeds: [], unreadable: [], unknown: [{ scope: 'local', id: 'readable-unstamped' }] }
+    const blocked = { ...readable, unreadable: [{ scope: 'local', id: 'unreadable' }] }
+    readNeeds.mockResolvedValue(blocked)
+    await app.projectNeeds.checkProjectNeeds(backend, [{ pack: 'vhs.video', version: '3.1.4' }])
+    expect(app.projectNeeds.projectNeedsReview.get()).toMatchObject({ enable: ['vhs.video'], changes: [] })
+    await expect(app.projectNeeds.enableReviewedProjectPacks(app.projectNeeds.projectNeedsReview.get()!))
+      .rejects.toMatchObject({ failure: { key: 'projectNeeds.identifiedNeedsRequired' } })
+    expect(savedExtra).toEqual(['other-window-choice'])
+    readNeeds.mockResolvedValue(readable)
+    await app.projectNeeds.checkProjectNeeds(backend, [{ pack: 'vhs.video', version: '3.1.4' }])
+    await app.projectNeeds.enableReviewedProjectPacks(app.projectNeeds.projectNeedsReview.get()!)
+    expect(savedExtra).toEqual(['already-enabled', 'vhs.video'])
   })
 
   it('clears resolved catalog problems after enabling a pack while preserving missing types and unrelated drift', async () => {

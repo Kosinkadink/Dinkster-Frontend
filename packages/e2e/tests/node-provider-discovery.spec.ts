@@ -5,6 +5,10 @@ test('missing node discovery preserves explicit release choice and invalidates s
   let lookups = 0
   const preparations: unknown[] = []
   let applications = 0
+  const writes: unknown[] = []
+  let installed = false
+  let unreadable = false
+  let enabled = false
   let response: 'multiple' | 'empty' | 'unavailable' | 'denied' | 'held' = 'multiple'
   let release!: () => void
   let returned!: () => void
@@ -24,10 +28,17 @@ test('missing node discovery preserves explicit release choice and invalidates s
     environment: { id: 'a'.repeat(32), lastSnapshot: null, lastRunAt: null } }
   await page.route('**/api/environment', route => route.fulfill({ json: { environment: { id: 'a'.repeat(32), snapshot: '1' } } }))
   await page.route('**/api/projects?*', route => route.fulfill({ json: { items: [project], cursor: null } }))
-  await page.route('**/api/projects/default', route => route.fulfill({ json: { project } }))
+  await page.route('**/api/projects/default', route => {
+    if (route.request().method() === 'PATCH') {
+      writes.push(route.request().postDataJSON())
+      enabled = true
+    }
+    return route.fulfill({ json: { project: { ...project, revision: enabled ? 2 : 1 } } })
+  })
   await page.route('**/api/projects/default/needs', route => route.fulfill({ json: {
-    packs: [{ pack: 'saved-untrusted-hint', version: '99.0' }], extra: [], installed: [],
-    unknown: [{ scope: 'local', id: 'readable-unstamped' }], unreadable: [],
+    packs: [{ pack: 'saved-untrusted-hint', version: '99.0' }], extra: enabled ? ['current-provider'] : [],
+    installed: installed ? [{ pack: 'current-provider', version: '1.0' }] : [],
+    unknown: [{ scope: 'local', id: 'readable-unstamped' }], unreadable: unreadable ? [{ scope: 'local', id: 'unreadable' }] : [],
     nodeNeeds: [
       { node: 'image.catalog', pack: null, status: 'unknown', reasons: ['No installed provider.'] },
       { node: 'sound.catalog', pack: null, status: 'unknown', reasons: ['No installed provider.'] },
@@ -144,6 +155,30 @@ test('missing node discovery preserves explicit release choice and invalidates s
   await expect.poll(() => preparations).toEqual([{ packs: [{ pack: 'current-provider', version: '1.0' }], project: 'default', revision: 1, scope: 'every-project' }])
   await expect(panel.locator('[data-key="provider:sound.catalog"]')).toBeVisible()
   await panel.screenshot({ path: info.outputPath('partial-provider-review.png') })
+  installed = true
+  unreadable = true
+  await find.click()
+  await review.click()
+  const prompt = page.locator('[data-modal="project-needs"]')
+  await expect(prompt).toBeVisible()
+  expect(writes).toEqual([])
+  await prompt.getByRole('button', { name: 'Enable packs in this project', exact: true }).click()
+  await expect(prompt.getByRole('alert')).toContainText("Identify the workflow's missing nodes before reviewing an installation.")
+  expect(writes).toEqual([])
+  expect(preparations).toHaveLength(1)
+  await prompt.screenshot({ path: info.outputPath('installed-provider-blocked.png') })
+  await prompt.getByRole('button', { name: 'Close', exact: true }).click()
+  unreadable = false
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await (app as typeof app & { projectNeeds: { checkProjectNeeds(backend: unknown): Promise<void> } })
+      .projectNeeds.checkProjectNeeds(app.backendForTab(app.activeTab()!))
+  })
+  await find.click()
+  await review.click()
+  await expect.poll(() => writes).toEqual([{ revision: 1, patch: { packs: { extra: ['current-provider'] } } }])
+  expect(preparations).toHaveLength(1)
+  await expect(panel.locator('[data-key="provider:sound.catalog"]')).toBeVisible()
   expect(applications).toBe(0)
   expect(errors).toEqual([])
 })
