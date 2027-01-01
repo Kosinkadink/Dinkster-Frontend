@@ -237,7 +237,7 @@ export function Shell(props: {
   const [editorProjectName, setEditorProjectName] = createSignal<string>();
   const [expectedEnvironmentId, setExpectedEnvironmentId] = createSignal<string>();
   const [unresolvedProject, setUnresolvedProject] = createSignal<string>();
-  const [readyInstallation, setReadyInstallation] = createSignal<ProjectInstallation>(undefined, {
+  const [readyInstallation, setReadyInstallation] = createSignal<ProjectInstallation | undefined>(undefined, {
     equals: (a, b) => a === b || sameInstallation(a, b),
   });
   const captureRunTarget = async (installation: ShellInstallation | undefined): Promise<void> => {
