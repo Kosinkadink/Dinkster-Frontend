@@ -2451,6 +2451,13 @@ export function libraryStorage(value: unknown): LibraryStorage {
 export interface ProjectNeeds {
   readonly canWrite?: boolean;
   readonly hasInstalledNodes?: boolean;
+  /** Live saved-node facts; absent providers are distinct from unreadable records. */
+  readonly nodeNeeds?: readonly {
+    readonly node: string;
+    readonly pack: string | null;
+    readonly status: "available" | "incompatible" | "unknown";
+    readonly reasons: readonly string[];
+  }[];
   readonly packs: readonly {
     readonly pack: string;
     readonly version: string | null;
@@ -2462,6 +2469,8 @@ export interface ProjectNeeds {
   }[];
   readonly extra: readonly string[];
   readonly unknown: readonly { readonly scope: string; readonly id: string }[];
+  /** With nodeNeeds, separates unreadable records from readable missing attribution. */
+  readonly unreadable?: readonly { readonly scope: string; readonly id: string }[];
 }
 
 export interface AccountProjectLink {

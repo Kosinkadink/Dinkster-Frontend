@@ -32,6 +32,24 @@ export interface PackReconnectTarget {
 export class PacksRoutes implements RouteMethods<'packs'> {
   constructor(private readonly transport: RouteTransport) {}
 
+  async providers(nodeType: string, signal?: AbortSignal): Promise<readonly { readonly pack: string; readonly version: string }[]> {
+    const response = await callRoute(this.transport, 'packs', 'providers', {
+      body: { nodeType },
+      ...(signal === undefined ? {} : { signal }),
+    })
+    const body: unknown = await response.json()
+    if (!record(body) || body['nodeType'] !== nodeType || !Array.isArray(body['providers']))
+      throw new Error('Malformed node provider response')
+    const packs = new Set<string>()
+    return body['providers'].map((row: unknown) => {
+      if (!record(row) || typeof row['pack'] !== 'string' || !row['pack'].trim() ||
+        typeof row['version'] !== 'string' || !row['version'].trim() || packs.has(row['pack']))
+        throw new Error('Malformed node provider response')
+      packs.add(row['pack'])
+      return { pack: row['pack'], version: row['version'] }
+    })
+  }
+
   async settings(packId: string): Promise<PackSettings> {
     const res = await callRoute(this.transport, 'packs', 'settings', {
       params: { packId },

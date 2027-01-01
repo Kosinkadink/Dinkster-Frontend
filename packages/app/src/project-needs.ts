@@ -1,4 +1,4 @@
-import { ProjectNeedsCheckError } from "./request-failure.js"
+import { AppFailureError, ProjectNeedsCheckError } from "./request-failure.js"
 import { canonicalJson, createSignal, diag, t, resolveImportedNodePacks } from "@dinkster/core"
 import { RequestFailure, PackInstallError, type LibraryProject, type ProjectNeeds, type PackPreparationProgress, type PackInstallResult } from "@dinkster/client"
 import { type AssetConsentRequest, type ImportAssetReference } from "./dialog-requests.js"
@@ -6,6 +6,9 @@ import { activeProjectId, scopedStorageKey } from "./projects.js"
 import { type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview } from "./app-state-persistence.js"
 import type { AppState } from "./app-state.js";
 import type { BackendLifecycle, TabLifecycle } from "./app-state-piece.js";
+
+const unreadableWorkflows = (needs: ProjectNeeds): ProjectNeeds["unknown"] =>
+  needs.nodeNeeds !== undefined && needs.unreadable !== undefined ? needs.unreadable : needs.unknown;
 
 type ProjectNeedsHost = Pick<
   AppState,
@@ -132,7 +135,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
         const status = target.supervisor.get();
         const destination = environment?.runDestination;
         if (environment?.id !== result.preferredEnvironmentId || environment.snapshot !== String(result.current) ||
-          !project.uid || project.uid !== review.project.uid || project.deleted || needs.installed === undefined || needs.unknown.length > 0 ||
+          !project.uid || project.uid !== review.project.uid || project.deleted || needs.installed === undefined || unreadableWorkflows(needs).length > 0 ||
           !destination || status?.state !== "ready" || status.instance !== route.instance ||
           status.homeId !== destination.homeId || String(status.selectionEpoch) !== destination.selection ||
           destination.environmentId !== environment.id || destination.snapshot !== environment.snapshot || !status.open || status.open.root !== result.destination ||
@@ -354,7 +357,9 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
       const add = (pack: string): void => {
         required.set(pack, { pack, version: null });
       };
-      for (const pack of needs.packs) add(pack.pack);
+      // Saved pack rows retain attribution. Only live node ownership can infer dependencies.
+      if (needs.unreadable !== undefined)
+        for (const node of needs.nodeNeeds ?? []) if (node.pack !== null && node.pack !== "core") add(node.pack);
       for (const pack of needs.extra) add(pack);
       const errors = new Set<string>();
       const unknownWorkflows: {
@@ -363,7 +368,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
         open: () => Promise<boolean>;
       }[] = [];
       const unknown = await Promise.all(
-        needs.unknown.map(async ({ scope, id }) => {
+        unreadableWorkflows(needs).map(async ({ scope, id }) => {
           try {
             return await backend.connection.getLibraryRecord(id, scope);
           } catch {
@@ -386,7 +391,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
             open: () => this.app.openFromLibrary(record.id, backend.id, owned, record.name),
           });
         }
-      for (const { tab, document, title } of documents) {
+      for (const { document } of documents) {
         for (const imported of resolveImportedNodePacks(
           document,
           registry?.resolve ?? (() => undefined),
@@ -394,31 +399,10 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
           const node =
             document.graphs[imported.graphId]!.nodes[imported.nodeId]!;
           if (node.virtual === true || node.type.startsWith("#")) continue;
-          const saved = document.environment?.nodes[node.type];
           const schema = registry?.resolve(node.type);
-          const pack =
-            schema?.pack ??
-            (schema === undefined ? saved?.pack ?? imported.pack : "core");
-          if (pack === undefined) {
-            if (title.trim()) {
-              errors.add(title);
-              if (
-                !unknownWorkflows.some(({ tabIds }) => tabIds.includes(tab.id))
-              ) {
-                unknownWorkflows.push({
-                  name: title,
-                  tabIds: [tab.id],
-                  open: async () => {
-                    const live = this.app.liveTabContinuing(tab.store);
-                    if (!live || !owned()) return false;
-                    this.app.activeTabId.set(live.id);
-                    return true;
-                  },
-                });
-              }
-            }
-            continue;
-          }
+          // Parsed missing IDs stay unresolved; they are not unreadable records.
+          if (schema === undefined) continue;
+          const pack = schema.pack ?? "core";
           if (pack !== "core") add(pack);
         }
       }
@@ -453,13 +437,14 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
         owner: Symbol("project-needs"),
       };
       notices.set(projectKey, notice);
-      if (enable.length === 0 && changes.length === 0) {
+      const missingNodes = needs.unreadable === undefined ? [] : (needs.nodeNeeds ?? []).filter((node) => node.status === "unknown");
+      if (enable.length === 0 && changes.length === 0 && missingNodes.length === 0) {
         this.app.problems.clear(notice.owner);
         if (this.projectNeedsReview.get()?.backend === backend)
           this.projectNeedsReview.set(undefined);
         return;
       }
-      this.app.replaceProblems(notice.owner, [
+      this.app.replaceProblems(notice.owner, enable.length === 0 && changes.length === 0 ? [] : [
         diag(
           "warning",
           "validation",
@@ -475,6 +460,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
       const cause = canonicalJson({
         enable,
         changes: [...changes].sort((a, b) => a.pack.localeCompare(b.pack)),
+        missingNodes,
       });
       const storageKey = `${scopedStorageKey("dinkster.projectNeedsShown")}/${encodeURIComponent(backend.baseUrl)}/${projectKey}`;
       try {
@@ -489,7 +475,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
       }
       if (
         automatic &&
-        notice.shown.has(cause) &&
+        notice.shown.has(cause) && missingNodes.length === 0 &&
         this.projectNeedsReview.get()?.backend !== backend
       )
         return;
@@ -549,6 +535,8 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
         "Project or installed packs changed. Review its needs again.",
       );
     }
+    if (unreadableWorkflows(needs).length > 0)
+      throw new AppFailureError({ key: "projectNeeds.identifiedNeedsRequired", retryable: false });
     await review.backend.connection.setProjectExtraPacks(
       project.id,
       [...new Set([...needs.extra, ...review.enable])].sort(),
@@ -603,12 +591,12 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
     current();
     if (
       review.errors.length > 0 ||
-      review.needs.unknown.length > 0 ||
+      unreadableWorkflows(review.needs).length > 0 ||
       review.changes.length === 0 ||
       new Set(review.changes.map(({ pack }) => pack)).size !==
         review.changes.length
     ) {
-      throw new Error(t("projectNeeds.identifiedNeedsRequired"));
+      throw new AppFailureError({ key: "projectNeeds.identifiedNeedsRequired", retryable: false });
     }
     const environment =
       await review.backend.connection.activeEnvironment(signal);
@@ -821,7 +809,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
         running.snapshot !== environment.snapshot ||
         environment.snapshot !== String(result.current) ||
         environment.id !== retained.environment.id ||
-        needs.unknown.length > 0 ||
+        unreadableWorkflows(needs).length > 0 ||
         selected.some(
           (pack) =>
             !expected.has(pack) || !installed.has(pack) || installed.get(pack) !== expected.get(pack),

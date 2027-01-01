@@ -1023,6 +1023,32 @@ it.each([
   },
 );
 
+it('looks up a node without selecting a provider and refuses ambiguous response identities', async () => {
+  const providers = [{ pack: 'legacy', version: '9.0' }, { pack: 'current', version: '1.0' }];
+  let body: unknown = { nodeType: 'models.load', providers };
+  let status = 200;
+  const calls: { url: string; body: unknown }[] = [];
+  const connection = new DinksterConnection({
+    id: C0, baseUrl: '/selected', clientId: 'installer',
+    fetchFn: async (url, init) => {
+      calls.push({ url, body: JSON.parse(init!.body as string) });
+      return jsonResponse(status, body);
+    },
+    webSocketFactory: () => ({}) as WebSocketLike,
+  });
+  expect(await connection.api.packs.providers('models.load')).toEqual(providers);
+  expect(calls).toEqual([{ url: '/selected/api/packs/install/providers', body: { nodeType: 'models.load' } }]);
+  for (body of [{ nodeType: 'other', providers }, { nodeType: 'models.load', providers: null },
+    ...[[providers[0], providers[0]], [{ pack: 'current', version: null }], [{ pack: '', version: '1.0' }]]
+      .map(providers => ({ nodeType: 'models.load', providers }))])
+    await expect(connection.api.packs.providers('models.load')).rejects.toThrow(/provider/);
+  body = { nodeType: 'models.load', providers: [] };
+  expect(await connection.api.packs.providers('models.load')).toEqual([]);
+  status = 503;
+  await expect(connection.api.packs.providers('models.load')).rejects.toMatchObject({ status: 503 });
+  expect(calls.every(({ url }) => url.endsWith('/providers'))).toBe(true);
+});
+
 it('keeps workflow pack requests unpinned but binds review to the selected catalog sources', async () => {
   const requested = [{ pack: 'image', version: null }, { pack: 'sampling', version: '2.1' }];
   const selected = [{ pack: 'image', version: '3.2' }, { pack: 'sampling', version: '2.1' }];
@@ -9332,6 +9358,11 @@ describe("workflow library wire", () => {
           : {}),
         extra: ["extra-c"],
         unknown: [{ scope: "local", id: "unreadable" }],
+        unreadable: [{ scope: "local", id: "unreadable" }],
+        nodeNeeds: [
+          { node: "missing.first", pack: null, status: "unknown", reasons: ["No installed provider."] },
+          { node: "tools.node", pack: "tools-a", status: "incompatible", reasons: ["Review input mode."] },
+        ],
       };
       const { conn, requests } = submitHarness((url, init) => {
         if (url.endsWith("/needs")) return jsonResponse(200, needs);
@@ -9384,6 +9415,17 @@ describe("workflow library wire", () => {
     },
     { packs: [], installed: [], extra: [null], unknown: [] },
     { packs: [], installed: [], extra: [], unknown: [{ scope: "local" }] },
+    { packs: [], installed: [], extra: [], unknown: [], unreadable: [{ scope: "local" }] },
+    { packs: [], installed: [], extra: [], unknown: [], nodeNeeds: [
+      { node: "missing", pack: "saved-hint", status: "unknown", reasons: [] },
+    ] },
+    { packs: [], installed: [], extra: [], unknown: [], nodeNeeds: [
+      { node: "present", pack: "tools", status: ["available"], reasons: [] },
+    ] },
+    { packs: [], installed: [], extra: [], unknown: [], nodeNeeds: [
+      { node: "same", pack: null, status: "unknown", reasons: [] },
+      { node: "same", pack: "live", status: "available", reasons: [] },
+    ] },
     { packs: [], installed: [], extra: [] },
     { packs: [], installed: null, extra: [], unknown: [] },
     {

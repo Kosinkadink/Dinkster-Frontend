@@ -2413,8 +2413,7 @@ export function App(props: {
     const tab = activeTab();
     if (
       tab === undefined ||
-      isFrozenTab(tab) ||
-      importedComfySource(tab.store.doc) === undefined
+      isFrozenTab(tab)
     )
       return [];
     const registry = app.registryForTab(tab);
@@ -2422,7 +2421,8 @@ export function App(props: {
       tab.store.doc,
       registry?.resolve ?? (() => undefined),
       registry?.packs,
-    );
+    ).filter((node) => importedComfySource(tab.store.doc) === undefined ||
+      node.sourceClass !== node.type || node.pack !== undefined);
   };
   // The rail, its tab, the status bar and the toasts all read this badge; grouping walks the whole document, so it
   // runs once per change and readers rerun only when the badge itself changes.
@@ -2457,10 +2457,11 @@ export function App(props: {
                 group.members?.flatMap((member) => member.lines) ?? group.lines,
             );
       const missingPackCount = new Set([
-        ...importedNodes()
-          .filter((node) => node.status === "installable")
-          .map((node) => node.pack),
-        ...(managedReview?.changes.map(({ pack }) => pack) ?? []),
+        ...importedNodes().filter((node) => node.status !== "installed" && !node.type.startsWith("#"))
+          .map((node) => `provider:${node.type}`),
+        ...(tab && managedReview?.backend === app.backendForTab(tab) && managedReview.current() && managedReview.needs.unreadable !== undefined
+          ? (managedReview.needs.nodeNeeds ?? []).filter((node) => node.status === "unknown").map((node) => `provider:${node.node}`) : []),
+        ...(managedReview?.changes.map(({ pack }) => `pack:${pack}`) ?? []),
       ]).size;
       if (lines.length === 0 && missingPackCount === 0) return undefined;
       const severity = lines.some((line) => line.kind === "error")
@@ -4899,11 +4900,14 @@ export function App(props: {
               {(review) => (
                 <Show
                   when={
-                    review.changes.length === 0 ||
-                    !isProjectBackend(
-                      review.backend.baseUrl,
-                      review.project.id,
-                    )
+                    (review.enable.length > 0 ||
+                      review.changes.length > 0 ||
+                      review.unknownWorkflows.length > 0) &&
+                    (review.changes.length === 0 ||
+                      !isProjectBackend(
+                        review.backend.baseUrl,
+                        review.project.id,
+                      ))
                   }
                 >
                   <ProjectNeedsPrompt app={app} review={review} />

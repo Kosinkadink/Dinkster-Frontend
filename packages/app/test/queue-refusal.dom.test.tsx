@@ -203,7 +203,9 @@ it('pressing Queue on an invalid graph shows the Problems summary and opens its 
   const toast = root.querySelector('.dinkster-toast-message[data-kind="error"]')!
   expect(app.problems.get().some((problem) => problem.severity === 'error')).toBe(true)
   expect(toast.textContent).toContain('Run refused')
-  expect(toast.querySelector('.dinkster-toast-detail')?.textContent).toBe('3 problems')
+  expect(app.problems.get().find((problem) => problem.code === 'schema.unresolvedType')?.severity).toBe('warning')
+  // The missing-node advisory and compile error count alongside the two reported warnings; notes do not.
+  expect(toast.querySelector('.dinkster-toast-detail')?.textContent).toBe('4 problems')
   expect(toast.querySelector('.dinkster-toast-lifetime')).toBeNull()
   const open = [...toast.querySelectorAll('button')].find((button) => button.textContent === 'Show problems')!
   open.click()
