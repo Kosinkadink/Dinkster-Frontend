@@ -66,6 +66,14 @@ and [loops and subgraphs](docs/examples/loops-and-subgraphs/README.md).
 
 ## Development
 
+Check PyPI for published versions. The December 28, 2026 release paired
+[dinkster-frontend 0.1.3](https://pypi.org/project/dinkster-frontend/0.1.3/)
+with [dinkster-workflow 0.1.3](https://pypi.org/project/dinkster-workflow/0.1.3/).
+The [GitHub v0.1.1 release](https://github.com/Kosinkadink/Dinkster-Frontend/releases/tag/v0.1.1)
+predates that pair. The version in [package.json](package.json) tracks
+development. See [release artifacts](docs/releases.md) for the distinction
+between a tested bundle and a published wheel.
+
 From the frontend root after the frozen install, run the source checks and
 unit tests. `ci:fast` uses Python (`python3` or the `PYTHON` override, 3.12
 in CI) and the sibling engine checkout (`../Dinkster` or `DINKSTER_SOURCE_ROOT`).
@@ -104,3 +112,28 @@ Node distribution in `.nvmrc`, including its license. The wheel embeds the
 runtime. Install it alongside Dinkster in a development environment to use
 `dinkster workflow check FILE --engine URL --project ID`. Replace `check`
 with `run` to submit the workflow to that engine and wait for results.
+
+## Acknowledgements
+
+The [workflow importer](docs/comfyui-workflow-translation.md) reads the
+[LiteGraph](https://github.com/jagenjo/litegraph.js) format as saved by the
+[ComfyUI frontend](https://github.com/Comfy-Org/ComfyUI_frontend/tree/96f4a09a570d1bca4cd10c8407ed8e5c20a23875).
+It translates Set/Get pairs from [Kijai's KJNodes](https://github.com/kijai/ComfyUI-KJNodes)
+and resolved connections from [Chris Goringe's Use Everywhere](https://github.com/chrisgoringe/cg-use-everywhere).
+[Comfy-Org's workflow templates](https://github.com/Comfy-Org/workflow_templates)
+provided the [nested subgraph fixtures](packages/core/fixtures/workflows/official-subgraphs/README.md).
+
+[rgthree's Fast Muter and Fast Bypasser](https://github.com/rgthree/rgthree-comfy)
+helped us design controls for groups of nodes. Live previews in
+[Kosinkadink's VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite)
+informed the built-in preview system. The [extension design](docs/architecture.md)
+also considers use cases from [Custom Scripts by pythongosssss](https://github.com/pythongosssss/ComfyUI-Custom-Scripts).
+
+The editor uses SolidJS for the interface, Lucide for icons, uFuzzy for
+search, three.js and Spark for 3D previews, and noble-hashes for hashing.
+[Noto](packages/app/public/fonts/LICENSE) supplies interface fonts and
+[Outfit](branding/sources/font-license-and-sources.md) informed the wordmark.
+The workflow CLI embeds the Node.js runtime.
+
+Dinkster maintains this editor independently. Send fixes and proposals here.
+See [Contributing](CONTRIBUTING.md) and the [project license](LICENSE).
