@@ -6350,7 +6350,7 @@ export class AppState {
             const plannedFor = applicable();
             if (plannedFor === undefined) return;
             if (plannedFor !== current || current.store !== live || live.doc !== before) continue;
-            if (plan.diagnostics.length) this.problems.report(GLOBAL_PROBLEMS_OWNER, plan.diagnostics);
+            if (plan.diagnostics.length) this.problems.report(current.id, plan.diagnostics);
             if (!plan.invocation) break;
             const prepared = await this.prepareEditInBackground(current, plan.invocation, "automatic");
             const preparedFor = applicable();
@@ -6360,7 +6360,7 @@ export class AppState {
             if (!outcome.ok && attempt < 2 && outcome.diagnostics.length > 0 &&
               outcome.diagnostics.every(diagnostic => diagnostic.code === "command.candidate.stale")) continue;
             this.acceptPendingRedoBranch(current, plan.invocation, outcome);
-            if (!outcome.ok) this.problems.report(GLOBAL_PROBLEMS_OWNER, outcome.diagnostics);
+            if (!outcome.ok) this.problems.report(current.id, outcome.diagnostics);
             break;
           }
           current = applicable();
@@ -6370,7 +6370,7 @@ export class AppState {
               Object.values(graph.nodes).some(node => !node.virtual && rules.has(node.type) &&
                 (onlyNodes === undefined || onlyNodes.has(JSON.stringify([graph.id, node.id])))));
             // Removing the work completes it; abandoning a matching node does not.
-            if (remaining) this.problems.report(GLOBAL_PROBLEMS_OWNER, [appDiagnostic(
+            if (remaining) this.problems.report(current.id, [appDiagnostic(
               "error", "command", "command.candidate.stale", "diagnostic.workflowUpdateFailed", {},
             )]);
           }
