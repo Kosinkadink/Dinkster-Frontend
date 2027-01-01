@@ -1,0 +1,105 @@
+name: Qualify editor and native compilers
+on:
+  push:
+    branches: [build-editor-40e4e78e4691]
+permissions:
+  contents: read
+jobs:
+  companion:
+    if: github.repository == 'Kosinkadink/Dinkster-Frontend' && github.event.created && !github.event.deleted && github.run_attempt == '1'
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 40e4e78e4691ff4f38ffaee51c99b8d43f40046d
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5
+        with:
+          version: 11.28.8
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pnpm install --frozen-lockfile
+      - name: Build and exercise the installed workflow runtime without Node on PATH
+        shell: bash
+        run: |
+          python scripts/build_workflow.py
+          python -m pip install --no-index dist/*.whl
+          python - <<'PY'
+          import json, os, subprocess
+          from importlib.metadata import distribution
+          from pathlib import Path
+          name = 'workflow.exe' if os.name == 'nt' else 'workflow'
+          exe = distribution('dinkster-workflow').locate_file('dinkster_workflow/' + name)
+          Path('invalid.json').write_text('{}')
+          result = subprocess.run([exe, 'check', 'invalid.json', 'http://127.0.0.1', 'default'],
+                                  env={**os.environ, 'PATH': ''}, capture_output=True)
+          assert result.returncode == 1 and json.loads(result.stdout)['diagnostics'][0]['code'] == 'workflow.format', result
+          PY
+      - name: Test offline upgrade to the private runtime and universal payload
+        if: github.event_name == 'pull_request'
+        run: python scripts/test_workflow_parts.py
+      - uses: actions/upload-artifact@v6
+        with:
+          name: workflow-${{ matrix.os }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  build:
+    if: github.repository == 'Kosinkadink/Dinkster-Frontend' && github.event.created && !github.event.deleted && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 40e4e78e4691ff4f38ffaee51c99b8d43f40046d
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5
+        with:
+          version: 11.28.8
+          dest: ${{ runner.tool_cache }}/setup-pnpm
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pnpm install --frozen-lockfile
+      - run: python -m unittest scripts/test_build_release.py
+      - run: pnpm --filter @dinkster/app build
+      - run: pnpm --filter @dinkster/site build
+      - name: Build the versioned wheel and release manifest
+        run: |
+          python scripts/build_release.py
+          (cd dist && sha256sum -c SHA256SUMS)
+          python -m pip install --no-deps dist/*.whl
+          python - <<'PY'
+          import importlib.resources
+          import json
+          root = importlib.resources.files('dinkster_frontend')
+          release = json.loads(root.joinpath('manifest.json').read_text())
+          assert release['format'] == 'dinkster.frontend/1'
+          assert root.joinpath('static/index.html').read_bytes()
+          assert root.joinpath('static/branding/platform/dinkster.ico').read_bytes()
+          site = root.joinpath('static/site')
+          manifest = json.loads(site.joinpath('manifest.json').read_text())
+          assert manifest['format'] == 'dinkster.site/1'
+          import hashlib
+          for name, digest in manifest['files'].items():
+              assert hashlib.sha256(site.joinpath(name).read_bytes()).hexdigest() == digest
+          PY
+      - uses: actions/upload-artifact@v6
+        with:
+          name: frontend-release
+          path: dist/
+          if-no-files-found: error
