@@ -17,6 +17,7 @@ import {
   ProductAuthCard,
   ProductButton,
   ProductCodeBlock,
+  ProductCopyButton,
   ProductDisclosure,
   ProductErrorBanner,
   ProductFacts,
@@ -37,6 +38,7 @@ import {
   ProductShell,
   ProductTextInput,
   ProductToast,
+  copyText,
   createPageLoad,
   PageLoadError,
   reportProductEvent,
@@ -113,6 +115,7 @@ export interface AccountBlock extends Conditional, Partial<AccountControl> {
   src?: string
   alt?: string
   copy?: string
+  inlineCopy?: boolean
   role?: ProductRole
   provider?: string
 }
@@ -568,6 +571,17 @@ export function accountView(options: AccountViewOptions) {
           />
         )
       case 'key':
+        if (item.inlineCopy) {
+          return (
+            <section class="dinkster-stack" aria-label={label()}>
+              <span class="dinkster-description">{label()}</span>
+              <div class="dinkster-command">
+                <pre><code>{item.value}</code></pre>
+                <ProductCopyButton iconOnly copy={() => copyText(item.value ?? '')} />
+              </div>
+            </section>
+          )
+        }
         return (
           <ProductCodeBlock
             label={label() || 'Secret value'}
