@@ -4,6 +4,7 @@ import {
   type SupervisorTransport,
 } from '../http-endpoint.js'
 import type { LibraryProject } from '../dinkster-wire.js'
+import { requestFailure } from '../request-failure.js'
 
 /** A machine-local choice, separate from the portable project's run history. */
 export interface ProjectInstallationChoice {
@@ -11,6 +12,25 @@ export interface ProjectInstallationChoice {
   readonly preferredEnvironmentId: string | null
   readonly root: string | null
   readonly installationId?: string
+}
+
+export interface ProjectRecoveryScope {
+  readonly personId: string
+  readonly projectUid: string
+  readonly slot: string
+}
+
+export interface ProjectRecoveryState extends ProjectRecoveryScope {
+  readonly bindingId: string
+  readonly revision: string | null
+  readonly draft: string | null
+}
+
+export interface ProjectRecoveryPage {
+  readonly personId: string
+  readonly projectUid: string
+  readonly slots: readonly ProjectRecoveryState[]
+  readonly next: string | null
 }
 
 /**
@@ -39,6 +59,74 @@ export class HomeRoutes implements RouteMethods<'home'> {
   /** The open installation's engine log answer, for the caller to check its shape. */
   engineLog(): Promise<Response> {
     return callRoute(this.transport, 'home', 'engineLog', {})
+  }
+
+  /** Private drafts never follow redirects or travel to another origin. */
+  async listRecovery(project: string, scope: Omit<ProjectRecoveryScope, 'slot'>, after?: string): Promise<ProjectRecoveryPage> {
+    this.requireSameOriginRecovery()
+    const response = await callRoute(this.transport, 'home', 'listRecovery', {
+      params: { project }, body: { ...scope, ...(after === undefined ? {} : { after }) },
+      redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10_000),
+      expectedStatuses: [403, 404, 409, 413, 503],
+    })
+    if (!response.ok) throw await requestFailure(response)
+    const value = await response.json() as Partial<ProjectRecoveryPage> | null
+    if (value === null || value.personId !== scope.personId || value.projectUid !== scope.projectUid ||
+      !Array.isArray(value.slots) || !(value.next === null || typeof value.next === 'string')) {
+      throw new Error('Malformed workflow recovery list')
+    }
+    const slots = value.slots.map(slot => {
+      if (typeof slot?.slot !== 'string' || slot.slot === '' || typeof slot.bindingId !== 'string' ||
+        slot.bindingId === '' || typeof slot.revision !== 'string' || typeof slot.draft !== 'string') {
+        throw new Error('Malformed workflow recovery slot')
+      }
+      return { ...slot, ...scope }
+    })
+    return { ...scope, slots, next: value.next }
+  }
+
+  /** Read only after acquiring the browser slot; discovery is not a lease. */
+  async readRecovery(project: string, scope: ProjectRecoveryScope): Promise<ProjectRecoveryState> {
+    this.requireSameOriginRecovery()
+    const response = await callRoute(this.transport, 'home', 'readRecovery', {
+      params: { project }, body: scope, redirect: 'error', cache: 'no-store',
+      signal: AbortSignal.timeout(10_000), expectedStatuses: [403, 404, 409, 413, 503],
+    })
+    return this.recoveryAnswer(response, scope)
+  }
+
+  /** Compare-and-swap includes the library binding, even for the first write. */
+  async writeRecovery(project: string, state: ProjectRecoveryState): Promise<ProjectRecoveryState> {
+    this.requireSameOriginRecovery()
+    const { revision, ...body } = state
+    const response = await callRoute(this.transport, 'home', 'writeRecovery', {
+      params: { project }, body: { ...body, expectedRevision: revision },
+      redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10_000),
+      expectedStatuses: [403, 404, 409, 413, 503],
+    })
+    const answer = await this.recoveryAnswer(response, state)
+    if (answer.bindingId !== state.bindingId) throw new Error('Workflow recovery binding changed')
+    return answer
+  }
+
+  private requireSameOriginRecovery(): void {
+    const origin = globalThis.location?.origin
+    if (this.transport.baseUrl !== '' && (origin === undefined ||
+      new URL(this.transport.baseUrl, origin).origin !== origin)) {
+      throw new Error('Workflow recovery requires the current Home origin')
+    }
+  }
+
+  private async recoveryAnswer(response: Response, scope: ProjectRecoveryScope): Promise<ProjectRecoveryState> {
+    if (!response.ok) throw await requestFailure(response)
+    const value = await response.json() as Partial<ProjectRecoveryState> | null
+    if (value === null || value.personId !== scope.personId || value.projectUid !== scope.projectUid ||
+      value.slot !== scope.slot || typeof value.bindingId !== 'string' || value.bindingId === '' ||
+      !(value.revision === null || typeof value.revision === 'string') ||
+      !(value.draft === null || typeof value.draft === 'string')) {
+      throw new Error('Malformed workflow recovery response')
+    }
+    return value as ProjectRecoveryState
   }
 
   /** Show the project's Files folder in this machine's file manager. */
