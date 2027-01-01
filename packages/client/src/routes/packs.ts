@@ -320,7 +320,7 @@ export class PacksRoutes implements RouteMethods<'packs'> {
             selected.has(row['pack'])) throw new Error('Malformed pack installation selection')
           selected.set(row['pack'], row['version'])
         }
-        if (packs.some(({ pack, version }) => !selected.has(pack) || version !== null && selected.get(pack) !== version))
+        if (packs.some(({ pack, version }) => !selected.get(pack)?.trim() || version !== null && selected.get(pack) !== version))
           throw new Error('Pack installation selection does not match the request')
       }
       const changes = plan['packChanges']

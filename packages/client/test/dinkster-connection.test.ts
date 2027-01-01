@@ -1042,9 +1042,12 @@ it('keeps workflow pack requests unpinned but binds review to the selected catal
   expect(calls[0]).toEqual({ url: '/selected/api/packs/install/prepare', body: { packs: requested, ...packSelection } });
   expect(review.plan.sources?.packs).toEqual(selected);
   for (sources of [undefined, { packs: [selected[1]] }, { packs: [...selected, selected[0]] },
+    ...[null, '', '   '].map(version => ({ packs: [{ pack: 'image', version }, selected[1]] })),
     { packs: [selected[0], { pack: 'sampling', version: '2.2' }] }]) {
     await expect(connection.api.packs.planInstall(requested, packSelection)).rejects.toThrow(/selection/);
   }
+  sources = { packs: [...selected, { pack: 'local-provider', version: null }] };
+  expect((await connection.api.packs.planInstall(requested, packSelection)).plan.sources).toEqual(sources);
   expect(calls.some(({ url }) => url.endsWith('/apply'))).toBe(false);
 });
 
