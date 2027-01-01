@@ -546,9 +546,15 @@ export function viewFromUrl(url: URL): ShellView {
   };
 }
 
-/** The address of a view, keeping the current address's other parameters. */
-export function urlForView(current: URL, view: ShellView): URL {
-  const url = new URL(current.href);
+/** Keep local parameters in-document; carry only window identity to another origin. */
+export function urlForView(current: URL, view: ShellView, destination?: URL): URL {
+  const url = new URL(destination?.href ?? current.href);
+  if (destination !== undefined) {
+    for (const key of ["dinksterWindow", "dinksterWindowKind"]) {
+      const value = current.searchParams.get(key);
+      if (value !== null) url.searchParams.set(key, value);
+    }
+  }
   url.searchParams.delete(PROJECT_URL_PARAM);
   url.searchParams.delete("dinksterWorkflow");
   url.searchParams.delete(NEW_PROJECT_PARAM);
