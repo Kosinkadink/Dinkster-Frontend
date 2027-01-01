@@ -77,8 +77,9 @@ export class HomeWorkflowRecovery {
   }
 
   /** The local journal is already partitioned by this server-verified binding. */
-  async restore(journal: string | null, localDraft?: string): Promise<PersistedTabs | undefined> {
+  async restore(journal: string | null, localDraft?: string, arriving?: HomeWorkflowRecovery): Promise<PersistedTabs | undefined> {
     let localHead: RecoveryHead | undefined
+    let incomingHead: RecoveryHead | undefined
     if (journal !== null) {
       const local = JSON.parse(journal) as { bindingId?: unknown; head?: unknown }
       if (local.bindingId !== this.bindingId) throw new Error('Workflow recovery library changed')
@@ -93,9 +94,16 @@ export class HomeWorkflowRecovery {
       const journalIdentity = localHead && await this.draftIdentity(localHead.draft)
       const serverIdentities = await Promise.all(this.heads.map(head => this.draftIdentity(head.draft)))
       if (identity !== journalIdentity && !serverIdentities.includes(identity)) {
-        this.heads = mergeHeads([...this.heads, { writer: this.writer,
-          clock: { ...localHead?.clock, [this.writer]: ++this.sequence }, draft: localDraft }])
+        incomingHead = { writer: this.writer,
+          clock: { ...localHead?.clock, [this.writer]: ++this.sequence }, draft: localDraft }
+        this.heads = mergeHeads([...this.heads, incomingHead])
       }
+    }
+    if (arriving) {
+      // The caller verified the arriving journal's person/project/library binding.
+      // Carry ancestry across slots so a closed workflow stays closed on return.
+      incomingHead = arriving.heads[0]
+      this.heads = mergeHeads([...this.heads, ...arriving.heads])
     }
     for (const head of this.heads) for (const [writer, sequence] of Object.entries(head.clock)) {
       this.observed[writer] = Math.max(this.observed[writer] ?? 0, sequence)
@@ -106,7 +114,7 @@ export class HomeWorkflowRecovery {
     // deterministic recovered identities so two restoring tabs cannot duplicate them.
     for (const head of this.heads) {
       const workspace = await this.readWorkspace(head.draft)
-      if (!active) active = workspace.active
+      if (!active || head === incomingHead) active = workspace.active
       for (const tab of workspace.tabs) {
         const document = persistedWorkflowDocument(tab.doc)
         if (!document || tab.importPending) throw new Error('Home workflow recovery is incomplete')
@@ -117,6 +125,7 @@ export class HomeWorkflowRecovery {
           if (tabs.some(candidate => persistedTabId(candidate) === id)) continue
           tabs.push({ ...tab, doc: { ...document, lineage: id }, title: `${tab.title} (recovered)`,
             unsaved: true, savedWorkflow: { token: uuidv4() }, recoveredFrom: { title: tab.title, ...(tab.recoveredAt === undefined ? {} : { time: tab.recoveredAt }) } })
+          if (head === incomingHead && workspace.active === document.lineage) active = id
         }
       }
     }

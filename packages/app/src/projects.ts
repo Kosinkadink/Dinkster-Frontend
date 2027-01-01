@@ -14,11 +14,13 @@
  * the previous editor before opening another person/project scope.
  */
 
+import { uuidv4 } from '@dinkster/core'
 import { clearRecoveryStorage } from './workflow-recovery-storage.js'
 
 export const DEFAULT_PROJECT_ID = 'default'
 export const PROJECT_URL_PARAM = 'dinksterProject'
 export const RECOVERY_SLOT_PARAM = 'dinksterRecoverySlot'
+export const RECOVERY_SOURCE_PARAM = 'dinksterRecoverySource'
 
 /** Created ids are `p-<random>`; 'default' is reserved for the synthesized default. */
 export function validProjectId(value: unknown): value is string {
@@ -33,17 +35,20 @@ let activeProject = DEFAULT_PROJECT_ID
 let activePerson: string | undefined
 let activeBinding: string | undefined
 let browserSlot = 0
+let recoverySlot = 'primary'
+let browserJournalKey: string | undefined
 let workspaceId = 'primary'
 let releaseSlot: (() => void) | undefined
+let releaseJournal: (() => void) | undefined
 let leasedProject: string | undefined
 
-async function claimBrowserSlot(key: string, slot: number): Promise<boolean> {
+async function claimBrowserSlot(key: string, slot: number): Promise<(() => void) | undefined> {
   const name = `${key}.${slot}`
   if (navigator.locks) {
-    return new Promise<boolean>((resolve, reject) => {
+    return new Promise<(() => void) | undefined>((resolve, reject) => {
       void navigator.locks.request(name, { ifAvailable: true }, lock => {
-        resolve(lock !== null)
-        if (lock) return new Promise<void>(release => { releaseSlot = release })
+        if (lock) return new Promise<void>(release => { resolve(release) })
+        resolve(undefined)
         return undefined
       }).catch(reject)
     })
@@ -51,9 +56,9 @@ async function claimBrowserSlot(key: string, slot: number): Promise<boolean> {
   // On HTTP, hold a connection to an empty database separate from the journal.
   // Only an exclusive version upgrade grants ownership. A crash closes the
   // connection automatically, without relying on pagehide or a heartbeat.
-  return new Promise<boolean>((resolve, reject) => {
+  return new Promise<(() => void) | undefined>((resolve, reject) => {
     let skipped = false
-    const skip = () => { skipped = true; resolve(false) }
+    const skip = () => { skipped = true; resolve(undefined) }
     // A third opener can queue behind an already blocked upgrade without
     // receiving its own blocked event. A timeout can only refuse a slot.
     const timer = setTimeout(skip, 500)
@@ -79,8 +84,7 @@ async function claimBrowserSlot(key: string, slot: number): Promise<boolean> {
           return
         }
         clearTimeout(timer)
-        releaseSlot = () => db.close()
-        resolve(true)
+        resolve(() => db.close())
       }
     }
     claim()
@@ -90,22 +94,37 @@ async function claimBrowserSlot(key: string, slot: number): Promise<boolean> {
 /** A duplicate tab can inherit sessionStorage. Lease the slot before using its journal. */
 export async function initializeWorkspace(projectId: string, id?: string): Promise<void> {
   if (id) {
+    releaseSlot?.()
+    releaseJournal?.()
+    releaseSlot = undefined
+    releaseJournal = undefined
+    leasedProject = undefined
+    browserSlot = 0
+    recoverySlot = 'primary'
+    browserJournalKey = undefined
     workspaceId = id
     return
   }
   if (releaseSlot && leasedProject === projectId) return
   releaseSlot?.()
+  releaseJournal?.()
   releaseSlot = undefined
+  releaseJournal = undefined
   const key = scopedStorageKey('dinkster.browserSlot', { projectId, personId: undefined })
   let preferred = 0
   try { preferred = Number(sessionStorage.getItem(key)) } catch { /* storage disabled */ }
-  const carried = new URLSearchParams(globalThis.location?.search).get(RECOVERY_SLOT_PARAM)
-  if (carried !== null && /^(0|[1-9][0-9]{0,9})$/.test(carried)) preferred = Number(carried)
+  const params = new URLSearchParams(globalThis.location?.search)
+  const carried = params.get(RECOVERY_SLOT_PARAM)
+  let carriedProject = projectIdFromSearch(globalThis.location?.search ?? '')
+  try { carriedProject = JSON.parse(params.get(RECOVERY_SOURCE_PARAM) ?? 'null')?.projectId ?? carriedProject } catch { /* invalid hint */ }
+  // A departing project's numeric lease cannot select another project's journal.
+  if (carriedProject === projectId && carried !== null && /^(0|[1-9][0-9]{0,9})$/.test(carried)) preferred = Number(carried)
   for (let index = -1; ; index++) {
     let slot = index === -1 ? preferred : index
     if (!Number.isSafeInteger(slot) || slot < 0 || (index >= 0 && index === preferred)) continue
     try {
-      if (!await claimBrowserSlot(key, slot)) continue
+      releaseSlot = await claimBrowserSlot(key, slot)
+      if (!releaseSlot) continue
     } catch {
       // With no usable lease store, never write another editor's recovery data.
       slot = crypto.getRandomValues(new Uint32Array(1))[0]! + 1
@@ -113,13 +132,43 @@ export async function initializeWorkspace(projectId: string, id?: string): Promi
     browserSlot = slot
     leasedProject = projectId
     workspaceId = slot ? `browser-${slot}` : 'primary'
+    browserJournalKey = `${key}.recovery.${slot}`
+    // Numeric leases belong to this origin. Independent origins must not write
+    // the same Home journal merely because both leased numeric slot zero.
+    const url = globalThis.location?.href ? new URL(location.href) : undefined
+    let source = url?.searchParams.get(RECOVERY_SOURCE_PARAM) ?? null
+    let identity: { projectId?: unknown; slot?: unknown } | null = null
+    try {
+      if (source !== null) identity = JSON.parse(source)
+      if (identity?.projectId !== projectId) {
+        // A duplicated tab can inherit a numeric lease but not its ownership.
+        source = localStorage.getItem(`${key}.recovery.${preferred}`)
+        identity = JSON.parse(source ?? 'null')
+      }
+      if (!identity?.slot) identity = JSON.parse(localStorage.getItem(browserJournalKey) ?? 'null')
+    } catch { /* storage disabled */ }
+    recoverySlot = typeof identity?.slot === 'string' && /^browser-[a-f0-9-]{36}$/.test(identity.slot)
+      ? identity.slot : `browser-${uuidv4()}`
+    try {
+      releaseJournal = await claimBrowserSlot(`${key}.home.${recoverySlot}`, 0)
+      if (!releaseJournal) {
+        recoverySlot = `browser-${uuidv4()}`
+        releaseJournal = await claimBrowserSlot(`${key}.home.${recoverySlot}`, 0)
+        if (!releaseJournal) throw new Error('Workflow recovery journal is already open')
+        if (source !== null) url?.searchParams.set(RECOVERY_SOURCE_PARAM,
+          JSON.stringify({ ...JSON.parse(source), transfer: uuidv4() }))
+      }
+    } catch {
+      // Refusing a known journal is safe even when all lease stores fail.
+      recoverySlot = `browser-${uuidv4()}`
+    }
+    try { localStorage.setItem(browserJournalKey, JSON.stringify({ slot: recoverySlot })) } catch { /* storage disabled */ }
     if (slot) {
       // The project deletion warning must include drafts from closed editors too.
       try { localStorage.setItem(`${key}.journal.${slot}`, '1') } catch { /* storage disabled */ }
     }
     try { sessionStorage.setItem(key, String(slot)) } catch { /* storage disabled */ }
-    if (globalThis.location?.href && globalThis.history) {
-      const url = new URL(location.href)
+    if (url && globalThis.history) {
       url.searchParams.set(RECOVERY_SLOT_PARAM, String(slot))
       history.replaceState(history.state, '', url)
     }
@@ -128,7 +177,14 @@ export async function initializeWorkspace(projectId: string, id?: string): Promi
 }
 
 export function workflowRecoverySlot(): string {
-  return browserSlot ? `browser-${browserSlot}` : 'primary'
+  return recoverySlot
+}
+
+/** A hint to read through the destination Home, never an authority or draft payload. */
+export function workflowRecoverySource(): string | undefined {
+  if (!activeBinding) return undefined
+  return JSON.stringify({ projectId: activeProject, personId: activePerson ?? 'local',
+    slot: workflowRecoverySlot(), bindingId: activeBinding, transfer: uuidv4() })
 }
 
 export function projectJournalSlots(projectId: string): number[] {
@@ -157,6 +213,9 @@ export function initializeProjectScope(projectId: string | null | undefined, per
   activeProject = validProjectId(projectId) ? projectId : DEFAULT_PROJECT_ID
   activePerson = personId === 'local' ? undefined : personId
   activeBinding = bindingId
+  if (bindingId && browserJournalKey && leasedProject === activeProject) {
+    try { localStorage.setItem(browserJournalKey, workflowRecoverySource()!) } catch { /* storage disabled */ }
+  }
   return activeProject
 }
 

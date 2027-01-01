@@ -10,7 +10,8 @@ import * as core from "@dinkster/core";
 import { AppState, projectUnsavedWorkflowCount } from "../src/app-state.js";
 import { createAppState } from "../src/project-editor.js";
 import { HomeWorkflowRecovery } from "../src/home-workflow-recovery.js";
-import { initializeProjectScope } from "../src/projects.js";
+import { initializeProjectScope, initializeWorkspace, RECOVERY_SOURCE_PARAM } from "../src/projects.js";
+import { urlForView } from "../src/shell-route.js";
 import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import { prepareWorkflowApp } from "./fixtures/workflow-app.js";
 import seedBasic from "../../core/fixtures/workflows/seed-basic.json";
@@ -77,6 +78,106 @@ afterEach(() => {
 const flush = (): void => void vi.advanceTimersByTime(500);
 
 describe("open-tab persistence", () => {
+  it("keeps arriving drafts separate when another destination tab holds their browser slot, including interrupted copies", async () => {
+    vi.useRealTimers();
+    const project = { projectId: "film", personId: "local", projectUid: "project-uid" };
+    const snapshot = (title: string) => {
+      const doc = structuredClone(seedBasic);
+      Object.assign(doc.graphs.g0.nodes.n0, { title });
+      return JSON.stringify({ v: 1, active: doc.lineage, tabs: [{ title, doc, unsaved: true }] });
+    };
+    const states = new Map(["primary", "browser-1"].map((slot, index) => [slot, {
+      personId: project.personId, projectUid: project.projectUid, slot, bindingId: `binding-${slot}`,
+      revision: "1", draft: JSON.stringify({ v: 1, heads: [{ writer: slot, clock: { [slot]: 1 },
+        draft: snapshot(index ? "Destination's previous draft" : "Arriving source draft") }] }),
+    }]));
+    const original = states.get("primary")!.draft;
+    let refuseWrites = true;
+    vi.stubGlobal("fetch", async (_input: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      const state = states.get(body.slot) ?? { ...states.get("browser-1")!, slot: body.slot, bindingId: `binding-${body.slot}` };
+      states.set(body.slot, state);
+      if (body.draft !== undefined) {
+        if (refuseWrites) return Response.json({ error: "recovery-unavailable" }, { status: 503 });
+        expect(body.expectedRevision).toBe(state.revision);
+        state.revision = String(Number(state.revision) + 1);
+        state.draft = body.draft;
+      }
+      return Response.json(state);
+    });
+    vi.stubGlobal("indexedDB", new IDBFactory());
+    vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+    vi.stubGlobal("sessionStorage", fakeStorage());
+    g.localStorage = fakeStorage();
+    vi.stubGlobal("navigator", { locks: { request: async (name: string, _options: unknown, callback: (lock: object | null) => unknown) => {
+      return callback(name === "dinkster.p.film.browserSlot.0" ? null : {});
+    } } });
+    vi.stubGlobal("location", new URL("http://source/?dinksterProject=film&dinksterRecoverySlot=0"));
+    vi.stubGlobal("history", { state: null, replaceState: (_state: unknown, _unused: string, url: URL) => {
+      vi.stubGlobal("location", new URL(url));
+    } });
+    initializeProjectScope("film", "local", "binding-primary");
+    const target = urlForView(new URL(location.href), { kind: "editor", projectId: "film" }, new URL("http://destination/"));
+    const marker = target.searchParams.get(RECOVERY_SOURCE_PARAM);
+    expect(marker).not.toBeNull();
+    vi.stubGlobal("location", target);
+    await initializeWorkspace("film");
+    expect(new URL(location.href).searchParams.get("dinksterRecoverySlot")).toBe("1");
+    initializeProjectScope("film", "local");
+    try {
+      const arrival = new URL(location.href);
+      const wrongLibrary = new URL(arrival);
+      wrongLibrary.searchParams.set(RECOVERY_SOURCE_PARAM, JSON.stringify({ ...JSON.parse(marker!), bindingId: "another-library" }));
+      vi.stubGlobal("location", wrongLibrary);
+      refuseWrites = false;
+      const isolated = await createAppState(project);
+      editableApps.push(isolated);
+      expect(isolated.tabs.get().map(tab => tab.store.doc.graphs.g0!.nodes.n0!.title)).toEqual(["Destination's previous draft"]);
+      isolated.dispose();
+      vi.stubGlobal("location", arrival);
+      refuseWrites = true;
+      await expect(createAppState(project)).rejects.toThrow();
+      expect(new URL(location.href).searchParams.get(RECOVERY_SOURCE_PARAM)).toBe(marker);
+      expect(states.get("primary")!.draft).toBe(original);
+      refuseWrites = false;
+      const app = prepareWorkflowApp(await createAppState(project));
+      editableApps.push(app);
+      const titles = () => app.tabs.get().map(tab => tab.store.doc.graphs.g0!.nodes.n0!.title).sort();
+      expect(titles()).toEqual(["Arriving source draft", "Destination's previous draft"]);
+      expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n0!.title).toBe("Arriving source draft");
+      expect(new URL(location.href).searchParams.has(RECOVERY_SOURCE_PARAM)).toBe(false);
+      app.startHomeRecovery();
+      await app.prepareForNavigation(true);
+      app.dispose();
+      const restarted = prepareWorkflowApp(await createAppState(project));
+      editableApps.push(restarted);
+      expect(restarted.tabs.get().map(tab => tab.store.doc.graphs.g0!.nodes.n0!.title).sort()).toEqual(titles());
+      expect(states.get("primary")!.draft).toBe(original);
+      restarted.dispose();
+      const returnTarget = urlForView(new URL(location.href), { kind: "editor", projectId: "film" }, new URL("http://source/"));
+      const arriving = JSON.parse(returnTarget.searchParams.get(RECOVERY_SOURCE_PARAM)!);
+      const closed = await HomeWorkflowRecovery.open("film", { personId: "local", projectUid: project.projectUid, slot: arriving.slot });
+      try {
+        await closed.restore(null);
+        await closed.write(JSON.stringify({ v: 1, active: "", tabs: [] }), async () => {});
+      } finally { closed.dispose(); }
+      vi.stubGlobal("location", returnTarget);
+      await initializeWorkspace("film", "return-window");
+      initializeProjectScope("film", "local");
+      const returned = await createAppState(project);
+      editableApps.push(returned);
+      expect(returned.tabs.get().some(tab => Object.values(tab.store.doc.graphs).some(graph =>
+        Object.values(graph.nodes).some(node => node.title === "Arriving source draft")))).toBe(false);
+      const otherProject = new URL("http://destination/?dinksterProject=film&dinksterRecoverySlot=9");
+      otherProject.searchParams.set(RECOVERY_SOURCE_PARAM, JSON.stringify({ projectId: "other" }));
+      vi.stubGlobal("location", otherProject);
+      await initializeWorkspace("film");
+      expect(new URL(location.href).searchParams.get("dinksterRecoverySlot")).toBe("1");
+    } finally {
+      await initializeWorkspace("default", "primary");
+    }
+  });
+
   it("recovers concurrent Home drafts without stale overwrites or resurrection after an acknowledged close", async () => {
     vi.useRealTimers();
     const scope = { personId: "local", projectUid: "project-uid", slot: "primary" };
