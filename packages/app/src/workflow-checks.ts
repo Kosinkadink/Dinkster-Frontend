@@ -28,6 +28,7 @@ type WorkflowChecksHost = Pick<
   | "backendForTab"
   | "registryForTab"
   | "workflowCatalogPending"
+  | "settleWorkflow"
   | "problems"
   | "compilePreviews"
   | "virtualNodeSchemas"
@@ -1030,9 +1031,22 @@ export class WorkflowChecks
         .map((problem) => problem.data?.["digest"]),
     );
     if (backend.connection.status.get() === "connected") {
-      for (const { asset, exactFrames } of occurrences)
-        void provider.ensure(asset.digest, asset.mediaType.startsWith("video/")
-          ? exactFrames ? "video" : "preview" : "file");
+      const scans = new Set<string>();
+      for (const { asset, exactFrames } of occurrences) {
+        const video = asset.mediaType.startsWith("video/");
+        if (video && exactFrames) scans.add(asset.digest);
+        else void provider.ensure(asset.digest, video ? "preview" : "file");
+      }
+      // Unit changes can briefly expose whole-clip defaults before the
+      // converted range arrives. Only scan for a surviving frame demand.
+      if (scans.size) {
+        const check = this.workflowAssetChecks.get(tab.store);
+        void this.app.settleWorkflow(tab).then((current) => {
+          if (current !== tab || check?.document !== tab.store.doc ||
+              check.controller.signal.aborted || this.app.backendForTab(tab) !== backend) return;
+          for (const digest of scans) void provider.ensure(digest, "video");
+        });
+      }
     }
     const diagnostics = occurrences.flatMap(
       ({ graph, node, input, asset, instancePath }) => {
