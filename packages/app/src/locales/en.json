@@ -2941,8 +2941,6 @@
   "problems.group.models": "Models not found",
   "problems.group.packs": "Packs not installed",
   "problems.group.run": "From the last run",
-  "problems.packNode": "1 node needs it",
-  "problems.packNodes": "{count} nodes need it",
   "problems.modelsMissing": "{count} models are not on this computer",
   "problems.modelsMissingOne": "1 model is not on this computer",
   "problems.action.modelManagement": "Open model management",
@@ -4834,5 +4832,11 @@
   "diagnostic.lastRunTapTwo": "The last run used {value} for {field}, but {first} and {second} got {actual}.",
   "diagnostic.lastRunTapMany": "The last run used {value} for {field}, but {count} nodes got {actual}.",
   "diagnostic.automaticDefault": "Could not work out {field}. Using the default, {value}.",
-  "diagnostic.runLookupRequired": "{node}: {field} needs a current lookup answer before Run. Retry the lookup on this destination, then run again."
+  "diagnostic.runLookupRequired": "{node}: {field} needs a current lookup answer before Run. Retry the lookup on this destination, then run again.",
+  "problems.providers.hint": "Find releases that advertise this missing node using this installation's configured registry. Nothing is installed by the lookup.",
+  "problems.providers.lookup": "Find providers",
+  "problems.providers.loading": "Looking up node providers...",
+  "problems.providers.empty": "The configured registry has no provider for this node.",
+  "problems.providers.candidates": "Choose a release to review. Installation still needs your approval. Check the node and its options after installing.",
+  "problems.providers.review": "Review {pack} {version}"
 }

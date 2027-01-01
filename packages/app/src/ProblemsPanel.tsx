@@ -81,6 +81,14 @@ interface PackInstallReview {
   readonly separate?: () => Promise<void>
 }
 
+interface ProviderLookup {
+  readonly nodeType: string
+  readonly current: () => boolean
+  readonly busy: boolean
+  readonly providers?: readonly { readonly pack: string; readonly version: string }[]
+  readonly error?: string
+}
+
 export function ProblemsPanel(props: ProblemsPanelProps) {
   const message = useAppMessage()
   const names = useAppNames()
@@ -110,21 +118,20 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const missingPacks = createMemo(() => {
     // An installed target awaiting sign-in must not offer another installation.
     if (tabContinuation()) return []
-    const packs = new Map<string, ImportedNodePackResolution[]>()
-    for (const node of props.importedNodes?.() ?? []) {
-      if (node.status !== 'installable' || node.pack === undefined) continue
-      const nodes = packs.get(node.pack) ?? []
-      nodes.push(node)
-      packs.set(node.pack, nodes)
-    }
     const review = projectNeeds()
-    if (review !== undefined && isProjectBackend(review.backend.baseUrl, review.project.id)) {
-      for (const { pack } of review.changes) {
-        if (!packs.has(pack)) packs.set(pack, [])
-      }
-    }
-    return [...packs].sort(([left], [right]) => left.localeCompare(right))
+    return review !== undefined && isProjectBackend(review.backend.baseUrl, review.project.id)
+      ? [...new Set(review.changes.map(({ pack }) => pack))].sort() : []
   })
+  const unresolvedTypes = createMemo(() => {
+    const review = projectNeeds()
+    const tab = props.app.activeTab()
+    const saved = tab && review?.backend === props.app.backendForTab(tab) && review.current() && review.needs.unreadable !== undefined
+      ? (review.needs.nodeNeeds ?? []).filter((node) => node.status === 'unknown').map((node) => node.node) : []
+    return [...new Set([...saved, ...(props.importedNodes?.() ?? [])
+      .filter((node) => node.status !== 'installed' && !node.type.startsWith('#')).map((node) => node.type)])].sort()
+  })
+  const [providerLookup, setProviderLookup] = createSignal<ProviderLookup>()
+  let providerController: AbortController | undefined
   const [install, setInstall] = createSignal<PackInstallReview>()
   const [progress, setProgress] = createSignal<PackPreparationProgress>()
   let preparationController: AbortController | undefined
@@ -136,14 +143,53 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     if (unsub !== undefined) onCleanup(unsub)
   })
   createEffect(() => {
+    const lookup = providerLookup()
+    const tab = props.app.activeTab()
+    if (!lookup || !tab) return
+    const backend = props.app.backendForTab(tab)
+    const invalidate = () => { providerController?.abort(); setProviderLookup(undefined) }
+    onCleanup(backend.connection.principalGeneration.subscribe(invalidate))
+    onCleanup(backend.registry.subscribe(invalidate))
+  })
+  createEffect(() => {
     activeTabId()
     tabs()
     props.importedNodes?.()
     // An edit keeps the tab and its imported nodes, so the review must also follow the document.
     documentTick()
     if (install() && !install()!.current()) { preparationController?.abort(); setInstall(undefined) }
+    if (providerLookup() && !providerLookup()!.current()) { providerController?.abort(); setProviderLookup(undefined) }
   })
-  onCleanup(() => { preparationController?.abort(); clearTimeout(expiry); setInstall(undefined) })
+  onCleanup(() => { providerController?.abort(); preparationController?.abort(); clearTimeout(expiry); setInstall(undefined) })
+  const lookupProviders = async (nodeType: string): Promise<void> => {
+    const tab = props.app.activeTab()
+    if (!tab || isReadOnlyTab(tab) || !projectBackend() || tabContinuation()) return
+    const backend = props.app.backendForTab(tab)
+    const revision = tab.store.revision
+    const document = tab.store.doc
+    const registry = props.app.registryForTab(tab)
+    const generation = backend.connection.principalGeneration.get()
+    const current = (): boolean => {
+      const live = props.app.liveTabContinuing(tab.store)
+      return live !== undefined && props.app.activeTab() === live && props.app.backendForTab(live) === backend &&
+        live.store.revision === revision && live.store.doc === document &&
+        backend.connection.principalGeneration.get() === generation && props.app.registryForTab(live) === registry &&
+        unresolvedTypes().includes(nodeType)
+    }
+    providerController?.abort()
+    const controller = new AbortController()
+    providerController = controller
+    const request: ProviderLookup = { nodeType, current, busy: true }
+    setProviderLookup(request)
+    try {
+      const providers = await backend.connection.api.packs.providers(nodeType, controller.signal)
+      if (!controller.signal.aborted && providerLookup() === request && current())
+        setProviderLookup({ ...request, busy: false, providers })
+    } catch (error) {
+      if (!controller.signal.aborted && providerLookup() === request && current())
+        setProviderLookup({ ...request, busy: false, error: installFailure(error) })
+    }
+  }
   const prepareManaged = async (needs: ProjectNeedsReview, pack: string | undefined, scope: 'every-project' | 'only-project',
     current: () => boolean, controller: AbortController): Promise<void> => {
     clearTimeout(expiry)
@@ -182,9 +228,9 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       if (install() === request && current()) setInstall({ ...request, phase: 'error', error: installFailure(error) })
     }
   }
-  const planInstall = async (selectedPack?: string) => {
+  const planInstall = async (selectedPack?: string, selectedVersion?: string) => {
     if (tabContinuation()) return
-    if (install()?.managed && install()?.phase === 'review' && install()?.pack === selectedPack) {
+    if (selectedVersion === undefined && install()?.managed && install()?.phase === 'review' && install()?.pack === selectedPack) {
       preparationController?.abort()
       clearTimeout(expiry)
       setInstall(undefined)
@@ -211,8 +257,9 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     setInstall(request)
     try {
       const previous = projectNeeds()
-      const packs = missingPacks().filter(([pack]) => selectedPack === undefined || pack === selectedPack)
-        .map(([pack]) => ({ pack, version: previous?.current()
+      const packs = selectedPack !== undefined && selectedVersion !== undefined ? [{ pack: selectedPack, version: selectedVersion }]
+        : missingPacks().filter((pack) => selectedPack === undefined || pack === selectedPack)
+        .map((pack) => ({ pack, version: previous?.current()
           ? previous.requested?.find((selection) => selection.pack === pack)?.version ?? null : null }))
       await props.app.projectNeeds.checkProjectNeeds(backend, packs, () => install() === request && current())
       if (install() === request && current()) {
@@ -487,10 +534,9 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const packBlocks = (): ProductProblemBlock[] => {
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     if (tab === undefined) return []
-    return missingPacks().map(([pack, nodes]) => ({
+    return missingPacks().map((pack) => ({
       key: `pack:${pack}`, group: 'packs', title: packDisplayName(pack),
-      lines: [{ key: pack, kind: 'warning', message: nodes.length === 0 ? message('projectNeeds.title')
-        : message(nodes.length === 1 ? 'problems.packNode' : 'problems.packNodes', { count: nodes.length }),
+      lines: [{ key: pack, kind: 'warning', message: message('projectNeeds.title'),
         actions: [{ id: 'plan-pack', label: message(projectBackend()
           ? 'problems.action.install' : 'problems.importedPacks.planOne'), icon: projectBackend() ? undefined : Eye,
           pressed: install()?.managed && install()?.pack === pack && install()?.phase === 'review',
@@ -498,7 +544,18 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             props.app.projectNeeds.projectPackInstallations.has(props.app.backendForTab(tab)) }] }],
     }))
   }
-  const allBlocks = createMemo(() => [...recoveryBlock(), ...blocks(), ...packBlocks(), ...projectBlock(), ...actionBlocks()])
+  const providerBlocks = (): ProductProblemBlock[] => {
+    const tab = tabs().find((candidate) => candidate.id === activeTabId())
+    if (!tab || unresolvedTypes().length === 0 || isReadOnlyTab(tab) || tabContinuation()) return []
+    return unresolvedTypes().map((nodeType) => ({
+      key: `provider:${nodeType}`, group: 'packs', title: nodeType,
+      lines: [{ key: nodeType, kind: 'warning', message: '', actions: projectBackend() ? [{
+        id: 'find-providers', label: message('problems.providers.lookup'), icon: Eye,
+        disabled: providerLookup()?.busy || install()?.phase === 'planning' || install()?.phase === 'applying',
+      }] : [] }],
+    }))
+  }
+  const allBlocks = createMemo(() => [...recoveryBlock(), ...blocks(), ...packBlocks(), ...providerBlocks(), ...projectBlock(), ...actionBlocks()])
   const installationDetails = () => <div class="dinkster-problem-details">
     <Show when={install()?.error}>{(error) => <ProductNotice tone="error">{error()}</ProductNotice>}</Show>
     <Show when={install()?.phase === 'planning' || install()?.phase === 'applying'}>
@@ -520,6 +577,26 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       </div>
     }</Show>
   </div>
+  const providerDetails = (block: ProductProblemBlock) => <Show when={providerLookup() && block.key === `provider:${providerLookup()!.nodeType}`}>
+    <div class="dinkster-problem-details">
+      <Show when={providerLookup()?.busy}><ProductLoading label={message('problems.providers.loading')} /></Show>
+      <Show when={providerLookup()?.error}>{(error) => <ProductNotice tone="error" onDismiss={() => setProviderLookup(undefined)}>{error()}</ProductNotice>}</Show>
+      <Show when={providerLookup()?.providers}>{(providers) => <>
+        <p>{message(providers().length === 0 ? 'problems.providers.empty' : 'problems.providers.candidates')}</p>
+        <For each={providers()}>{(provider) => <SharedButton density="panel"
+          disabled={install()?.phase === 'planning' || install()?.phase === 'applying'}
+          onClick={() => {
+            const lookup = providerLookup()
+            if (!lookup?.current()) return
+            setProviderLookup(undefined)
+            void planInstall(provider.pack, provider.version)
+          }}>{message('problems.providers.review', provider)}</SharedButton>}</For>
+      </>}</Show>
+      <SharedButton density="panel" onClick={() => {
+        providerController?.abort(); setProviderLookup(undefined)
+      }}>{message('problems.importedPacks.cancel')}</SharedButton>
+    </div>
+  </Show>
 
   return (
     <section ref={panel} class="rail-section" aria-label={message('shell.panel.problems.title')} tabIndex={-1} data-testid="problems-panel" data-native-text-scope>
@@ -547,8 +624,12 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           { key: 'run', title: message('problems.group.run'), open: false },
         ]}
         blocks={allBlocks()} fixAll={fixAll()}
-        groupDetails={(group) => <Show when={group.key === 'packs' && install()?.managed && install()?.pack === undefined}>{installationDetails()}</Show>}
-        details={(block) => <>{diagnosticDetails(block)}{conversionDetails(block)}<Show when={install()?.managed && block.key === `pack:${install()?.pack}`}>{installationDetails()}</Show></>}
+        groupDetails={(group) => <Show when={group.key === 'packs'}>
+          <Show when={unresolvedTypes().length > 0}><div class="dinkster-problem-details"><p>{message(projectBackend()
+            ? 'problems.providers.hint' : 'problems.importedPacks.hint')}</p></div></Show>
+          <Show when={install()?.managed && install()?.pack === undefined}>{installationDetails()}</Show>
+        </Show>}
+        details={(block) => <>{diagnosticDetails(block)}{conversionDetails(block)}{providerDetails(block)}<Show when={install()?.managed && block.key === `pack:${install()?.pack}`}>{installationDetails()}</Show></>}
         reveal={reveal()} onReveal={() => props.app.problemReveal.set(undefined)}
         onActivate={(block) => {
           const group = groups().find((candidate) => candidate.key === block.key)
@@ -575,6 +656,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             if (Array.isArray(ids)) for (const id of ids) if (typeof id === 'string') void props.app.saveWorkflow(id)
             return
           }
+          if (action === 'find-providers') { void lookupProviders(line.key); return }
           if (action === 'plan-pack') { void planInstall(line.key); return }
           if (action === 'check-project-needs') { void props.app.projectNeeds.retryProjectNeeds(line.key); return }
           const group = groups().find((candidate) => candidate.key === block.key)

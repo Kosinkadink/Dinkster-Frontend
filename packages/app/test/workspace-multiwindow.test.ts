@@ -1129,6 +1129,8 @@ describe("AppState multi-window workspace", () => {
       packs: [],
       extra: [],
       unknown: [],
+      nodeNeeds: [{ node: "X", pack: "film-tools", status: "available", reasons: [] }],
+      unreadable: [],
       installed: [{ pack: "film-tools", version: "2.1" }],
     });
     await app.openDocument(
