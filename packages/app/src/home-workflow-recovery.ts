@@ -129,7 +129,10 @@ export class HomeWorkflowRecovery {
         }
       }
     }
-    return this.heads.length === 0 ? undefined : { v: 1, active, tabs }
+    // A fresh authority must acknowledge saves after the retained ownership
+    // revisions, or persistence would prefer an older saved-document digest.
+    const workspaceRevision = tabs.reduce((revision, tab) => Math.max(revision, tab.savedWorkflowRevision ?? 0), 0)
+    return this.heads.length === 0 ? undefined : { v: 1, active, tabs, workspaceRevision }
   }
 
   /** Journal before submitting; a departing or crashed page leaves a replayable source. */
