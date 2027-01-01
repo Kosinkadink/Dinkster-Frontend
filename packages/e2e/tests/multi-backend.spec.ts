@@ -163,8 +163,12 @@ test('frozen views route outputs through the run backend, surviving removal', as
   expect(await image.evaluate((element) => ({
     width: (element as HTMLImageElement).naturalWidth, height: (element as HTMLImageElement).naturalHeight,
   }))).toEqual({ width: 64, height: 64 })
-  for (const href of renditionUrls) {
-    const url = new URL(href)
+  // Retained history also loads thumbnails for earlier jobs on each connection.
+  // Select this job without filtering the origin so a reroute still fails.
+  const runRenditions = renditionUrls.map(href => new URL(href))
+    .filter(url => url.searchParams.get('jobId') === run.prompt)
+  expect(runRenditions.length).toBeGreaterThan(0)
+  for (const url of runRenditions) {
     expect(url.origin).toBe(secondBackend)
     expect(url.searchParams.get('jobId')).toBe(run.prompt)
     expect(['n0', 'n1']).toContain(url.searchParams.get('nodeId'))
