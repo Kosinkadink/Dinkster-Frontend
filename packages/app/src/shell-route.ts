@@ -20,6 +20,7 @@ import {
   fetchSupervisorStatusResponse,
   probeOriginHead,
   requestFailure,
+  supervisorApi,
   type SupervisorProbe,
   type SupervisorProgress,
   type SupervisorStatus,
@@ -594,8 +595,29 @@ export async function readInstallationFrontends(): Promise<
 export async function readProjectInstallation(
   project: string,
 ): Promise<ProjectInstallation | undefined> {
-  const { root, installationId } = await fetchSupervisorProjectInstallation(project);
-  if (root === null) return undefined;
+  const { root, installationId, preferredEnvironmentId } = await fetchSupervisorProjectInstallation(project);
+  if (root === null) {
+    // A missing remembered installation is not permission to run somewhere else.
+    if (preferredEnvironmentId !== null) return undefined;
+    const { data } = await fetchSupervisorInstallations<{
+      installations: readonly { root: string; installationId?: string; name?: string }[];
+    }>();
+    if (data?.installations.length !== 1) return undefined;
+    const row = data.installations[0]!;
+    try {
+      const facts = await supervisorApi("").installations.facts<{
+        environmentId?: string;
+        current?: number | null;
+        host?: { kind: string };
+      }>(row.root);
+      if (!facts.environmentId || facts.current == null ||
+        (facts.host?.kind !== "local" && facts.host?.kind !== "wsl")) return undefined;
+      // This is a session choice, never a write to the project's remembered preference.
+      return { ...row, engine: "main" };
+    } catch {
+      return undefined;
+    }
+  }
   if (typeof root !== "string" || !root)
     throw new Error("Malformed project installation");
   return {

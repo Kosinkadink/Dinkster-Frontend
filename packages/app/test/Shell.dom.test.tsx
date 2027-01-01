@@ -168,6 +168,35 @@ describe("the one app shell", () => {
     document.body.replaceChildren();
   });
 
+  it("uses the only local installation after setup without remembering or replacing a refused target", async () => {
+    let ready = false;
+    const view = mount(
+      { role: "home", state: "stopped" },
+      new Map([
+        ["/supervisor/projects/film/installation", async () =>
+          Response.json({ root: null, preferredEnvironmentId: null })],
+        ["/supervisor/installations", async () => Response.json({
+          installations: ready ? [{ root: "/same", frontend: installations["/same"] }] : [],
+        })],
+        ["/supervisor/installations/facts?root=%2Fsame", async () => Response.json({
+          environmentId: "local-environment", host: { kind: "local" }, current: 1,
+        })],
+      ]),
+    );
+    view.shell.openProject("film");
+    await vi.waitFor(() => expect(view.editors).toEqual(["film"]));
+    expect(view.shell.runTarget!.expectedEnvironmentId()).toBeUndefined();
+    ready = true;
+    view.become({ state: "ready", open: { root: "/same", engine: "main" } });
+    await vi.waitFor(() => expect(view.shell.runTarget!.expectedEnvironmentId()).toBe("local-environment"), { timeout: 4000 });
+    expect(view.editors).toEqual(["film"]);
+    expect(view.recorded).toEqual(["film"]);
+    view.shell.runTarget!.clear();
+    window.dispatchEvent(new Event("focus"));
+    expect(view.shell.runTarget!.expectedEnvironmentId()).toBeUndefined();
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  });
+
   it("preserves the mounted editor when another client changes installation", async () => {
     let replacementReady = false;
     const reads = new Map([

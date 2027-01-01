@@ -45,6 +45,7 @@ import {
   readInstallationFrontends,
   readProjectInstallation,
   sameInstallation,
+  subscribeSupervisorStatus,
   urlForView,
   viewFromUrl,
   type HomeStatus,
@@ -235,6 +236,10 @@ export function Shell(props: {
   const [editorProject, setEditorProject] = createSignal<string>();
   const [editorProjectName, setEditorProjectName] = createSignal<string>();
   const [expectedEnvironmentId, setExpectedEnvironmentId] = createSignal<string>();
+  const [unresolvedProject, setUnresolvedProject] = createSignal<string>();
+  const [readyInstallation, setReadyInstallation] = createSignal<ProjectInstallation>(undefined, {
+    equals: (a, b) => a === b || sameInstallation(a, b),
+  });
   const captureRunTarget = async (installation: ShellInstallation | undefined): Promise<void> => {
     const selectionAttempt = attempt;
     setExpectedEnvironmentId(undefined);
@@ -557,6 +562,7 @@ export function Shell(props: {
         })
       : message("shell.opening.here");
     setOpening({ projectId, line });
+    setUnresolvedProject(installation === undefined ? projectId : undefined);
     let initialProjectName = projectName;
     try {
       const waitedBefore = await waitLibraryPause(run);
@@ -798,7 +804,10 @@ export function Shell(props: {
           tone: "info",
         });
     },
-    runTarget: { expectedEnvironmentId, clear: () => setExpectedEnvironmentId(undefined) },
+    runTarget: { expectedEnvironmentId, clear: () => {
+      setUnresolvedProject(undefined);
+      setExpectedEnvironmentId(undefined);
+    } },
     openProject: (projectId, installation, projectName, workflowId) =>
       void open(projectId, installation, projectName, workflowId),
     returnToEditor: () => {
@@ -878,6 +887,30 @@ export function Shell(props: {
       { defer: true },
     ),
   );
+
+  // Setup may finish after a portable editor has mounted. Capture its target
+  // without replacing that editor or losing its unsaved work.
+  const stopRunTargetStatus = subscribeSupervisorStatus("", (snapshot) => {
+    setReadyInstallation(snapshot.home?.state === "ready" ? snapshot.home.open : undefined);
+  }, { passive: true });
+  onCleanup(stopRunTargetStatus);
+  createEffect(() => {
+    const projectId = unresolvedProject();
+    const ready = readyInstallation();
+    if (!projectId || projectId !== editorProject() || !ready || opening() || expectedEnvironmentId()) return;
+    const run = attempt;
+    void readProjectInstallation(projectId).then(async (installation) => {
+      if (!alive || run !== attempt || unresolvedProject() !== projectId ||
+        expectedEnvironmentId() !== undefined || !sameInstallation(readyInstallation(), ready) ||
+        !sameInstallation(installation, ready)) return;
+      await captureRunTarget(installation);
+      if (run === attempt && unresolvedProject() === projectId && expectedEnvironmentId()) {
+        openInstallation = installation;
+        editorInstallation = installation;
+        setUnresolvedProject(undefined);
+      }
+    }).catch(() => undefined);
+  });
 
   onMount(() => {
     window.addEventListener("popstate", follow);
