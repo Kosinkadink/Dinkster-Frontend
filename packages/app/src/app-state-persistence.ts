@@ -1,6 +1,7 @@
 import type { AppFailure, SchemaFailureReason } from "./request-failure.js"
 import { emptyGates, t, type ComfyTranslation, loadDocument, isPortEndpoint, type ConnectionId, type GateState, type Signal, type WorkflowDocument } from "@dinkster/core"
 import type { FileFacts } from "./file-facts.js"
+import { RequestFailure, supervisorApi } from "@dinkster/client"
 import type { DinksterConnection, LookupClient, ConnectionStatus, LibraryProject, ProjectNeeds, PackInstallPlan, CompatSkip, PackInferenceUnavailable, RefreshableScopedClient, ReplacementProblem, SchemaRegistry, SupervisorProgress, SupervisorStatus, WorkerInfo } from "@dinkster/client"
 import { MAX_SCALE, MIN_SCALE } from "@dinkster/canvas"
 import pkg from "../package.json"
@@ -288,7 +289,7 @@ export interface PersistedTabs {
   }[];
 }
 
-function parsePersistedTabs(raw: string | null): PersistedTabs | undefined {
+export function parsePersistedTabs(raw: string | null): PersistedTabs | undefined {
   try {
     if (!raw) return undefined;
     const parsed = parsePersistenceJson(raw) as Partial<PersistedTabs>;
@@ -690,7 +691,37 @@ export function loadPersistedTabStates(
 export async function projectUnsavedWorkflowCount(
   projectId: string,
   personId: string,
+  projectUid?: string,
 ): Promise<number> {
+  if (projectUid) {
+    try {
+      const { HomeWorkflowRecovery } = await import('./home-workflow-recovery.js');
+      let after: string | undefined;
+      const seen = new Set<string>();
+      let count = 0;
+      do {
+        const page = await supervisorApi('').home.listRecovery(projectId, { personId, projectUid }, after);
+        for (const slot of page.slots) {
+          const key = (base: string) => scopedStorageKey(base, { projectId, personId, bindingId: slot.bindingId }, 0);
+          const storage = await peekRecoveryStorage(key(TABS_KEY));
+          const local = loadPersistedTabStates(key, storage);
+          const localTabs = mergePersistedTabs(local.states, local.documentCandidates);
+          const recovery = new HomeWorkflowRecovery(projectId, slot);
+          try {
+            const restored = await recovery.restore(storage?.getItem(`${key(TABS_KEY)}.homeJournal`) ?? null,
+              localTabs && persistenceJson(localTabs));
+            if (restored) count += unsavedWorkflowCount({ states: [restored], candidates: [], documentCandidates: [] });
+          } finally { recovery.dispose(); }
+        }
+        if (page.next === null) return count;
+        if (seen.has(page.next)) throw new Error('Workflow recovery pagination did not advance');
+        seen.add(page.next);
+        after = page.next;
+      } while (true);
+    } catch (error) {
+      if (!(error instanceof RequestFailure) || (error.status !== 403 && error.status !== 404)) throw error;
+    }
+  }
   const counts = await Promise.all(projectJournalSlots(projectId).map(async (slot) => {
     const key = (base: string) => scopedStorageKey(base, { projectId, personId }, slot);
     const storage = await peekRecoveryStorage(key(TABS_KEY));

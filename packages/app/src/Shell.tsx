@@ -122,6 +122,7 @@ export interface ShellNavigation {
   }): void;
   returnToEditor(): void;
   cancelOpening(): void;
+  registerNavigationGuard?(guard: (crossOrigin: boolean) => Promise<void>): () => void;
 }
 
 export type ProjectsPageComponent = (props: {
@@ -286,6 +287,7 @@ export function Shell(props: {
   let heldHost!: HTMLDivElement;
   let coverElement!: HTMLDivElement;
   let disposeEditor: (() => void) | undefined;
+  let navigationGuard: ((crossOrigin: boolean) => Promise<void>) | undefined;
   let openInstallation: ProjectInstallation | undefined = props.home.open;
   let home: HomeStatus | undefined =
     view().kind === "editor" ? props.home : undefined;
@@ -400,6 +402,8 @@ export function Shell(props: {
     await mounting.catch(() => undefined);
     if (run !== attempt) return;
     mounting = (async () => {
+      await navigationGuard?.(false);
+      if (run !== attempt) return;
       disposeEditor?.();
       disposeEditor = undefined;
       setEditorProject(undefined);
@@ -540,6 +544,8 @@ export function Shell(props: {
     push({ kind: "projects", newProject: false });
     if (!pageShown() || !pageOpaque()) await fadePage(true);
     try {
+      await navigationGuard?.(true);
+      if (run !== attempt) return;
       await openInstallationEngine(installation, run);
       let destination: URL | undefined;
       while (run === attempt) {
@@ -570,6 +576,8 @@ export function Shell(props: {
       if (run !== attempt || destination === undefined) return;
       await cover(true);
       if (run !== attempt) return void cover(false);
+      await navigationGuard?.(true);
+      if (run !== attempt) return void cover(false);
       const target = urlForView(new URL(location.href), {
         kind: "editor",
         projectId,
@@ -578,7 +586,10 @@ export function Shell(props: {
       recordOpened(projectId);
       (props.navigate ?? ((url) => location.assign(url)))(target.href);
     } catch (error) {
-      if (run === attempt) setOpening(failedOpening(base, installation, error));
+      if (run === attempt) {
+        void cover(false);
+        setOpening(failedOpening(base, installation, error));
+      }
     }
   };
 
@@ -606,6 +617,8 @@ export function Shell(props: {
     let initialProjectName = projectName;
     let projectUid: string | undefined;
     try {
+      if (replacing || starting) await navigationGuard?.(false);
+      if (run !== attempt) return;
       const waitedBefore = await waitLibraryPause(run);
       if (run !== attempt) return;
       if (waitedBefore === "moving") {
@@ -644,8 +657,10 @@ export function Shell(props: {
         }
       }
     } catch (error) {
-      if (run === attempt && installation !== undefined)
-        setOpening(failedOpening({ projectId, line }, installation, error));
+      if (run === attempt)
+        setOpening(installation !== undefined
+          ? failedOpening({ projectId, line }, installation, error)
+          : { projectId, line, ...openingProblem(error), failed: message("shell.opening.editorFailed") });
       return;
     }
     if (run !== attempt) return;
@@ -806,9 +821,15 @@ export function Shell(props: {
     const run = ++attempt;
     setOpening(undefined);
     if (sharedFrontend !== undefined && sharedFrontend.origin !== location.origin) {
-      void cover(true).then(() => {
+      void Promise.resolve().then(() => navigationGuard?.(true)).then(() => cover(true)).then(() => navigationGuard?.(true)).then(() => {
         if (run === attempt)
           (props.navigate ?? ((url) => location.assign(url)))(urlForView(new URL(location.href), next, sharedFrontend).href);
+      }).catch(error => {
+        if (run === attempt) {
+          void cover(false);
+          setOpening({ projectId: editorProject() ?? activeProjectId(),
+            line: message("shell.opening.here"), ...openingProblem(error), failed: message("shell.opening.editorFailed") });
+        }
       });
       return;
     }
@@ -819,6 +840,10 @@ export function Shell(props: {
   };
 
   const navigation: ShellNavigation = {
+    registerNavigationGuard: guard => {
+      navigationGuard = guard;
+      return () => { if (navigationGuard === guard) navigationGuard = undefined; };
+    },
     session,
     recovery,
     view,

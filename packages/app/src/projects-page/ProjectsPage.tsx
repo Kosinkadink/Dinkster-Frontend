@@ -150,6 +150,7 @@ import {
   watchData,
 } from "../data-invalidation.js";
 import {
+  engineProjectRead,
   engineProjectsRead,
   engineProvisionalNodesRead,
   engineSchemasRead,
@@ -350,7 +351,7 @@ export function processSource(
         await Promise.all(
           projects.map(async (id) => [
             id,
-            await projectUnsavedWorkflowCount(id, person.principalId),
+            await projectUnsavedWorkflowCount(id, person.principalId, (await engineProjectRead(connection, id)()).uid),
           ] as const),
         ),
       );

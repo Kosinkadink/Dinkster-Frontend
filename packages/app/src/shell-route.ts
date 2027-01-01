@@ -23,7 +23,7 @@ import {
   type SupervisorStatus,
 } from "@dinkster/client";
 import { createSignal, type Accessor } from "solid-js";
-import { PROJECT_URL_PARAM, validProjectId } from "./projects.js";
+import { PROJECT_URL_PARAM, RECOVERY_SLOT_PARAM, RECOVERY_SOURCE_PARAM, validProjectId, workflowRecoverySource } from "./projects.js";
 
 declare const __DINKSTER_BUILD__: string | undefined;
 
@@ -561,10 +561,12 @@ export function urlForView(
 ): URL {
   const url = new URL(destination?.href ?? current.href);
   if (destination !== undefined) {
-    for (const key of ["dinksterWindow", "dinksterWindowKind"]) {
+    for (const key of ["dinksterWindow", "dinksterWindowKind", RECOVERY_SLOT_PARAM, RECOVERY_SOURCE_PARAM]) {
       const value = current.searchParams.get(key);
       if (value !== null) url.searchParams.set(key, value);
     }
+    const source = workflowRecoverySource();
+    if (source !== undefined) url.searchParams.set(RECOVERY_SOURCE_PARAM, source);
   }
   url.searchParams.delete(PROJECT_URL_PARAM);
   url.searchParams.delete("dinksterWorkflow");
