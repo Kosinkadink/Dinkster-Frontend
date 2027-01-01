@@ -253,8 +253,10 @@ export function Shell(props: {
     readonly reason: string;
     readonly reopen?: () => void;
   }>();
-  const [readyInstallation, setReadyInstallation] = createSignal<ProjectInstallation | undefined>(undefined, {
-    equals: (a, b) => a === b || sameInstallation(a, b),
+  const [readySelection, setReadySelection] = createSignal<Pick<HomeStatus, "open" | "selectionEpoch"> | undefined>(undefined, {
+    // Reopening the same installation can select a different editor.
+    equals: (a, b) => a === b || (a !== undefined && b !== undefined &&
+      a.selectionEpoch === b.selectionEpoch && sameInstallation(a.open, b.open)),
   });
   const captureRunTarget = async (
     installation: ShellInstallation | undefined,
@@ -930,19 +932,20 @@ export function Shell(props: {
   // Setup may finish after a portable editor has mounted. Capture its target
   // without replacing that editor or losing its unsaved work.
   const stopRunTargetStatus = subscribeSupervisorStatus("", (snapshot) => {
-    setReadyInstallation(snapshot.home?.state === "ready" ? snapshot.home.open : undefined);
+    setReadySelection(snapshot.home?.state === "ready" ? snapshot.home : undefined);
   }, { passive: true });
   onCleanup(stopRunTargetStatus);
   createEffect(() => {
     const projectId = unresolvedProject();
-    const ready = readyInstallation();
+    const selection = readySelection();
+    const ready = selection?.open;
     setEditorChange(undefined);
     if (!projectId || projectId !== editorProject() || !editorProjectUid || !ready || opening() || expectedEnvironmentId()) return;
     const run = attempt;
     let active = true;
     onCleanup(() => { active = false; });
     const current = () => active && alive && run === attempt && unresolvedProject() === projectId &&
-      expectedEnvironmentId() === undefined && sameInstallation(readyInstallation(), ready);
+      expectedEnvironmentId() === undefined && readySelection() === selection;
     void readProjectInstallation(projectId, editorProjectUid).then(async (installation) => {
       if (!current() || !sameInstallation(installation, ready)) return;
       const frontend = (await recovery.read(readInstallationFrontends)).get(ready.root);

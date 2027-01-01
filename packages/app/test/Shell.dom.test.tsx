@@ -236,8 +236,9 @@ describe("the one app shell", () => {
     expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
   });
 
-  it.each(["refused", "ready-changed", "project-changed"] as const)("discards automatic run authority when %s while its read is pending", async (change) => {
+  it.each(["refused", "ready-changed", "project-changed", "epoch-changed"] as const)("discards automatic run authority when %s while its read is pending", async (change) => {
     let ready = false;
+    let epochChanged = false;
     let factsReads = 0;
     let choiceReads = 0;
     let release!: () => void;
@@ -252,7 +253,9 @@ describe("the one app shell", () => {
         } });
       }],
       ["/supervisor/installations", async () => Response.json({
-        installations: ready ? [{ root: "/same", frontend: installations["/same"] }] : [],
+        installations: ready ? [{ root: "/same", frontend: epochChanged
+          ? { ...installations["/same"], build: "new-editor-build" }
+          : installations["/same"] }] : [],
       })],
       ["/supervisor/installations/facts?root=%2Fsame", async () => {
         if (++factsReads === 2) await barrier;
@@ -265,7 +268,7 @@ describe("the one app shell", () => {
     const retained = view.root.querySelector("main")!;
     retained.textContent = "unsaved library A work";
     ready = true;
-    view.become({ state: "ready", open: { root: "/same", engine: "main" } });
+    view.become({ state: "ready", selectionEpoch: 1, open: { root: "/same", engine: "main" } });
     await requestSupervisorSnapshot("", undefined, true);
     if (change === "project-changed") {
       await vi.waitFor(() => expect(choiceReads).toBeGreaterThan(1));
@@ -273,13 +276,20 @@ describe("the one app shell", () => {
       await vi.waitFor(() => expect(factsReads).toBe(2));
       if (change === "refused") view.shell.runTarget!.clear();
       else {
-        view.become({ state: "ready", open: { root: "/other-developed", engine: "main" } });
+        epochChanged = change === "epoch-changed";
+        view.become({ state: "ready", selectionEpoch: 2, open: {
+          root: epochChanged ? "/same" : "/other-developed", engine: "main",
+        } });
         await requestSupervisorSnapshot("", undefined, true);
       }
     }
     release();
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     expect(view.shell.runTarget!.expectedEnvironmentId()).toBeUndefined();
+    if (epochChanged) {
+      await vi.waitFor(() => expect(view.shell.runTarget!.editorChange?.()?.reopen).toBeTypeOf("function"));
+      expect(view.navigated).toEqual([]);
+    }
     expect(view.root.querySelector("main")).toBe(retained);
     expect(retained.textContent).toBe("unsaved library A work");
     expect(view.opened).toEqual([]);
