@@ -1,5 +1,6 @@
 import { expect, test } from '../visual.js'
 import { evidencePath } from './evidence-output.js'
+import { mockEmptyHistory } from './fixtures.js'
 
 test('library pause wait notices keep existing content in place, surface bounded and disconnected-write errors, and resume automatically', async ({ page }) => {
   const root = '/installs/Nightly'
@@ -39,7 +40,8 @@ test('library pause wait notices keep existing content in place, surface bounded
     }
     if (url.pathname.endsWith('/usage')) return route.fulfill({ json: { projects: 2 } })
     if (url.pathname.endsWith('/space')) return route.fulfill({ json: { space: { allocatedBytes: 1024 * 1024 * 640 } } })
-    return route.fulfill({ json: { activeJob: null } })
+    if (url.pathname === '/supervisor/setup/active') return route.fulfill({ json: { activeJob: null } })
+    return route.fulfill({ status: 404, json: { error: 'not-found' } })
   })
   await page.route('**/api/**', async (route) => {
     const reqUrl = new URL(route.request().url())
@@ -138,6 +140,7 @@ test('library pause wait notices keep existing content in place, surface bounded
   })
   await page.route('**/memory/**', (route) => route.fulfill({ json: {} }))
   await page.routeWebSocket('**/api/events?*', () => {})
+  await mockEmptyHistory(page)
 
   // 1. Projects page: menu interaction check + opening during library upgrade wait (zero layout shift).
   await page.goto('/')

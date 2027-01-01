@@ -23,6 +23,14 @@ export function mockOutputImages(page: Page, respond: (route: Route, digest: str
   })
 }
 
+/** Isolated fixtures have no retained jobs, but still echo the requested scope. */
+export function mockEmptyHistory(page: Page) {
+  return page.route(url => url.pathname === '/api/history', route => {
+    const params = new URL(route.request().url()).searchParams
+    return route.fulfill({ json: { records: [], project: params.get('project'), workflowLineage: params.get('workflowLineage') } })
+  })
+}
+
 export async function mockProjectPacks(page: Page, packs: readonly string[] = []): Promise<void> {
   const project = {
     id: 'default', uid: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', name: 'Default',
