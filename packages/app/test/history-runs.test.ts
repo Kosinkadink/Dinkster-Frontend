@@ -200,6 +200,28 @@ describe('groupNoOpHistoryRuns', () => {
 })
 
 describe('runsSource', () => {
+  it('keeps workflow history paging scoped across clients and tab changes', async () => {
+    const { backend } = await nativeSetup()
+    let lineage = 'saved-lineage'
+    const source = runsSource(app, () => lineage)
+    const list = vi.spyOn(backend.connection, 'listHistory').mockImplementation(async req => ({
+      records: [run({ runId: req.workflowLineage!, clientId: 'earlier-browser' })], cursor: 'next',
+    }))
+    const identity = source.readIdentity!().key
+    const first = await source.page({ query: '', limit: 2 })
+    expect(first.items.map(entry => entry.id)).toEqual(['saved-lineage'])
+    expect(list.mock.calls[0]![0]).toMatchObject({ scope: LIBRARY_SCOPE, project: 'default', workflowLineage: 'saved-lineage', limit: 2 })
+    expect(list.mock.calls[0]![0]).not.toHaveProperty('clientId')
+    await source.page({ query: '', limit: 2, cursor: first.cursor! })
+    await source.page({ query: 'failed', limit: 2 })
+    expect(list.mock.calls.slice(1).every(([req]) => req.workflowLineage === 'saved-lineage' && req.project === 'default')).toBe(true)
+    lineage = 'unrelated-lineage'
+    expect(source.readIdentity!().key).not.toBe(identity)
+    await expect(source.page({ query: '', limit: 2, cursor: first.cursor! })).rejects.toThrow('continuation')
+    const other = await source.page({ query: '', limit: 2 })
+    expect(other.items.map(entry => entry.id)).toEqual(['unrelated-lineage'])
+  })
+
   it('shows state and compact time without ids or seconds in durable and live runs', async () => {
     const { backend } = await nativeSetup()
     const today = new Date(2026, 10, 27, 16, 47, 17)

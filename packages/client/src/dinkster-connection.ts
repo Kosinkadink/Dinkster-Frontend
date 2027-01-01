@@ -4007,6 +4007,8 @@ export class DinksterConnection {
   listHistory(req: {
     readonly scope: string;
     readonly clientId?: string;
+    readonly project?: string;
+    readonly workflowLineage?: string;
     readonly sourceDocument?: string;
     readonly state?: string;
     readonly limit?: number;
