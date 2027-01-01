@@ -3285,7 +3285,10 @@ function compileImpl(
     for (const input of fn.elab.inputs) {
       const id = input.spec.id
       if (!input.spec.optional || id === contract.countPort || contract.elementPorts?.includes(id) || contract.statePorts?.includes(id)) continue
-      const value = regionInputs.get(fn.runtimeId)?.get(id) ?? fn.inputs[id]
+      // Promoted widget defaults are sent in pass 3; they already supply this port.
+      const fallback = input.spec.widget && sentWhenUnset(sentSpecOf(input.spec, input.hiddenByScope))
+      const staged = regionInputs.get(fn.runtimeId)?.get(id) ?? fn.inputs[id]
+      const value = staged === undefined ? fallback : staged
       const link = value === undefined ? undefined : asDinksterLink(value as Json)
       if (value === undefined || (link?.node === DINKSTER_REGION_PSEUDO_NODE && parent && omittedRegionInputs.get(parent.runtimeId)?.has(link.output))) {
         omitted.add(input.address.port)
