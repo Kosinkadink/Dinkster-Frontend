@@ -3,11 +3,12 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { asNodeId, type NodeData, type NodeSchema } from '@dinkster/core'
+import { asConnectionId, asNodeId, boundaryOf, type NodeData, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import * as core from '@dinkster/core'
 import { AppState, type Tab } from '../src/app-state.js'
 import { inactiveSceneNodesFor } from '../src/CanvasHost.js'
 import { historicalRegistry } from './historical-schemas.js'
+import { selectionExecutionScopes } from '../src/selection-execution-scopes.js'
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
@@ -49,6 +50,54 @@ beforeEach(async () => {
 })
 
 describe('directed partial-execution scopes', () => {
+  it('names the missing upstream Repeat input without blaming unrelated unavailable nodes', () => {
+    const type = { kind: 'concrete', name: 'FLOAT' } as const
+    const schemas = new Map<string, NodeSchema>([
+      ['Body', { type: 'Body', displayName: 'Body', category: 'test', source: 'v3', isOutputNode: false, body: [
+        { kind: 'input', id: 'in_value', displayName: 'Value', type, optional: false },
+        { kind: 'output', id: 'out_value', displayName: 'Result', type },
+      ] }],
+      ['Compare', { type: 'Compare', displayName: 'Compare', category: 'test', source: 'v3', isOutputNode: true, body: [
+        { kind: 'input', id: 'in_result', displayName: 'Result', type, optional: false },
+      ] }],
+    ])
+    const document = {
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'partial-repeat', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 3, nets: {}, reroutes: {}, nodes: {
+          raw_repeat: { id: 'raw_repeat', title: 'Repeat refinement', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times', outputRoles: { result: { kind: 'last' } } } },
+          raw_compare: { id: 'raw_compare', type: 'Compare', values: {} },
+          raw_unknown: { id: 'raw_unknown', type: 'UnavailableDistractor', values: {} },
+        }, links: { result: { id: 'result', from: { node: 'raw_repeat', port: 'result' }, to: { node: 'raw_compare', port: 'in_result' } } } },
+        body: { id: 'body', name: 'Refinement', nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
+          nodes: { inner: { id: 'inner', type: 'Body', values: {} } },
+          boundary: boundaryOf(
+            [{ id: 'raw_negative' as never, displayName: 'Negative', binds: { kind: 'port', node: 'inner' as never, port: 'in_value' as never } }],
+            [{ id: 'result' as never, displayName: 'Result', binds: { kind: 'port', node: 'inner' as never, port: 'out_value' as never } }],
+          ),
+        },
+      }, view: { graphs: {} },
+    } as unknown as WorkflowDocument
+    const input = { document, schemas, virtualSchemas: new Map(), typeDisplayNames: new Map(),
+      typeAcceptance: undefined, revision: 1, connection: asConnectionId('test'), schemaHash: 'test',
+      graphFeatures: ['regions', 'typedLiteral'], nodeIds: ['raw_compare'], locale: 'en', heldFacts: false,
+    }
+    const scopes = selectionExecutionScopes(input)!
+    expect(scopes.upTo).toBeUndefined()
+    expect(scopes.fromOnwards).toBeUndefined()
+    expect(scopes.upToReason).toBe('Repeat refinement / Negative: This row of the repeating frame has no input.')
+    expect(scopes.fromOnwardsReason).toBe(scopes.upToReason)
+    const root = document.graphs[document.root]!
+    const repeat = root.nodes['raw_repeat']!
+    const repaired = selectionExecutionScopes({ ...input, document: { ...document, graphs: { ...document.graphs,
+      [document.root]: { ...root, nodes: { ...root.nodes, raw_repeat: { ...repeat, values: { ...repeat.values, raw_negative: 1 } } } },
+    } } })!
+    expect(repaired.upTo).toBeDefined()
+    expect(repaired.fromOnwards).toBeDefined()
+    expect(repaired.upToReason).toBeUndefined()
+    expect(repaired.fromOnwardsReason).toBeUndefined()
+  })
+
   it('reuses a lazy-selector closure after a move but recomputes it when the branch changes', async () => {
     app.registerSchemas([{
       type: 'LazySelector', displayName: 'Lazy selector', category: 'test', source: 'v3', isOutputNode: true,
