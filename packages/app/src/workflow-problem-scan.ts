@@ -53,28 +53,13 @@ export interface WorkflowProblems {
   readonly defaultNumbers?: readonly Diagnostic[]
 }
 
-export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<ActionViewHost, 'lookupAnswers' | 'fileFacts'>, keeps?: ProblemScanKeeps): WorkflowProblems {
-  const { document, schemas, numbersOnly = false } = input
-  const base = Object.assign((type: string) => schemas.get(type), {
-    forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
-    typeDisplayNames: input.typeDisplayNames,
-    typeAcceptance: () => input.typeAcceptance,
-  })
+/** Share derived schemas and occurrence data only within one document scan. */
+export function problemScanHost(document: WorkflowDocument, base: SchemaResolver): ActionViewHost {
   const resolve = documentResolver(document, base)
   const resolveNode = documentNodeResolver(document, base)
   const occurrences = new Map<string, ReturnType<typeof occurrenceDynamicView>>()
-  // Set when checking the node at hand read along a wire, and when it asked the host.
-  let outside = false
-  let asked = false
-  const noting = <Args extends unknown[], Result>(provider: ((...args: Args) => Result) | undefined) => provider === undefined ? undefined
-    : (...args: Args): Result => {
-        asked = true
-        return provider(...args)
-      }
-  const lookupAnswers = noting(reads.lookupAnswers)
-  const fileFacts = noting(reads.fileFacts)
   const topologies = new Map<string, ReturnType<typeof effectiveOccurrenceTopology>>()
-  const host: ActionViewHost = {
+  return {
     // One occurrence's wires serve every node looked at inside it.
     occurrenceTopologyFor: (_, path) => {
       const key = JSON.stringify(path)
@@ -86,9 +71,6 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
       }
       return topology
     },
-    ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
-    ...(fileFacts === undefined ? {} : { fileFacts }),
-    onOutsideRead: () => { outside = true },
     schemaResolverFor: () => resolve,
     schemaOf: (_, graph, node, path) => resolveNode(graph, node, path?.map(asNodeId)),
     occurrenceViewFor: (_, path) => {
@@ -100,6 +82,31 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
       }
       return occurrence
     },
+  }
+}
+
+export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<ActionViewHost, 'lookupAnswers' | 'fileFacts'>, keeps?: ProblemScanKeeps): WorkflowProblems {
+  const { document, schemas, numbersOnly = false } = input
+  const base = Object.assign((type: string) => schemas.get(type), {
+    forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
+    typeDisplayNames: input.typeDisplayNames,
+    typeAcceptance: () => input.typeAcceptance,
+  })
+  // Set when checking the node at hand read along a wire, and when it asked the host.
+  let outside = false
+  let asked = false
+  const noting = <Args extends unknown[], Result>(provider: ((...args: Args) => Result) | undefined) => provider === undefined ? undefined
+    : (...args: Args): Result => {
+        asked = true
+        return provider(...args)
+      }
+  const lookupAnswers = noting(reads.lookupAnswers)
+  const fileFacts = noting(reads.fileFacts)
+  const host: ActionViewHost = {
+    ...problemScanHost(document, base),
+    ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
+    ...(fileFacts === undefined ? {} : { fileFacts }),
+    onOutsideRead: () => { outside = true },
   }
   function *visit(graphId: string, instancePath: readonly string[], ancestors: ReadonlySet<string>): Generator<StepPlace> {
     if (ancestors.has(graphId)) return
@@ -142,7 +149,7 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
       const graph = document.graphs[place.graphId]!
       const node = graph.nodes[place.nodeId]!
       const seenThrough = (place.instancePath?.length ?? 0) > 0
-      const schema = resolveNode(place.graphId, node, (place.instancePath ?? []).map(asNodeId))
+      const schema = host.schemaOf(document, place.graphId, node, place.instancePath ?? [])
       const key = JSON.stringify(seenThrough ? [place.graphId, place.nodeId, place.instancePath] : [place.graphId, place.nodeId])
       const before = prior?.places.get(key)
       if (!touched.has(place.graphId)) {
@@ -185,7 +192,7 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
     get companions() {
       if (companions !== undefined) return companions
       companions = new Map()
-      const walker = occurrenceWalker(document, resolve)
+      const walker = occurrenceWalker(document, host.schemaResolverFor!(document))
       if (!numbersOnly) for (const place of places()) {
         const occurrence = JSON.stringify([place.graphId, place.instancePath ?? []])
         if (!companions.has(occurrence)) companions.set(occurrence, walker.sourcesOf({ graphId: place.graphId, instancePath: place.instancePath ?? [] }))

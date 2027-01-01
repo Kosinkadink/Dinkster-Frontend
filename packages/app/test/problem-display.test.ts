@@ -31,6 +31,7 @@ import { ExecutionStore } from '@dinkster/client'
 import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveNodeProblems, deriveProblemProjection,
   deriveProblemProjectionKept, executionProblemDiagnostics, groupNodeProblems, uniqueProblemDiagnostics, problemDisplay } from '../src/problem-display.js'
 import { problemBoxLines, problemWireRemoval } from '../src/problem-box.js'
+import { problemFields } from '../src/problem-fields.js'
 import '../src/locale.js'
 
 const schema: NodeSchema = {
@@ -493,6 +494,12 @@ describe('problemDisplay', () => {
         } }
         const first = { instancePath: [asNodeId('first')], node: asNodeId('work') }
         const nestedDiagnostic = { ...diagnostic!, anchor: { occurrence: first } }
+        const nestedGroups = groupNodeProblems([nestedDiagnostic], nested, 'g0', ['first'])
+        const fields = problemFields({ document: nested, schemas: new Map(schemas.map(s => [s.type, s])), groups: nestedGroups })
+        const shown = nestedGroups.flatMap(group => problemBoxLines(group.lines, [], () => '', undefined, {
+          document: nested, resolve, wireCounts: fields.get(group.key)!.wireCounts,
+        }))
+        expect(shown[0], scenario).toMatchObject({ actions: ['remove-wires'], wireCount: many ? 2 : 1 })
         const local = problemWireRemoval(nested, resolve, nestedDiagnostic)
         expect(local?.count, scenario).toBe(many ? 2 : 1)
         const localStore = new DocumentStore(nested, coreCommandRegistry([], resolve))

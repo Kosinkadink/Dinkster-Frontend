@@ -174,6 +174,7 @@ export function problemBoxLines(
   rowName: (row: string) => string,
   display: (problem: NodeProblemLine) => string | MessageParts = (problem) => problem.diagnostic.message,
   wires?: { readonly document: WorkflowDocument; readonly resolve: SchemaResolver; readonly occurrence?: Occurrence; readonly readOnly?: boolean;
+    readonly wireCounts?: ReadonlyMap<string, number>;
     readonly listRepairs?: ReadonlyMap<string, readonly ListInputRepair[]> },
 ): readonly (ProblemBoxLine & { readonly kind: NodeProblemKind; readonly problem: NodeProblemLine })[] {
   const order = new Map<string, number>()
@@ -202,8 +203,8 @@ export function problemBoxLines(
         const output = problem.row?.startsWith(outputRowKey('')) === true
         return messageName(output ? 'output' : 'input', text, row?.type)
       }
-      const removal = wires === undefined || wires.readOnly === true ? undefined : problemWireRemoval(wires.document, wires.resolve,
-        wires.occurrence === undefined ? diagnostic : { ...diagnostic, anchor: { ...diagnostic.anchor, occurrence: wires.occurrence } })
+      const wireCount = wires === undefined || wires.readOnly === true ? undefined : wires.wireCounts === undefined
+        ? problemWireRemoval(wires.document, wires.resolve, anchored)?.count : wires.wireCounts.get(key)
       const actions: readonly ProblemBoxAction[] = listInputDirection(diagnostic) !== undefined
         ? wires === undefined || wires.readOnly === true ? [] : wires.listRepairs === undefined
           ? listInputActions(wires.document, wires.resolve, anchored) : wires.listRepairs.get(key) ?? []
@@ -236,8 +237,8 @@ export function problemBoxLines(
         ...(problem.row === undefined ? {} : { row: problem.row }),
         rowName: input,
         message: display(problem),
-        actions: removal === undefined ? actions : ['remove-wires'],
-        ...(removal === undefined ? {} : { wireCount: removal.count }),
+        actions: wireCount === undefined ? actions : ['remove-wires'],
+        ...(wireCount === undefined ? {} : { wireCount }),
         ...(listNames === undefined ? {} : { listNames }),
         problem,
       }
@@ -255,8 +256,8 @@ export function problemBoxLines(
         message: Array.isArray(nodeMessageParts) ? (nodeMessageParts as MessageParts).map((part) => isMessageName(part)
           && part.kind === 'input' && part.type === undefined && row?.type !== undefined && part.text === row.name ? { ...part, type: row.type } : part)
           : typeof nodeMessage === 'string' ? nodeMessage : display(problem),
-        actions: removal === undefined ? actions : ['remove-wires'],
-        ...(removal === undefined ? {} : { wireCount: removal.count }),
+        actions: wireCount === undefined ? actions : ['remove-wires'],
+        ...(wireCount === undefined ? {} : { wireCount }),
         ...(listNames === undefined ? {} : { listNames }),
         problem,
       }

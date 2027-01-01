@@ -2,7 +2,7 @@ import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, type MountSettings } from '@dinkster/client'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
-import { connectSharedSession, coreCommandRegistry, messagePlainText, resolveImportedNodePacks, storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject, builtInWidgetLooks } from '@dinkster/core'
+import { connectSharedSession, coreCommandRegistry, countWork, messagePlainText, planClipboardPaste, resolveImportedNodePacks, storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject, builtInWidgetLooks } from '@dinkster/core'
 import { pasteClipboardIntoTab } from '../src/clipboard-paste.js'
 import { AppState, restoreNavigation } from '../src/app-state.js'
 import { createActionHost } from '../src/button-presses.js'
@@ -1328,6 +1328,34 @@ describe('native open-time replacement', () => {
     expect(tab.store.doc.graphs.g0!.nodes.crop!.values).toEqual({ 'set_by.width': 180, 'set_by.height': 96 })
     expect(app.problems.get()).toEqual([])
     expect(app.problemFixes.diagnostics(tab)).toEqual([])
+  })
+
+  it('checks isolated placements and pastes without revisiting unrelated node interfaces', async () => {
+    loadSchemas(app)
+    const source = document()
+    const nodes = Object.fromEntries(Array.from({ length: 110 }, (_, i) => {
+      const id = `old${i}`
+      return [id, { id, type: 'Current', values: { amount: i } }]
+    }))
+    expect(await app.openDocument({ ...source, graphs: { g0: {
+      ...source.graphs.g0, nextOrdinal: 110, nodes, links: {},
+    } }, view: { graphs: {} } }, 'Large')).toEqual([])
+    // Count main-thread work only. Without Worker, asset readers also run inline.
+    vi.stubGlobal('Worker', class { postMessage() {} terminate() {} })
+    const tab = app.activeTab()!
+    const position = { x: 45, y: 70 }
+    const added = tab.store.predictedNodeId('g0')!
+    const placed = countWork(() => app.dispatchEditTo(tab, { command: 'node.add', params: {
+      graphId: 'g0', type: 'Current', position, values: { amount: 17 },
+    } }))
+    expect((await placed.result).ok).toBe(true)
+    expect(placed.counts.interfaceRequests).toBeLessThan(20)
+    const copy = serializeSelection(tab.store.doc, 'g0', { nodes: [added], reroutes: [] })!
+    const plan = planClipboardPaste(tab.store.doc, 'g0', copy, { x: 280, y: 50 })!
+    const pasted = countWork(() => app.dispatchEditTo(tab, plan.invocation))
+    expect((await pasted.result).ok).toBe(true)
+    expect(pasted.counts.interfaceRequests).toBeLessThan(20)
+    expect(tab.store.doc.graphs.g0!.nodes[plan.nodeIds[0]!]!.values.amount).toBe(17)
   })
 
   it('joins numeric corrections to a personal edit without correcting unrelated existing causes', async () => {
