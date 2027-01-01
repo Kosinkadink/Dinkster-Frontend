@@ -7,8 +7,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_SCALE, MIN_SCALE } from "@dinkster/canvas";
 import * as core from "@dinkster/core";
-import { AppState } from "../src/app-state.js";
+import { AppState, projectUnsavedWorkflowCount } from "../src/app-state.js";
 import { createAppState } from "../src/project-editor.js";
+import { HomeWorkflowRecovery } from "../src/home-workflow-recovery.js";
+import { initializeProjectScope } from "../src/projects.js";
 import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import { prepareWorkflowApp } from "./fixtures/workflow-app.js";
 import seedBasic from "../../core/fixtures/workflows/seed-basic.json";
@@ -47,6 +49,7 @@ const createEditableApp = (): AppState => {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  initializeProjectScope("default");
   g.localStorage = fakeStorage();
   g.localStorage.setItem(
     TABS_KEY,
@@ -74,6 +77,130 @@ afterEach(() => {
 const flush = (): void => void vi.advanceTimersByTime(500);
 
 describe("open-tab persistence", () => {
+  it("recovers concurrent Home drafts without stale overwrites or resurrection after an acknowledged close", async () => {
+    vi.useRealTimers();
+    const scope = { personId: "local", projectUid: "project-uid", slot: "primary" };
+    let current = { ...scope, bindingId: "library-binding", revision: null as string | null, draft: null as string | null };
+    let revision = 0;
+    let refuseWrites = false;
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as typeof scope & { bindingId?: string; expectedRevision?: string | null; draft?: string | null };
+      expect(init?.redirect).toBe("error");
+      expect(body.personId).toBe(scope.personId);
+      expect(body.projectUid).toBe(scope.projectUid);
+      if (String(input).endsWith("/list")) return Response.json({ personId: scope.personId,
+        projectUid: scope.projectUid, slots: current.draft === null ? [] : [current], next: null });
+      if (String(input).endsWith("/write")) {
+        if (refuseWrites) return Response.json({ error: "recovery-unavailable" }, { status: 503 });
+        if (body.expectedRevision !== current.revision) return Response.json({ error: "stale-recovery" }, { status: 409 });
+        expect(body.bindingId).toBe(current.bindingId);
+        current = { ...current, revision: String(++revision), draft: body.draft! };
+      }
+      return Response.json(current);
+    });
+    const clients: HomeWorkflowRecovery[] = [];
+    const open = async () => {
+      const client = await HomeWorkflowRecovery.open("film", scope);
+      clients.push(client);
+      return client;
+    };
+    const snapshot = (title: string) => {
+      const doc = structuredClone(seedBasic);
+      Object.assign(doc.graphs.g0.nodes.n0, { title });
+      return JSON.stringify({ v: 1, active: doc.lineage, tabs: [{ title: "Workflow", doc, unsaved: true }] });
+    };
+    let journal = "";
+    const keep = async (value: string) => { journal = value; };
+    try {
+      const first = await open();
+      expect(await first.restore(null)).toBeUndefined();
+      await first.write(snapshot("Original"), keep);
+      const stale = await open();
+      await stale.restore(null);
+      const next = await open();
+      await next.restore(null);
+      await next.write(snapshot("Newer editor"), async () => {});
+      await stale.write(snapshot("Concurrent old editor"), keep);
+      await stale.write(snapshot("Latest old-editor edit"), keep);
+      const retained = journal;
+      const restarted = await open();
+      const restored = (await restarted.restore(retained))!;
+      expect(restored.tabs.map(tab => (tab.doc as core.WorkflowDocument).graphs['g0']!.nodes['n0']!.title).sort()).toEqual([
+        "Latest old-editor edit", "Newer editor",
+      ]);
+      expect(new Set(restored.tabs.map(tab => (tab.doc as typeof seedBasic).lineage)).size).toBe(2);
+      g.localStorage!.setItem(TABS_KEY, JSON.stringify(restored));
+      const app = createEditableApp();
+      expect(app.tabs.get()).toHaveLength(2);
+      expect(app.problems.get().some(problem => problem.code === "workspace.recovery.differingWindow")).toBe(true);
+      await restarted.write(JSON.stringify({ v: 1, active: "", tabs: [] }), async () => {});
+      const afterClose = await open();
+      expect((await afterClose.restore(retained))?.tabs).toEqual([]);
+      expect(journal).toBe(retained);
+      const normalizedOldDraft = JSON.stringify({ ...JSON.parse(JSON.parse(retained).head.draft), workspaceRevision: 99 });
+      const afterNormalization = await open();
+      expect((await afterNormalization.restore(retained, normalizedOldDraft))?.tabs).toEqual([]);
+
+      // Exercise the real editor bootstrap, autosave and departure seam across
+      // two origin-local databases, not just the recovery register in isolation.
+      const seed = await open();
+      await seed.restore(null);
+      await seed.write(snapshot("Cross-origin source"), async () => {});
+      const project = { projectId: "film", personId: "local", projectUid: scope.projectUid };
+      vi.stubGlobal("indexedDB", new IDBFactory());
+      vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+      vi.stubGlobal("sessionStorage", fakeStorage());
+      g.localStorage = fakeStorage();
+      initializeProjectScope("film", "local");
+      const source = prepareWorkflowApp(await createAppState(project));
+      editableApps.push(source);
+      source.startHomeRecovery();
+      const tab = source.activeTab()!;
+      expect((await source.dispatchTo(tab, { command: "node.setTitle", params: {
+        graphId: tab.store.doc.root, nodeId: "n0", title: "Keep across build switch",
+      } })).ok).toBe(true);
+      await source.prepareForNavigation(true);
+      expect(await projectUnsavedWorkflowCount("film", "local", scope.projectUid)).toBe(1);
+      source.dispose();
+
+      vi.stubGlobal("indexedDB", new IDBFactory());
+      vi.stubGlobal("sessionStorage", fakeStorage());
+      g.localStorage = fakeStorage();
+      initializeProjectScope("film", "local");
+      const destination = prepareWorkflowApp(await createAppState(project));
+      editableApps.push(destination);
+      expect(destination.activeTab()!.store.doc.graphs['g0']!.nodes['n0']!.title).toBe("Keep across build switch");
+      destination.startHomeRecovery();
+      refuseWrites = true;
+      await expect(destination.prepareForReload()).rejects.toThrow();
+      await expect(destination.prepareForNavigation(true)).rejects.toThrow();
+      expect(destination.disposed).toBe(false);
+      expect(destination.activeTab()!.store.doc.graphs['g0']!.nodes['n0']!.title).toBe("Keep across build switch");
+      refuseWrites = false;
+      await destination.prepareForNavigation(true);
+      destination.dispose();
+
+      // A replacement library with the same short project id must not read the
+      // first library's origin-local canonical snapshot or worker authority.
+      current = { ...current, bindingId: "replacement-library", revision: null, draft: null };
+      initializeProjectScope("film", "local");
+      const replacement = await createAppState(project);
+      editableApps.push(replacement);
+      expect(replacement.tabs.get().some(entry => Object.values(entry.store.doc.graphs).some(graph =>
+        Object.values(graph.nodes).some(node => node.title === "Keep across build switch")))).toBe(false);
+      const incomplete = await open();
+      await incomplete.restore(null);
+      await incomplete.write(JSON.stringify({ v: 1, active: seedBasic.lineage,
+        tabs: [{ title: "Unfinished", doc: seedBasic, importPending: true }] }), async () => {});
+      const original = current.draft;
+      const refused = await open();
+      await expect(refused.restore(null)).rejects.toThrow();
+      expect(current.draft).toBe(original);
+    } finally {
+      for (const client of clients) client.dispose();
+    }
+  });
+
   it("restores an edited workflow larger than half the settings quota through durable recovery and pagehide", async () => {
     vi.useRealTimers();
     vi.stubGlobal("indexedDB", new IDBFactory());

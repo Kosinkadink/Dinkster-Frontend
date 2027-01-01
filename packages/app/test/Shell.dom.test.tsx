@@ -659,6 +659,17 @@ describe("the one app shell", () => {
     expect(editor?.isConnected).toBe(true);
 
     build = "updated-build";
+    const beforeRefusal = view.opened.length;
+    const stopGuard = view.shell.registerNavigationGuard!(async () => {
+      throw new Error("Draft admission refused");
+    });
+    view.shell.openProject("film", { root: "/same", engine: "main" });
+    await vi.waitFor(() => expect(view.shell.opening()?.failed).toBeTruthy());
+    expect(view.navigated).toEqual([]);
+    expect(view.opened).toHaveLength(beforeRefusal);
+    expect(view.disposed).toEqual([]);
+    expect(editor?.isConnected).toBe(true);
+    stopGuard();
     view.shell.openProject("film", { root: "/same", engine: "main" });
     await vi.waitFor(() =>
       expect(view.navigated).toEqual([
@@ -686,12 +697,12 @@ describe("the one app shell", () => {
     history.replaceState(
       null,
       "",
-      "/?dinksterProject=film&dinksterWindow=workflow-7&dinksterWindowKind=workflow&unrelated=private",
+      "/?dinksterProject=film&dinksterWindow=workflow-7&dinksterWindowKind=workflow&dinksterRecoverySlot=7&unrelated=private",
     );
     view.shell.showProjects({ place: "updates" });
     await vi.waitFor(() =>
       expect(view.navigated.at(-1)).toBe(
-        "http://127.0.0.1:3638/?dinksterWindow=workflow-7&dinksterWindowKind=workflow&updates=",
+        "http://127.0.0.1:3638/?dinksterWindow=workflow-7&dinksterWindowKind=workflow&dinksterRecoverySlot=7&updates=",
       ),
     );
     expect(view.disposed).toEqual([]);

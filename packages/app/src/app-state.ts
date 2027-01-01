@@ -31,6 +31,7 @@ import { canvasMeasures } from "./canvas-measures.js"
 import { batch, createComponent } from "solid-js"
 import { layoutGroups, moveTabToGroup, repairEditorLayout } from "./editor-layout.js"
 import { WorkflowPersistenceCodec } from "./workflow-persistence-codec.js"
+import type { HomeWorkflowRecovery } from "./home-workflow-recovery.js"
 import { beginRecoveryCheckpoint, completeRecoveryCheckpoint, incompleteRecoveryDocuments, recoveryStorage, refreshRecoveryStorage, stageRefreshRecovery, subscribeRecoveryChanges, writeRecoveryStorage, type RecoveryStorage } from "./workflow-recovery-storage.js"
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from "./command-geometry.js"
 import { organizedPositions } from "./organize.js"
@@ -1062,11 +1063,14 @@ export class AppState {
   private readonly admittedWorkflowCandidates = new WeakSet<WorkflowDocument>();
   private readonly unsubscribePackLocale: () => void;
   private readonly unsubscribeAppView: () => void;
+  private readonly workflowRecovery: HomeWorkflowRecovery | undefined;
+  private homeRecoveryReady = false;
 
   /** Memberships whose rejoin is unresolved; see rejoinCollabSessions. */
   private readonly collabRejoinPending = new PendingCollabRejoins();
 
   constructor(options?: {
+    readonly homeRecovery?: HomeWorkflowRecovery;
     /** Injectable collab session transport (tests); defaults to HTTP + WS. */
     readonly collabTransport?: CollabTransport;
     /** Injectable same-workspace execution event channel (tests). */
@@ -1074,6 +1078,7 @@ export class AppState {
     /** Deployment restrictions can only subtract backend-authorized frontend privileges. */
     readonly deniedExtensionPrivileges?: readonly FrontendPrivilege[];
   }) {
+    this.workflowRecovery = options?.homeRecovery;
     this.deniedExtensionPrivileges = Object.freeze([
       ...(options?.deniedExtensionPrivileges ?? []),
     ]);
@@ -2082,6 +2087,7 @@ export class AppState {
     this.selectedExtensionWorld = undefined;
     this.workspaceAuthorityDesired = false;
     this.workflowPersistenceCodec.dispose();
+    this.workflowRecovery?.dispose();
     this.workflowCommandWorker.dispose();
     this.workflowChecks.dispose();
     this.disableWorkspaceAuthority(false);
@@ -3137,6 +3143,7 @@ export class AppState {
       await new Promise<void>((resolve) => setTimeout(resolve, 25));
     }
     this.flushPersistTabs(true);
+    if (this.workflowRecovery && this.homeRecoveryReady) await this.settleWorkflowPersistence();
   }
 
   /** Write any pending (debounced) tab snapshot immediately. */
@@ -3227,6 +3234,7 @@ export class AppState {
 
   private persistencePreparationSequence = 0;
   private pendingPersistencePreparations = 0;
+  private pendingPersistenceAdmissions = 0;
   private pendingPersistedTabsCommits = 0;
   private queuedPersistedTabsCommit:
     | { readonly storage: RecoveryStorage | undefined; readonly scope: string }
@@ -3254,6 +3262,34 @@ export class AppState {
   }
 
   private readonly workflowPersistenceCodec = new WorkflowPersistenceCodec();
+
+  /** Restoration must finish before a fresh editor may retire restored drafts. */
+  startHomeRecovery(): void {
+    this.homeRecoveryReady = true;
+    if (this.workflowRecovery) this.schedulePersistTabs();
+  }
+
+  async prepareForNavigation(crossOrigin: boolean): Promise<void> {
+    await this.prepareForReload();
+    await this.settleWorkflowPersistence();
+    if (crossOrigin && (!this.workflowRecovery || !this.homeRecoveryReady) &&
+      this.tabs.get().some(tab => this.isTabDirty(tab.id) && !this.isEmptyUnsavedTab(tab))) {
+      throw new Error(t("workspaceRecovery.storageFailed", { title: this.activeTab()?.title ?? "" }));
+    }
+  }
+
+  private async settleWorkflowPersistence(): Promise<void> {
+    // The last forced snapshot in prepareForReload is admitted asynchronously.
+    const deadline = Date.now() + 15_000;
+    do {
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+      if (Date.now() >= deadline) throw new Error(t("workspaceRecovery.storageFailed", { title: this.activeTab()?.title ?? "" }));
+    } while (this.pendingPersistencePreparations > 0 || this.pendingPersistenceAdmissions > 0 || this.pendingPersistedTabsCommits > 0 || this.queuedPersistedTabsCommit !== undefined);
+    if (this.workflowRecovery && this.homeRecoveryReady) await this.workflowRecovery.flush();
+    if (this.problems.get().some(problem => problem.code === "workspace.recovery.storageFailed")) {
+      throw new Error(t("workspaceRecovery.storageFailed", { title: this.activeTab()?.title ?? "" }));
+    }
+  }
 
   private reconcilePersistedTabs(
     state?: PersistedTabs,
@@ -3311,8 +3347,10 @@ export class AppState {
           revision,
         })),
       async (key, value, _documents) => {
+        this.pendingPersistenceAdmissions += 1;
         try {
-          const storage = recoveryStorage(tabsKey());
+          const scope = tabsKey();
+          const storage = recoveryStorage(scope);
           if (!storage)
             throw new Error("Workflow recovery storage is unavailable");
           const checkpoint =
@@ -3354,6 +3392,14 @@ export class AppState {
             }
           }
           const stored = await writeRecoveryStorage(storage, key, serialized);
+          if (key === scope && stored === serialized && completeImport && this.homeRecoveryReady && this.workflowRecovery) {
+            await this.workflowRecovery.write(serialized, async journal => {
+              await writeRecoveryStorage(storage, `${scope}.homeJournal`, journal);
+            });
+            for (const source of Array.from({ length: storage.length }, (_, index) => storage.key(index))) {
+              if (source?.startsWith(`${scope}.homeSource.`)) storage.removeItem(source);
+            }
+          }
           if (stored === serialized && checkpoint && completeImport) {
             try {
               completeRecoveryCheckpoint(storage, checkpoint);
@@ -3408,6 +3454,8 @@ export class AppState {
             ]);
           }
           return undefined;
+        } finally {
+          this.pendingPersistenceAdmissions -= 1;
         }
       },
       (committed) => {

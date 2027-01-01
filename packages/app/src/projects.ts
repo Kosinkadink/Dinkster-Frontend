@@ -18,6 +18,7 @@ import { clearRecoveryStorage } from './workflow-recovery-storage.js'
 
 export const DEFAULT_PROJECT_ID = 'default'
 export const PROJECT_URL_PARAM = 'dinksterProject'
+export const RECOVERY_SLOT_PARAM = 'dinksterRecoverySlot'
 
 /** Created ids are `p-<random>`; 'default' is reserved for the synthesized default. */
 export function validProjectId(value: unknown): value is string {
@@ -30,6 +31,7 @@ export function validProjectId(value: unknown): value is string {
 
 let activeProject = DEFAULT_PROJECT_ID
 let activePerson: string | undefined
+let activeBinding: string | undefined
 let browserSlot = 0
 let workspaceId = 'primary'
 let releaseSlot: (() => void) | undefined
@@ -97,6 +99,8 @@ export async function initializeWorkspace(projectId: string, id?: string): Promi
   const key = scopedStorageKey('dinkster.browserSlot', { projectId, personId: undefined })
   let preferred = 0
   try { preferred = Number(sessionStorage.getItem(key)) } catch { /* storage disabled */ }
+  const carried = new URLSearchParams(globalThis.location?.search).get(RECOVERY_SLOT_PARAM)
+  if (carried !== null && /^(0|[1-9][0-9]{0,9})$/.test(carried)) preferred = Number(carried)
   for (let index = -1; ; index++) {
     let slot = index === -1 ? preferred : index
     if (!Number.isSafeInteger(slot) || slot < 0 || (index >= 0 && index === preferred)) continue
@@ -114,8 +118,17 @@ export async function initializeWorkspace(projectId: string, id?: string): Promi
       try { localStorage.setItem(`${key}.journal.${slot}`, '1') } catch { /* storage disabled */ }
     }
     try { sessionStorage.setItem(key, String(slot)) } catch { /* storage disabled */ }
+    if (globalThis.location?.href && globalThis.history) {
+      const url = new URL(location.href)
+      url.searchParams.set(RECOVERY_SLOT_PARAM, String(slot))
+      history.replaceState(history.state, '', url)
+    }
     return
   }
+}
+
+export function workflowRecoverySlot(): string {
+  return browserSlot ? `browser-${browserSlot}` : 'primary'
 }
 
 export function projectJournalSlots(projectId: string): number[] {
@@ -140,9 +153,10 @@ export function workspaceStorageKey(base: string): string {
  * construction. An unknown or malformed id falls back to the default
  * project rather than stranding the window in an unreachable scope.
  */
-export function initializeProjectScope(projectId: string | null | undefined, personId?: string): string {
+export function initializeProjectScope(projectId: string | null | undefined, personId?: string, bindingId?: string): string {
   activeProject = validProjectId(projectId) ? projectId : DEFAULT_PROJECT_ID
   activePerson = personId === 'local' ? undefined : personId
+  activeBinding = bindingId
   return activeProject
 }
 
@@ -162,10 +176,15 @@ export function projectIdFromSearch(search: string): string {
  */
 export function scopedStorageKey(
   baseKey: string,
-  scope = { projectId: activeProject, personId: activePerson },
+  scope: { projectId: string; personId: string | undefined; bindingId?: string } = {
+    projectId: activeProject, personId: activePerson, ...(activeBinding ? { bindingId: activeBinding } : {}),
+  },
   slot = browserSlot,
 ): string {
   const { projectId, personId } = scope
+  if (scope.bindingId && /^dinkster\.(openTabs|workspaceOperation\.|tabView\.|pendingEdits|collabSessions)/.test(baseKey)) {
+    baseKey = `dinkster.home.${encodeURIComponent(scope.bindingId)}.${baseKey.slice('dinkster.'.length)}`
+  }
   if (slot && /^dinkster\.(openTabs|workspaceOperation\.|tabView\.|pendingEdits|collabSessions)/.test(baseKey)) {
     baseKey = `dinkster.browser.${slot}.${baseKey.slice('dinkster.'.length)}`
   }
@@ -183,6 +202,7 @@ export function scopedStorageKey(
  * Web Lock). Same default-project identity rule as scopedStorageKey.
  */
 export function scopedSharedName(baseName: string): string {
+  if (activeBinding) baseName = `${baseName}--home-${encodeURIComponent(activeBinding)}`
   if (activePerson !== undefined) return `${baseName}--person-${encodeURIComponent(activePerson)}--p-${activeProject}`
   return activeProject === DEFAULT_PROJECT_ID ? baseName : `${baseName}--p-${activeProject}`
 }
