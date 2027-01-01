@@ -2,13 +2,10 @@
  * Where the one app stands under the always-on process: the projects page or
  * one project's editor, and how a project opens.
  *
- * A project opens in the shared app (a fade, no page load) only when its
- * installation's engine speaks the schema wire version this build speaks and
- * the installation has not chosen a frontend of its own. Otherwise the
- * installation's own frontend opens at the process's installation frontend
- * address with a page load. The check uses the wire version this code speaks,
- * never a declared range. Once the selected frontend is loaded at its own
- * address, Shell reuses it for that installation's compatible projects.
+ * Build identity belongs to the JavaScript loaded in this document, not to
+ * the server's current files: an update can replace them underneath this page.
+ * Matching builds can share a document; other builds use the installation's
+ * frontend address. Schema compatibility alone cannot identify a build.
  */
 import { supportsSchemaWire } from "@dinkster/core";
 import {
@@ -101,6 +98,8 @@ export interface InstallationFrontend {
   readonly selected: string | null;
   /** Whether it has a frontend the installation frontend address can serve. */
   readonly available: boolean;
+  /** Immutable identity from the installation's served build.json, when known. */
+  readonly build?: string;
 }
 
 export interface ProjectInstallation {
@@ -119,6 +118,10 @@ export interface HomeStatus {
   readonly progress?: SupervisorProgress | undefined;
   readonly libraryPause?: "updating" | "moving";
   readonly installationFrontend?: string;
+  /** Home's bound shared listener, supplied only on installation listeners. */
+  readonly sharedFrontend?: string;
+  readonly frontendKind?: "installed" | "folder" | "dev";
+  readonly selectionEpoch?: number;
   readonly openFolder?: boolean;
   readonly projectsFolder?: string;
   readonly frontendBuild?: string;
@@ -145,7 +148,7 @@ export interface SupervisorStatusSnapshot {
 
 export type OpenPath =
   | { readonly kind: "here" }
-  | { readonly kind: "own"; readonly reason: "older" | "development" }
+  | { readonly kind: "own"; readonly reason: "older" | "development" | "build" }
   | { readonly kind: "unavailable" };
 
 const NEW_PROJECT_PARAM = "newProject";
@@ -562,15 +565,54 @@ export function urlForView(current: URL, view: ShellView): URL {
 /** How a project on an installation with these facts opens from this build. */
 export function openPath(
   facts: InstallationFrontend | undefined,
+  loadedInstallation = false,
+  sharedDevelopment = false,
 ): OpenPath {
-  // An installation the process cannot describe opens here; its engine says the rest.
-  if (facts === undefined) return { kind: "here" };
-  if (facts.selected === null && supportsSchemaWire(facts.wire)) return { kind: "here" };
+  // Unknown identity cannot establish equality with the shared document.
+  if (facts === undefined)
+    return loadedInstallation || sharedDevelopment
+      ? { kind: "here" }
+      : { kind: "own", reason: "build" };
+  const knownBuild =
+    typeof facts.build === "string" &&
+    facts.build !== "" &&
+    facts.build !== "development";
+  if (
+    supportsSchemaWire(facts.wire) &&
+    ((sharedDevelopment && facts.selected === null) ||
+      (knownBuild
+        ? FRONTEND_BUILD !== "development" && facts.build === FRONTEND_BUILD
+        : loadedInstallation))
+  )
+    return { kind: "here" };
   if (!facts.available) return { kind: "unavailable" };
   return {
     kind: "own",
-    reason: facts.selected === null ? "older" : "development",
+    reason:
+      facts.selected !== null
+        ? "development"
+        : supportsSchemaWire(facts.wire) ? "build" : "older",
   };
+}
+
+/** Navigation authority comes from Home status, never from a return URL parameter. */
+export function frontendOrigin(value: string | undefined): URL | undefined {
+  if (value === undefined) return undefined;
+  try {
+    const url = new URL(value);
+    if (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.username === "" &&
+      url.password === "" &&
+      url.pathname === "/" &&
+      url.search === "" &&
+      url.hash === ""
+    )
+      return url;
+  } catch {
+    // A malformed status address cannot become a navigation destination.
+  }
+  return undefined;
 }
 
 /** The status of the always-on process serving this page, or undefined when none does. */

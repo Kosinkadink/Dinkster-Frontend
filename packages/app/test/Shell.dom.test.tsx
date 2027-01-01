@@ -5,12 +5,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DINKSTER_SCHEMA_WIRE_VERSION } from "@dinkster/core";
 import { Shell, type ShellNavigation } from "../src/Shell.js";
 import { initializeProjectScope, PROJECT_URL_PARAM } from "../src/projects.js";
-import type { HomeStatus, InstallationFrontend } from "../src/shell-route.js";
+import {
+  FRONTEND_BUILD,
+  type HomeStatus,
+  type InstallationFrontend,
+} from "../src/shell-route.js";
 
 const here = DINKSTER_SCHEMA_WIRE_VERSION;
 const installations: Record<string, InstallationFrontend> = {
-  "/same": { wire: here, selected: null, available: true },
-  "/broken": { wire: here, selected: null, available: true },
+  "/same": {
+    wire: here,
+    selected: null,
+    available: true,
+    build: FRONTEND_BUILD,
+  },
+  "/broken": {
+    wire: here,
+    selected: null,
+    available: true,
+    build: FRONTEND_BUILD,
+  },
   "/older": { wire: here + 1, selected: null, available: true },
   "/developed": { wire: here, selected: "folder", available: true },
   "/other-developed": { wire: here, selected: "folder", available: true },
@@ -178,7 +192,12 @@ describe("the one app shell", () => {
             installations: [
               {
                 root: "/same",
-                frontend: { wire: here, selected: null, available: false },
+                frontend: {
+                  wire: here,
+                  selected: null,
+                  available: false,
+                  build: FRONTEND_BUILD,
+                },
               },
               {
                 root: "/replacement",
@@ -186,6 +205,7 @@ describe("the one app shell", () => {
                   wire: replacementReady ? here : null,
                   selected: null,
                   available: false,
+                  build: FRONTEND_BUILD,
                 },
               },
             ],
@@ -306,15 +326,10 @@ describe("the one app shell", () => {
       vi.useFakeTimers();
       history.replaceState(null, "", "/?dinksterProject=film");
       let releaseBinding!: () => void;
-      let releaseFacts!: () => void;
-      let factsStarted = false;
       let composing = true;
       let bindingReads = 0;
       const binding = new Promise<void>((resolve) => {
         releaseBinding = resolve;
-      });
-      const facts = new Promise<void>((resolve) => {
-        releaseFacts = resolve;
       });
       const view = mount(
         {
@@ -336,20 +351,10 @@ describe("the one app shell", () => {
               await binding;
             },
           ],
-          [
-            "/supervisor/installations",
-            () => {
-              factsStarted = true;
-              return facts;
-            },
-          ],
         ]),
       );
       try {
         await vi.advanceTimersByTimeAsync(0);
-        expect(factsStarted).toBe(true);
-        releaseFacts();
-        await facts;
         expect(view.text("app-shell-editor")).toBe("");
         await vi.advanceTimersByTimeAsync(1000);
         expect(bindingReads).toBe(1);
@@ -368,7 +373,6 @@ describe("the one app shell", () => {
         expect(view.opened).toEqual([]);
         expect(view.navigated).toEqual([]);
       } finally {
-        releaseFacts();
         releaseBinding();
         view.dispose();
         vi.useRealTimers();
@@ -501,7 +505,9 @@ describe("the one app shell", () => {
     view.shell.showProjects();
     await vi.waitFor(() => expect(view.page()).not.toBeNull());
     view.shell.returnToEditor();
-    expect(view.shell.view()).toEqual({ kind: "editor", projectId: "film" });
+    await vi.waitFor(() =>
+      expect(view.shell.view()).toEqual({ kind: "editor", projectId: "film" }),
+    );
     expect(view.shell.opening()).toBeUndefined();
     await vi.waitFor(() => expect(view.page()).toBeNull());
     expect(
@@ -602,6 +608,71 @@ describe("the one app shell", () => {
     view.dispose();
   });
 
+  it("uses loaded build identity on reopen and returns to Home's authoritative origin", async () => {
+    history.replaceState(null, "", "/?dinksterProject=film");
+    let build = FRONTEND_BUILD;
+    const reads = new Map<string, () => Promise<Response>>([
+      [
+        "/supervisor/installations",
+        async () =>
+          Response.json({
+            installations: [
+              {
+                root: "/same",
+                frontend: {
+                  wire: here,
+                  selected: null,
+                  available: true,
+                  build,
+                },
+              },
+            ],
+          }),
+      ],
+      [`${location.origin}/`, async () => new Response("")],
+    ]);
+    const view = mount(
+      {
+        role: "home",
+        state: "ready",
+        open: { root: "/same", engine: "main" },
+        installationFrontend: location.origin,
+        sharedFrontend: "http://127.0.0.1:3638",
+        // The server can update underneath an already loaded document.
+        frontendBuild: "updated-build",
+      },
+      reads,
+    );
+    await vi.waitFor(() => expect(view.editors).toEqual(["film"]));
+    expect(view.navigated).toEqual([]);
+    const editor = view.root.querySelector(
+      '[data-testid="app-shell-editor"]',
+    )!.firstChild;
+    view.shell.returnToEditor();
+    await vi.waitFor(() => expect(view.shell.opening()).toBeUndefined());
+    expect(view.editors).toEqual(["film"]);
+    expect(editor?.isConnected).toBe(true);
+
+    build = "updated-build";
+    view.shell.openProject("film", { root: "/same", engine: "main" });
+    await vi.waitFor(() =>
+      expect(view.navigated).toEqual([
+        `${location.origin}/?dinksterProject=film`,
+      ]),
+    );
+    expect(view.editors).toEqual(["film"]);
+    expect(view.disposed).toEqual([]);
+    expect(view.shell.opening()?.reason).toBe(
+      "This installation uses a different editor build.",
+    );
+
+    view.shell.showProjects({ place: "updates" });
+    await vi.waitFor(() =>
+      expect(view.navigated.at(-1)).toBe("http://127.0.0.1:3638/?updates="),
+    );
+    expect(view.disposed).toEqual([]);
+  });
+
   it("opens an installation on another wire version at its own address once its engine is ready", async () => {
     const view = mount();
     view.shell.openProject("bookshop", {
@@ -692,7 +763,12 @@ describe("the one app shell", () => {
         installations: [
           {
             root: "/none",
-            frontend: { wire: here, selected: null, available: true },
+            frontend: {
+              wire: here,
+              selected: null,
+              available: true,
+              build: FRONTEND_BUILD,
+            },
           },
         ],
       }),
@@ -767,6 +843,21 @@ describe("the one app shell", () => {
     history.replaceState(null, "", "/?dinksterProject=bookshop");
     const reads = new Map<string, () => Promise<Response>>([
       [`${location.origin}/`, async () => new Response("")],
+      [
+        "/supervisor/installations",
+        async () =>
+          Response.json({
+            installations: Object.entries(installations).map(
+              ([root, frontend]) => ({
+                root,
+                frontend:
+                  root === "/developed"
+                    ? { ...frontend, build: FRONTEND_BUILD }
+                    : frontend,
+              }),
+            ),
+          }),
+      ],
     ]);
     const view = mount(
       {
@@ -800,7 +891,12 @@ describe("the one app shell", () => {
   });
 
   it("waits behind library updates and moves without duplicate opens, follows moved installations, and retains library errors", async () => {
-    installations["/moved"] = { wire: here, selected: null, available: true };
+    installations["/moved"] = {
+      wire: here,
+      selected: null,
+      available: true,
+      build: FRONTEND_BUILD,
+    };
     let projectRoot = "/same";
     let status: HomeStatus = {
       role: "home",
@@ -998,11 +1094,13 @@ describe("the one app shell", () => {
       wire: here,
       selected: null,
       available: true,
+      build: FRONTEND_BUILD,
     };
     installations["/release-b"] = {
       wire: here,
       selected: null,
       available: true,
+      build: FRONTEND_BUILD,
     };
     let projectRoot = "/release-a";
     let requests = 0;
@@ -1088,7 +1186,12 @@ describe("the one app shell", () => {
             installations: [
               {
                 root: "/release-a",
-                frontend: { wire: here, selected: null, available: false },
+                frontend: {
+                  wire: here,
+                  selected: null,
+                  available: false,
+                  build: FRONTEND_BUILD,
+                },
               },
               {
                 root: "/release-b",
@@ -1096,6 +1199,7 @@ describe("the one app shell", () => {
                   wire: installationReads >= 3 ? here : null,
                   selected: null,
                   available: false,
+                  build: FRONTEND_BUILD,
                 },
               },
             ],
