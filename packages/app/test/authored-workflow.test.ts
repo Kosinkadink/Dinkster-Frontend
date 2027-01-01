@@ -80,7 +80,7 @@ it.each(['workflow', 'api'])('prepares the same linked ComfyUI %s in the editor 
   expect(cli.artifact.prompt.n3?.inputs).toMatchObject({ width: 83, height: 47 })
 })
 
-it.each(['metadata', 'planning edits', 'preparation edits'])('settles editable blueprint replacement after %s without losing edits or links', async mode => {
+it.each(['metadata', 'planning edits', 'preparation edits', 'discovery retries'])('settles editable blueprint replacement after %s without losing edits or links', async mode => {
   const backend = app.backends.get()[0]!
   const descriptor = { id: 'create', name: 'Create', digest: 'sha256:' + 'a'.repeat(64), replaces: 'Creator' }
   const registry = buildDinksterRegistry(backend.id, { ...nativePayload,
@@ -102,6 +102,7 @@ it.each(['metadata', 'planning edits', 'preparation edits'])('settles editable b
   const cli = await prepareSavedWorkflow(app.connection, raw, { kind: 'full' })
   const prepare = app.prepareEditInBackground.bind(app)
   let startupChanged = false
+  let discoveryAttempts = 0
   let edits = 0
   const editDuringReplacement = () => {
     const owner = app.activeTab()!
@@ -119,7 +120,7 @@ it.each(['metadata', 'planning edits', 'preparation edits'])('settles editable b
     const pending = prepare(owner, command, origin, ...rest)
     if (origin === 'automatic' && command.command === 'batch') {
       if (mode === 'preparation edits') editDuringReplacement()
-      if (mode === 'metadata' && !startupChanged) {
+      if ((mode === 'metadata' && !startupChanged) || (mode === 'discovery retries' && discoveryAttempts++ < 3)) {
         startupChanged = true
         backend.lookupGeneration.update(value => value + 1)
         backend.fileFacts.reset()
@@ -130,6 +131,21 @@ it.each(['metadata', 'planning edits', 'preparation edits'])('settles editable b
   expect(await app.openDocument(raw, 'Editable')).toEqual([])
   const tab = app.activeTab()!
   await app.settleWorkflow(tab)
+  if (mode === 'discovery retries') {
+    expect(discoveryAttempts).toBe(3)
+    expect(tab.store.doc.graphs.g0!.nodes.n3!.type).toBe('Creator')
+    const failure = app.problems.get().find(problem => problem.code === 'command.candidate.stale')!
+    expect(failure).toBeDefined()
+    const other = app.tabs.get().find(candidate => candidate.id !== tab.id)!
+    app.problems.report(other.id, [failure])
+    app.closeTab(tab.id)
+    await app.openDocument(raw, 'Recovered')
+    await app.settleWorkflow(app.activeTab()!)
+    expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n3!.type).toMatch(/^#/)
+    expect(app.problems.get().filter(problem => problem.code === 'command.candidate.stale'))
+      .toEqual([expect.objectContaining({ owner: other.id })])
+    return
+  }
   if (mode !== 'metadata') {
     expect(edits).toBe(3)
     expect(tab.store.doc.graphs.g0!.nodes.n3).toMatchObject({ type: 'Creator', values: { width: 86, height: 47 } })

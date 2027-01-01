@@ -1,10 +1,19 @@
 # Dinkster-Frontend
 
-This repository contains Dinkster's browser editor, workflow compiler and
-shared UI. To create workflows, start with the
-[Dinkster guide](https://github.com/Kosinkadink/Dinkster) or
-[install Desktop](https://github.com/Kosinkadink/Dinkster-Desktop#install-and-open-desktop).
-Both include the editor. You only need this checkout to develop the frontend.
+The editor comes with Dinkster. Download the **Desktop 0.2.10-rc.4 preview**
+for your computer:
+
+- [Windows x64 with NVIDIA CUDA](https://github.com/Kosinkadink/Dinkster-Desktop/releases/download/desktop-v0.2.10-rc.4/Dinkster-0.2.10-rc.4-Setup.exe)
+- [Linux x64 with NVIDIA CUDA](https://github.com/Kosinkadink/Dinkster-Desktop/releases/download/desktop-v0.2.10-rc.4/Dinkster-0.2.10-rc.4-linux-x86_64.AppImage)
+- [macOS 14+ on Apple Silicon with MPS](https://github.com/Kosinkadink/Dinkster-Desktop/releases/download/desktop-v0.2.10-rc.4/Dinkster-0.2.10-rc.4-macos-arm64.zip)
+
+Follow [Desktop setup](https://github.com/Kosinkadink/Dinkster-Desktop#install-and-open-desktop),
+confirm the GPU build in Home and open a project. Import the
+[first-image workflow](https://github.com/Kosinkadink/Dinkster/blob/main/docs/quickstart-sd15.json)
+and choose **Run**. Use **Updates** in Home to review app and engine updates
+separately. Stable does not offer preview builds. See the
+[Dinkster guide](https://github.com/Kosinkadink/Dinkster) for model setup and
+browser installation. You only need this checkout to develop the frontend.
 
 ## Run from source
 
@@ -14,14 +23,17 @@ version used by CI. Clone `Dinkster` and `Dinkster-Frontend` side by side.
 For matching API definitions, use the Dinkster commit named by `DINKSTER_REF`
 in [the CI pins](.github/ci-siblings.json).
 
-From their parent directory, start the development engine. On Windows, use
-`.\run.ps1 --no-browser` instead. The first run downloads dependencies and
-prepares a contributor environment. See the [source quickstart](https://github.com/Kosinkadink/Dinkster/blob/main/docs/quickstart.md)
-for platform prerequisites, storage locations and model setup.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/). From
+the parent directory, prepare and start a development engine. The example
+uses Linux with NVIDIA CUDA. Replace `linux-nvidia` with `win-nvidia` on
+Windows or `mac-arm64` on Apple Silicon. For older NVIDIA hardware on Windows,
+check the [driver requirements](https://github.com/Kosinkadink/Dinkster/blob/main/docs/environments-and-updates.md#choosing-the-nvidia-variant)
+before selecting `win-nvidia-cu126`. Setup downloads the dependencies.
 
 ```sh
 cd Dinkster
-./run.sh --no-browser
+uv run --no-project python scripts/develop.py setup --variant linux-nvidia --yes
+uv run --no-project python scripts/develop.py start --port 3639 --yes
 ```
 
 In a second terminal, start from the same parent directory:
@@ -53,6 +65,14 @@ For working examples, see [headless collaboration](docs/examples/headless-collab
 and [loops and subgraphs](docs/examples/loops-and-subgraphs/README.md).
 
 ## Development
+
+Check PyPI for published versions. The December 28, 2026 release paired
+[dinkster-frontend 0.1.3](https://pypi.org/project/dinkster-frontend/0.1.3/)
+with [dinkster-workflow 0.1.3](https://pypi.org/project/dinkster-workflow/0.1.3/).
+The [GitHub v0.1.1 release](https://github.com/Kosinkadink/Dinkster-Frontend/releases/tag/v0.1.1)
+predates that pair. The version in [package.json](package.json) tracks
+development. See [release artifacts](docs/releases.md) for the distinction
+between a tested bundle and a published wheel.
 
 From the frontend root after the frozen install, run the source checks and
 unit tests. `ci:fast` uses Python (`python3` or the `PYTHON` override, 3.12
@@ -92,3 +112,28 @@ Node distribution in `.nvmrc`, including its license. The wheel embeds the
 runtime. Install it alongside Dinkster in a development environment to use
 `dinkster workflow check FILE --engine URL --project ID`. Replace `check`
 with `run` to submit the workflow to that engine and wait for results.
+
+## Acknowledgements
+
+The [workflow importer](docs/comfyui-workflow-translation.md) reads the
+[LiteGraph](https://github.com/jagenjo/litegraph.js) format as saved by the
+[ComfyUI frontend](https://github.com/Comfy-Org/ComfyUI_frontend/tree/96f4a09a570d1bca4cd10c8407ed8e5c20a23875).
+It translates Set/Get pairs from [Kijai's KJNodes](https://github.com/kijai/ComfyUI-KJNodes)
+and resolved connections from [Chris Goringe's Use Everywhere](https://github.com/chrisgoringe/cg-use-everywhere).
+[Comfy-Org's workflow templates](https://github.com/Comfy-Org/workflow_templates)
+provided the [nested subgraph fixtures](packages/core/fixtures/workflows/official-subgraphs/README.md).
+
+[rgthree's Fast Muter and Fast Bypasser](https://github.com/rgthree/rgthree-comfy)
+helped us design controls for groups of nodes. Live previews in
+[Kosinkadink's VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite)
+informed the built-in preview system. The [extension design](docs/architecture.md)
+also considers use cases from [Custom Scripts by pythongosssss](https://github.com/pythongosssss/ComfyUI-Custom-Scripts).
+
+The editor uses SolidJS for the interface, Lucide for icons, uFuzzy for
+search, three.js and Spark for 3D previews, and noble-hashes for hashing.
+[Noto](packages/app/public/fonts/LICENSE) supplies interface fonts and
+[Outfit](branding/sources/font-license-and-sources.md) informed the wordmark.
+The workflow CLI embeds the Node.js runtime.
+
+Dinkster maintains this editor independently. Send fixes and proposals here.
+See [Contributing](CONTRIBUTING.md) and the [project license](LICENSE).

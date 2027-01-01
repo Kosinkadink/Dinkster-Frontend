@@ -31,8 +31,13 @@ import {
 } from "../src/workspace-worker-connection.js";
 import { GLSL_EDITOR_KIND } from "../src/editors.js";
 import { prepareWorkflowApp } from "./fixtures/workflow-app.js";
-import { preparePersistenceValue } from "../src/workflow-persistence-value.js";
+import {
+  persistenceJson,
+  persistedWorkflowDigest,
+  preparePersistenceValue,
+} from "../src/workflow-persistence-value.js";
 import { WorkflowViewWorker } from "../src/workflow-view-worker.js";
+import { HomeWorkflowRecovery } from "../src/home-workflow-recovery.js";
 (globalThis as { location?: unknown }).location = {
   protocol: "http:",
   host: "test",
@@ -202,6 +207,116 @@ class EventChannel {
 }
 
 describe("AppState multi-window workspace", () => {
+  it("keeps a saved workflow clean after Home recovery refreshes its save-time stamps", async () => {
+    const original = workflow();
+    const stamped = {
+      ...original,
+      meta: {
+        ext: { "dinkster.assetLocations": { version: 1, observations: [] } },
+      },
+    };
+    const record = {
+      id: "saved-workflow",
+      name: "Saved workflow",
+      revision: 1,
+      project: "default",
+      scope: "local",
+      mediaType: WORKFLOW_MEDIA_TYPE,
+      digest: `blake3:${"a".repeat(64)}`,
+      labels: [],
+      created: 1,
+      modified: 1,
+    };
+    let draft = persistenceJson({
+      v: 1,
+      active: original.lineage,
+      workspaceRevision: 7,
+      tabs: [
+        {
+          title: record.name,
+          doc: original,
+          unsaved: false,
+          documentRevision: 1,
+          savedWorkflowRevision: 7,
+          savedWorkflow: {
+            token: "saved",
+            ownershipToken: "owner",
+            recordId: record.id,
+            revision: 1,
+            baseUrl: "",
+            title: record.name,
+            sourceDigest: persistedWorkflowDigest(original),
+          },
+        },
+      ],
+    });
+    for (let reload = 0; reload < 4; reload++) {
+      const recovery = new HomeWorkflowRecovery("default", {
+        personId: "local",
+        projectUid: "project-uid",
+        slot: "primary",
+        bindingId: "binding",
+        revision: "1",
+        draft: JSON.stringify({
+          v: 1,
+          heads: [
+            {
+              writer: "previous-editor",
+              clock: { "previous-editor": 1 },
+              draft,
+            },
+          ],
+        }),
+      });
+      const restored = await recovery.restore(null);
+      recovery.dispose();
+      localStorage.clear();
+      localStorage.setItem("dinkster.openTabs", persistenceJson(restored));
+      const app = createEditableApp();
+      const backend = app.backends.get()[0]!;
+      vi.spyOn(backend.connection, "getLibraryRecord").mockResolvedValue(
+        record,
+      );
+      vi.spyOn(backend.connection, "fetchAssetText").mockResolvedValue(
+        JSON.stringify(stamped),
+      );
+      const factories = authorityFactories();
+      await app.enableWorkspaceAuthority(
+        factories.document,
+        factories.workspace,
+      );
+      await app.openLastProjectWorkflow();
+      const tab = app.activeTab()!;
+      expect(tab.store.doc.meta).toEqual(stamped.meta);
+      expect(app.isTabDirty(tab.id)).toBe(false);
+      if (reload === 3) {
+        expect(
+          (
+            await app.dispatchTo(tab, {
+              command: "node.setTitle",
+              params: {
+                graphId: "g0",
+                nodeId: "n1",
+                title: "Actual edit",
+              },
+            })
+          ).ok,
+        ).toBe(true);
+        expect(app.isTabDirty(tab.id)).toBe(true);
+      }
+      app.flushPersistTabs(true);
+      await drainTasks();
+      draft = localStorage.getItem("dinkster.openTabs")!;
+      app.dispose();
+    }
+    localStorage.setItem("dinkster.openTabs", draft);
+    const edited = createEditableApp();
+    expect(edited.activeTab()!.store.doc.graphs.g0!.nodes.n1!.title).toBe(
+      "Actual edit",
+    );
+    expect(edited.isTabDirty(edited.activeTab()!.id)).toBe(true);
+  });
+
   it("shares saved ownership without cleaning newer edits and recovers the saved title separately", async () => {
     initializeProjectScope("p-saved-workspace", "alice");
     const factories = authorityFactories();
@@ -1014,6 +1129,8 @@ describe("AppState multi-window workspace", () => {
       packs: [],
       extra: [],
       unknown: [],
+      nodeNeeds: [{ node: "X", pack: "film-tools", status: "available", reasons: [] }],
+      unreadable: [],
       installed: [{ pack: "film-tools", version: "2.1" }],
     });
     await app.openDocument(

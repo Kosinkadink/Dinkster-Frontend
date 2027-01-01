@@ -131,6 +131,7 @@ async function installFixture(page: Page, records: readonly unknown[] = [stamped
   await page.route('/api/mounts*', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [] } }))
   await page.route('/api/library*', (route) => route.fulfill({ json: { records: [] } }))
   await page.route('/api/templates*', (route) => route.fulfill({ json: { templates: [] } }))
+  await page.route('/api/jobs/**', (route) => route.fulfill({ status: 404, json: {} }))
   // Durable history list: path is exactly /api/history (query carries scope).
   await page.route((url) => url.pathname === '/api/history', (route) =>
     route.fulfill({ json: { records } }))
@@ -179,6 +180,78 @@ test('finished rows keep their recorded status without local execution memory', 
   expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
   await expect(entryFor(page, 'job-completed').locator('.run-row-note')).toHaveText(/^Completed, .+ago$/)
   await expect(entryFor(page, 'job-failed').locator('.run-row-note')).toHaveText(/^Failed, .+ago$/)
+})
+
+test('cold workflow history pages across earlier clients without mixing same-name workflows', async ({ page }) => {
+  await mockProjectPacks(page)
+  await installFixture(page)
+  const records = [0, 1, 2].map(index => ({
+    ...stampedRecord, runId: `cold-${index}`, jobRef: `cold-${index}`, jobId: `cold-job-${index}`,
+    clientId: `earlier-client-${index}`, state: 'completed', executed: 1,
+    workflowName: 'Same title', sourceDocument: `blake3:${String(index + 1).repeat(64)}`,
+  }))
+  const queries: Record<string, string>[] = []
+  let deduplicatedFirstPage = false
+  await page.route(url => url.pathname === '/api/history', route => {
+    const query = Object.fromEntries(new URL(route.request().url()).searchParams)
+    queries.push(query)
+    const lineage = query['workflowLineage']
+    const matching = lineage === producingDoc.lineage || lineage === 'deduplicated-page' ? (deduplicatedFirstPage ? [records[1], records[0]] : records.slice(0, 2))
+      : lineage === 'unrelated' ? records.slice(2) : []
+    const offset = query['cursor'] === 'next' ? 1 : 0
+    return route.fulfill({ json: {
+      ...(lineage ? { project: query['project'], workflowLineage: lineage } : {}),
+      records: matching.slice(offset, offset + 1), ...(offset + 1 < matching.length ? { cursor: 'next' } : {}),
+    } })
+  })
+  await bootAndOpenRuns(page)
+  await page.evaluate(async doc => { await window.__dinksterTest!.app.openDocument(doc as never, 'Same title') }, producingDoc)
+  await chooseRunScope(page, 'workflow')
+  await expect(entryFor(page, 'cold-job-0')).toBeVisible()
+  await page.getByTestId('collection-more').click()
+  await expect(entryFor(page, 'cold-job-1')).toBeVisible()
+  await expect(entryFor(page, 'cold-job-2')).toHaveCount(0)
+  expect(queries.filter(query => query['workflowLineage'] === producingDoc.lineage)
+    .every(query => query['project'] === 'default' && query['clientId'] === undefined)).toBe(true)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app, tab = app.activeTab()!, compiled = app.compileTab(tab)
+    if (!compiled?.ok) throw new Error('Cold history control did not compile')
+    const ref = { connection: compiled.artifact.connection, prompt: 'cold-job-1' }
+    app.registerRun(tab, ref, compiled.artifact)
+    app.store.register(ref, compiled.artifact, Date.now(), { jobRef: 'cold-1' })
+    app.store.apply({ kind: 'completed', execution: ref, timestamp: Date.now() })
+  })
+  await expect(page.getByTestId('execution-row')).toHaveCount(1)
+  await expect(entryFor(page, 'cold-job-1')).toHaveCount(0)
+  await expect(entryFor(page, 'cold-job-0')).toBeVisible()
+  await page.evaluate(async doc => {
+    await window.__dinksterTest!.app.openDocument({ ...doc, lineage: 'unrelated' } as never, 'Same title')
+  }, producingDoc)
+  await expect(entryFor(page, 'cold-job-2')).toBeVisible()
+  await expect(entryFor(page, 'cold-job-0')).toHaveCount(0)
+  await expect(entryFor(page, 'cold-job-1')).toHaveCount(0)
+  deduplicatedFirstPage = true
+  await chooseRunScope(page, 'all')
+  await expect(page.getByTestId('collection-entry')).toHaveCount(0)
+  await page.evaluate(async doc => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument({ ...doc, lineage: 'deduplicated-page' } as never, 'Same title')
+    const tab = app.activeTab()!, compiled = app.compileTab(tab)
+    if (!compiled?.ok) throw new Error('Deduplicated page control did not compile')
+    const ref = { connection: compiled.artifact.connection, prompt: 'deduplicated-live' }
+    app.registerRun(tab, ref, compiled.artifact)
+    app.store.register(ref, compiled.artifact, Date.now(), { jobRef: 'cold-1' })
+    app.store.apply({ kind: 'completed', execution: ref, timestamp: Date.now() })
+  }, producingDoc)
+  await chooseRunScope(page, 'workflow')
+  await expect(page.getByTestId('execution-row')).toHaveCount(1)
+  await expect(entryFor(page, 'cold-job-0')).toHaveCount(0)
+  await expect(entryFor(page, 'cold-job-1')).toHaveCount(0)
+  await expect(page.getByTestId('collection-more')).toBeVisible()
+  await page.getByTestId('collection-more').click()
+  await expect(entryFor(page, 'cold-job-0')).toBeVisible()
+  await expect(entryFor(page, 'cold-job-1')).toHaveCount(0)
 })
 
 test('visible stored rows load details once and keep image/video thumbnails when details are unavailable', async ({ page }) => {

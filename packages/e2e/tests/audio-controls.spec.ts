@@ -1,4 +1,4 @@
-import { expect, nativeAppViewTest as test, type Page } from './fixtures.js'
+import { expect, mockEmptyHistory, nativeAppViewTest as test, type Page } from './fixtures.js'
 import { readFile } from 'node:fs/promises'
 
 const descriptor = { typeId: 'AUDIO', fingerprint: 'audio-source-unchanged', meta: { sample_rate: 48000, channels: 6, layout: '5.1', duration: 12, batch: 3 } }
@@ -23,6 +23,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { uploadLimits: null, version: 'audio-test', schemaWire: 2 }, nodes: {} } }))
   await page.route('/api/mounts*', (route) => route.fulfill({ json: { mountChangesAllowed: false, mounts: [{ id: 'recordings', mode: 'readwrite', state: 'ready' }], importMount: 'recordings' } }))
   await page.route('/api/mounts/locations*', (route) => route.fulfill({ json: { mounts: [{ id: 'recordings', path: '/recordings' }], activeMounts: [{ id: 'recordings', path: '/recordings', mode: 'readwrite', state: 'ready' }], importMount: 'recordings', locations: [] } }))
+  await mockEmptyHistory(page)
   await page.routeWebSocket('**/api/events?*', () => {})
 })
 

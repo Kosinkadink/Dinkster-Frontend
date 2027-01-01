@@ -147,6 +147,11 @@ describe("opening a project editor", () => {
         return Response.json([
           { principalId: person, kind: "human", self: true, categories: {} },
         ]);
+      if (url.pathname.startsWith("/api/projects/"))
+        return Response.json({ project: {
+          id: url.pathname.split("/").at(-1), name: "Project", created: "2027-01-01T00:00:00Z",
+          revision: 1, deleted: false,
+        } });
       if (url.pathname === "/api/library")
         return Response.json({
           records: savedNames.map((name, index) => ({

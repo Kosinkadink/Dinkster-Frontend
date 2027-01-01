@@ -1023,6 +1023,60 @@ it.each([
   },
 );
 
+it('looks up a node without selecting a provider and refuses ambiguous response identities', async () => {
+  const providers = [{ pack: 'legacy', version: '9.0' }, { pack: 'current', version: '1.0' }];
+  let body: unknown = { nodeType: 'models.load', providers };
+  let status = 200;
+  const calls: { url: string; body: unknown }[] = [];
+  const connection = new DinksterConnection({
+    id: C0, baseUrl: '/selected', clientId: 'installer',
+    fetchFn: async (url, init) => {
+      calls.push({ url, body: JSON.parse(init!.body as string) });
+      return jsonResponse(status, body);
+    },
+    webSocketFactory: () => ({}) as WebSocketLike,
+  });
+  expect(await connection.api.packs.providers('models.load')).toEqual(providers);
+  expect(calls).toEqual([{ url: '/selected/api/packs/install/providers', body: { nodeType: 'models.load' } }]);
+  for (body of [{ nodeType: 'other', providers }, { nodeType: 'models.load', providers: null },
+    ...[[providers[0], providers[0]], [{ pack: 'current', version: null }], [{ pack: '', version: '1.0' }]]
+      .map(providers => ({ nodeType: 'models.load', providers }))])
+    await expect(connection.api.packs.providers('models.load')).rejects.toThrow(/provider/);
+  body = { nodeType: 'models.load', providers: [] };
+  expect(await connection.api.packs.providers('models.load')).toEqual([]);
+  status = 503;
+  await expect(connection.api.packs.providers('models.load')).rejects.toMatchObject({ status: 503 });
+  expect(calls.every(({ url }) => url.endsWith('/providers'))).toBe(true);
+});
+
+it('keeps workflow pack requests unpinned but binds review to the selected catalog sources', async () => {
+  const requested = [{ pack: 'image', version: null }, { pack: 'sampling', version: '2.1' }];
+  const selected = [{ pack: 'image', version: '3.2' }, { pack: 'sampling', version: '2.1' }];
+  let sources: unknown = { packs: selected };
+  const calls: { url: string; body: unknown }[] = [];
+  const connection = new DinksterConnection({
+    id: C0, baseUrl: '/selected', clientId: 'installer',
+    fetchFn: async (url, init) => {
+      calls.push({ url, body: JSON.parse(init!.body as string) });
+      return jsonResponse(200, url.endsWith('/cancel')
+        ? { preparation: 'preparation-1', state: 'cancelled', progress: null }
+        : preparedReview({ confirmation: 'opaque', plan: { format: 'dinkster.project-pack-plan/1', sources }, review: 'Trusted selections', expiresInSeconds: 900 }));
+    },
+    webSocketFactory: () => ({}) as WebSocketLike,
+  });
+  const review = await connection.api.packs.planInstall(requested, packSelection);
+  expect(calls[0]).toEqual({ url: '/selected/api/packs/install/prepare', body: { packs: requested, ...packSelection } });
+  expect(review.plan.sources?.packs).toEqual(selected);
+  for (sources of [undefined, { packs: [selected[1]] }, { packs: [...selected, selected[0]] },
+    ...[null, '', '   '].map(version => ({ packs: [{ pack: 'image', version }, selected[1]] })),
+    { packs: [selected[0], { pack: 'sampling', version: '2.2' }] }]) {
+    await expect(connection.api.packs.planInstall(requested, packSelection)).rejects.toThrow(/selection/);
+  }
+  sources = { packs: [...selected, { pack: 'local-provider', version: null }] };
+  expect((await connection.api.packs.planInstall(requested, packSelection)).plan.sources).toEqual(sources);
+  expect(calls.some(({ url }) => url.endsWith('/apply'))).toBe(false);
+});
+
 it.each(["every-project", "only-project"] as const)(
   "retains explicit %s consent and recovers a lost Apply acknowledgement without replay",
   async (scope) => {
@@ -9304,6 +9358,11 @@ describe("workflow library wire", () => {
           : {}),
         extra: ["extra-c"],
         unknown: [{ scope: "local", id: "unreadable" }],
+        unreadable: [{ scope: "local", id: "unreadable" }],
+        nodeNeeds: [
+          { node: "missing.first", pack: null, status: "unknown", reasons: ["No installed provider."] },
+          { node: "tools.node", pack: "tools-a", status: "incompatible", reasons: ["Review input mode."] },
+        ],
       };
       const { conn, requests } = submitHarness((url, init) => {
         if (url.endsWith("/needs")) return jsonResponse(200, needs);
@@ -9356,6 +9415,17 @@ describe("workflow library wire", () => {
     },
     { packs: [], installed: [], extra: [null], unknown: [] },
     { packs: [], installed: [], extra: [], unknown: [{ scope: "local" }] },
+    { packs: [], installed: [], extra: [], unknown: [], unreadable: [{ scope: "local" }] },
+    { packs: [], installed: [], extra: [], unknown: [], nodeNeeds: [
+      { node: "missing", pack: "saved-hint", status: "unknown", reasons: [] },
+    ] },
+    { packs: [], installed: [], extra: [], unknown: [], nodeNeeds: [
+      { node: "present", pack: "tools", status: ["available"], reasons: [] },
+    ] },
+    { packs: [], installed: [], extra: [], unknown: [], nodeNeeds: [
+      { node: "same", pack: null, status: "unknown", reasons: [] },
+      { node: "same", pack: "live", status: "available", reasons: [] },
+    ] },
     { packs: [], installed: [], extra: [] },
     { packs: [], installed: null, extra: [], unknown: [] },
     {
@@ -9939,6 +10009,23 @@ describe("persistent history wire", () => {
     expect(records.slice(2).every((record) => !("thumbnail" in record))).toBe(
       true,
     );
+  });
+
+  it("requires the engine to confirm workflow lineage on every history page", async () => {
+    const req = { scope: "local", project: "project-a", workflowLineage: "workflow-a", limit: 2 };
+    const { conn, requests } = submitHarness(() => jsonResponse(200, {
+      project: req.project, workflowLineage: req.workflowLineage, records: [run], cursor: "next",
+    }));
+    expect(await conn.listHistory(req)).toEqual({ records: [run], cursor: "next" });
+    expect(Object.fromEntries(new URL(requests[0]!.url).searchParams)).toEqual({
+      scope: "local", project: "project-a", workflowLineage: "workflow-a", limit: "2",
+    });
+    for (const echoes of [{}, { project: "project-b", workflowLineage: "workflow-a" }, { project: "project-a", workflowLineage: "workflow-b" }]) {
+      for (const records of [[], [run]]) {
+        const { conn: unsupported } = submitHarness(() => jsonResponse(200, { ...echoes, records }));
+        await expect(unsupported.listHistory({ ...req, cursor: "next" })).rejects.toThrow("scope was not confirmed");
+      }
+    }
   });
 
   it("listHistory throws on a rejected cursor (restart from page one)", async () => {

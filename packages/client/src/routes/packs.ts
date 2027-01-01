@@ -32,6 +32,24 @@ export interface PackReconnectTarget {
 export class PacksRoutes implements RouteMethods<'packs'> {
   constructor(private readonly transport: RouteTransport) {}
 
+  async providers(nodeType: string, signal?: AbortSignal): Promise<readonly { readonly pack: string; readonly version: string }[]> {
+    const response = await callRoute(this.transport, 'packs', 'providers', {
+      body: { nodeType },
+      ...(signal === undefined ? {} : { signal }),
+    })
+    const body: unknown = await response.json()
+    if (!record(body) || body['nodeType'] !== nodeType || !Array.isArray(body['providers']))
+      throw new Error('Malformed node provider response')
+    const packs = new Set<string>()
+    return body['providers'].map((row: unknown) => {
+      if (!record(row) || typeof row['pack'] !== 'string' || !row['pack'].trim() ||
+        typeof row['version'] !== 'string' || !row['version'].trim() || packs.has(row['pack']))
+        throw new Error('Malformed node provider response')
+      packs.add(row['pack'])
+      return { pack: row['pack'], version: row['version'] }
+    })
+  }
+
   async settings(packId: string): Promise<PackSettings> {
     const res = await callRoute(this.transport, 'packs', 'settings', {
       params: { packId },
@@ -80,7 +98,7 @@ export class PacksRoutes implements RouteMethods<'packs'> {
   }
 
   prepare(
-    packs: readonly { readonly pack: string; readonly version: string }[],
+    packs: readonly { readonly pack: string; readonly version: string | null }[],
     selection: PackInstallSelection,
     signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
@@ -259,7 +277,7 @@ export class PacksRoutes implements RouteMethods<'packs'> {
 
   /** Retain an exact, project-bound review. Home alone chooses separate destinations. */
   async planInstall(
-    packs: readonly { readonly pack: string; readonly version: string }[],
+    packs: readonly { readonly pack: string; readonly version: string | null }[],
     selection: PackInstallSelection,
     signal?: AbortSignal,
     onProgress?: (progress: PackPreparationProgress) => void,
@@ -309,6 +327,20 @@ export class PacksRoutes implements RouteMethods<'packs'> {
         (body['expiresInSeconds'] as number) <= 0
       )
         throw new Error('Malformed pack installation plan response')
+      const sources = plan['sources']
+      if (sources !== undefined || packs.some(({ version }) => version === null)) {
+        if (!record(sources) || !Array.isArray(sources['packs']))
+          throw new Error('Malformed pack installation selection')
+        const selected = new Map<string, string | null>()
+        for (const row of sources['packs']) {
+          if (!record(row) || typeof row['pack'] !== 'string' || !row['pack'] ||
+            (row['version'] !== null && typeof row['version'] !== 'string') || row['version'] === '' ||
+            selected.has(row['pack'])) throw new Error('Malformed pack installation selection')
+          selected.set(row['pack'], row['version'])
+        }
+        if (packs.some(({ pack, version }) => !selected.get(pack)?.trim() || version !== null && selected.get(pack) !== version))
+          throw new Error('Pack installation selection does not match the request')
+      }
       const changes = plan['packChanges']
       if (
         changes != null &&

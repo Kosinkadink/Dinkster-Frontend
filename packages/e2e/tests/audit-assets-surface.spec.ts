@@ -3,6 +3,9 @@ import { focusByTab } from './fixtures.js'
 import type { CollectionEntry } from '@dinkster/core'
 
 test('pending pictures keep a neutral place through rendition and byte loading without moving tiles', async ({ page, request }) => {
+  await page.route('/api/assets/access', route => route.fulfill({ json: {
+    assets: (route.request().postDataJSON().digests as string[]).map(digest => ({ digest, status: 'available' })),
+  } }))
   await page.goto('/')
   const mainModule = await (await request.get('/src/main.tsx')).text()
   const renderModule = mainModule.match(/from "([^"]*solid-js_web[^"]*)"/)?.[1]

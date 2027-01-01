@@ -5,7 +5,7 @@ import { useAppMessage } from './locale.js'
 export const isDinksterPack = (id: string): boolean => id.startsWith('dinkster-')
 
 export const packDisplayName = (id: string, name = id): string =>
-  isDinksterPack(id) ? name.replace(/^dinkster[- ]/i, '').replace(/-/g, ' ').toLowerCase() : name
+  isDinksterPack(id) && name === id ? id.replace(/^dinkster-/i, '').replace(/-/g, ' ') : name
 
 export function DinksterPackGroup(props: { readonly count: number; readonly open: boolean; readonly onToggle?: (open: boolean) => void; readonly children: JSX.Element }) {
   const message = useAppMessage()

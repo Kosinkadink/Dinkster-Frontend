@@ -441,7 +441,9 @@ test("saved workflow tiles open the clicked record in a cold or existing editor"
   // Ordinary project Open still restores its selected workflow.
   await home(page);
   await openProject(page, projects[0]!.name);
-  await expect(page).toHaveURL(/\?dinksterProject=bookshop$/);
+  await expect(page).toHaveURL(
+    (url) => url.searchParams.get("dinksterProject") === "bookshop",
+  );
   await assertOpened("Blue study");
   await page.reload();
   await assertOpened("Blue study");
@@ -575,6 +577,16 @@ for (const scenario of [
       }
       if (path === "/api/library")
         return route.fulfill({ json: { records: [], cursor: null } });
+      if (path === "/api/history") {
+        const params = new URL(route.request().url()).searchParams;
+        return route.fulfill({
+          json: {
+            records: [],
+            project: params.get("project"),
+            workflowLineage: params.get("workflowLineage"),
+          },
+        });
+      }
       if (path === "/api/library/chosen") {
         recordRead();
         await recordGate;

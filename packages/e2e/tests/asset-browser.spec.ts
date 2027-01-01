@@ -151,8 +151,10 @@ async function openAsset(page: Page, enterFolder = true, nodeId = 'asset'): Prom
 // restores them); close the dock so the asset editor's collection panel is
 // the only one on the page.
 async function ensureDockClosed(page: Page): Promise<void> {
-  const closeDock = page.getByRole('button', { name: 'Close Primary dock panels' })
-  if (await closeDock.isVisible()) await closeDock.click()
+  for (const name of ['Close Primary dock panels', 'Close Inspector panels']) {
+    const closeDock = page.getByRole('button', { name, exact: true })
+    if (await closeDock.isVisible()) await closeDock.click()
+  }
   await expect(page.getByTestId('collection-panel')).toHaveCount(0)
 }
 

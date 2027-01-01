@@ -1,5 +1,4 @@
-import { gte, valid as validVersion } from "@renovatebot/pep440"
-import { ProjectNeedsCheckError } from "./request-failure.js"
+import { AppFailureError, ProjectNeedsCheckError } from "./request-failure.js"
 import { canonicalJson, createSignal, diag, t, resolveImportedNodePacks } from "@dinkster/core"
 import { RequestFailure, PackInstallError, type LibraryProject, type ProjectNeeds, type PackPreparationProgress, type PackInstallResult } from "@dinkster/client"
 import { type AssetConsentRequest, type ImportAssetReference } from "./dialog-requests.js"
@@ -7,6 +6,9 @@ import { activeProjectId, scopedStorageKey } from "./projects.js"
 import { type Backend, type ProjectPackInstallationReview, type ProjectNeedsReview } from "./app-state-persistence.js"
 import type { AppState } from "./app-state.js";
 import type { BackendLifecycle, TabLifecycle } from "./app-state-piece.js";
+
+const unreadableWorkflows = (needs: ProjectNeeds): ProjectNeeds["unknown"] =>
+  needs.nodeNeeds !== undefined && needs.unreadable !== undefined ? needs.unreadable : needs.unknown;
 
 type ProjectNeedsHost = Pick<
   AppState,
@@ -55,6 +57,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
     {
       readonly review: ProjectNeedsReview;
       readonly environment: { readonly id: string; readonly snapshot: string };
+      readonly versions: ReadonlyMap<string, string | null>;
       readonly recheck: () => Promise<void>;
     }
   >();
@@ -75,6 +78,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
     prepared: ProjectPackInstallationReview,
     result: PackInstallResult,
     tab: ReturnType<ProjectNeedsHost["activeTab"]>,
+    expected: ReadonlyMap<string, string | null>,
   ): Promise<void> {
     if (!tab || !review.owned() || this.app.backendForTab(tab) !== review.backend) {
       this.projectPackInstallations.delete(review.backend);
@@ -131,7 +135,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
         const status = target.supervisor.get();
         const destination = environment?.runDestination;
         if (environment?.id !== result.preferredEnvironmentId || environment.snapshot !== String(result.current) ||
-          !project.uid || project.uid !== review.project.uid || project.deleted || needs.installed === undefined || needs.unknown.length > 0 ||
+          !project.uid || project.uid !== review.project.uid || project.deleted || needs.installed === undefined || unreadableWorkflows(needs).length > 0 ||
           !destination || status?.state !== "ready" || status.instance !== route.instance ||
           status.homeId !== destination.homeId || String(status.selectionEpoch) !== destination.selection ||
           destination.environmentId !== environment.id || destination.snapshot !== environment.snapshot || !status.open || status.open.root !== result.destination ||
@@ -144,10 +148,8 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
             latest.open.installationId === environment.id && generation === target!.connection.principalGeneration.get();
         };
         const installed = new Map(needs.installed.map(({ pack, version }) => [pack, version]));
-        const expected = new Map(review.needs.installed.map(({ pack, version }) => [pack, version]));
-        for (const { pack, version } of review.changes) expected.set(pack, version!);
         const selected = [...new Set([...review.enable, ...review.changes.map(({ pack }) => pack)])];
-        if (selected.some((pack) => installed.get(pack) !== expected.get(pack))) throw new Error(t("projectNeeds.activationChanged"));
+        if (selected.some((pack) => !expected.has(pack) || !installed.has(pack) || installed.get(pack) !== expected.get(pack))) throw new Error(t("projectNeeds.activationChanged"));
         await this.app.refreshBackendSchemas(target);
         if (!target.registry.get() || !owned()) throw new Error(t("projectNeeds.activationReconnect"));
         const latest = await target.connection.getProject(project.id);
@@ -352,12 +354,13 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
         string,
         { pack: string; version: string | null }
       >();
-      const add = (pack: string, version: string | null): void => {
-        required.set(JSON.stringify([pack, version]), { pack, version });
+      const add = (pack: string): void => {
+        required.set(pack, { pack, version: null });
       };
-      for (const pack of needs.packs) add(pack.pack, pack.version);
-      for (const pack of needs.extra) add(pack, null);
-      for (const pack of requested ?? []) add(pack.pack, pack.version);
+      // Saved pack rows retain attribution. Only live node ownership can infer dependencies.
+      if (needs.unreadable !== undefined)
+        for (const node of needs.nodeNeeds ?? []) if (node.pack !== null && node.pack !== "core") add(node.pack);
+      for (const pack of needs.extra) add(pack);
       const errors = new Set<string>();
       const unknownWorkflows: {
         name: string;
@@ -365,7 +368,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
         open: () => Promise<boolean>;
       }[] = [];
       const unknown = await Promise.all(
-        needs.unknown.map(async ({ scope, id }) => {
+        unreadableWorkflows(needs).map(async ({ scope, id }) => {
           try {
             return await backend.connection.getLibraryRecord(id, scope);
           } catch {
@@ -388,7 +391,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
             open: () => this.app.openFromLibrary(record.id, backend.id, owned, record.name),
           });
         }
-      for (const { tab, document, title } of documents) {
+      for (const { document } of documents) {
         for (const imported of resolveImportedNodePacks(
           document,
           registry?.resolve ?? (() => undefined),
@@ -396,41 +399,15 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
           const node =
             document.graphs[imported.graphId]!.nodes[imported.nodeId]!;
           if (node.virtual === true || node.type.startsWith("#")) continue;
-          const saved = document.environment?.nodes[node.type];
           const schema = registry?.resolve(node.type);
-          const pack =
-            saved?.pack ??
-            schema?.pack ??
-            (schema === undefined ? imported.pack : "core");
-          if (pack === undefined) {
-            if (title.trim()) {
-              errors.add(title);
-              if (
-                !unknownWorkflows.some(({ tabIds }) => tabIds.includes(tab.id))
-              ) {
-                unknownWorkflows.push({
-                  name: title,
-                  tabIds: [tab.id],
-                  open: async () => {
-                    const live = this.app.liveTabContinuing(tab.store);
-                    if (!live || !owned()) return false;
-                    this.app.activeTabId.set(live.id);
-                    return true;
-                  },
-                });
-              }
-            }
-            continue;
-          }
-          const version =
-            saved?.pack !== undefined
-              ? document.environment?.packs[pack]?.version
-              : schema === undefined
-                ? imported.version
-                : registry?.packs?.get(pack)?.version;
-          if (pack !== "core") add(pack, version ?? null);
+          // Parsed missing IDs stay unresolved; they are not unreadable records.
+          if (schema === undefined) continue;
+          const pack = schema.pack ?? "core";
+          if (pack !== "core") add(pack);
         }
       }
+      // Only a person's catalog selection pins a version. Workflow stamps are provenance.
+      for (const selection of requested ?? []) required.set(selection.pack, selection);
       const installed = new Map(
         needs.installed.map(({ pack, version }) => [pack, version]),
       );
@@ -446,13 +423,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
       const changes = selected.filter(({ pack, version }) => {
         const current = installed.get(pack);
         if (current === undefined) return true;
-        if (version === null || current === version) return false;
-        return (
-          current === null ||
-          !validVersion(current) ||
-          !validVersion(version) ||
-          !gte(current, version)
-        );
+        return version !== null && current !== version;
       });
       const changing = new Set(changes.map(({ pack }) => pack));
       const enable = [...new Set(selected.map(({ pack }) => pack))]
@@ -466,13 +437,14 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
         owner: Symbol("project-needs"),
       };
       notices.set(projectKey, notice);
-      if (enable.length === 0 && changes.length === 0) {
+      const missingNodes = needs.unreadable === undefined ? [] : (needs.nodeNeeds ?? []).filter((node) => node.status === "unknown");
+      if (enable.length === 0 && changes.length === 0 && missingNodes.length === 0) {
         this.app.problems.clear(notice.owner);
         if (this.projectNeedsReview.get()?.backend === backend)
           this.projectNeedsReview.set(undefined);
         return;
       }
-      this.app.replaceProblems(notice.owner, [
+      this.app.replaceProblems(notice.owner, enable.length === 0 && changes.length === 0 ? [] : [
         diag(
           "warning",
           "validation",
@@ -488,6 +460,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
       const cause = canonicalJson({
         enable,
         changes: [...changes].sort((a, b) => a.pack.localeCompare(b.pack)),
+        missingNodes,
       });
       const storageKey = `${scopedStorageKey("dinkster.projectNeedsShown")}/${encodeURIComponent(backend.baseUrl)}/${projectKey}`;
       try {
@@ -502,7 +475,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
       }
       if (
         automatic &&
-        notice.shown.has(cause) &&
+        notice.shown.has(cause) && missingNodes.length === 0 &&
         this.projectNeedsReview.get()?.backend !== backend
       )
         return;
@@ -562,6 +535,8 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
         "Project or installed packs changed. Review its needs again.",
       );
     }
+    if (unreadableWorkflows(needs).length > 0)
+      throw new AppFailureError({ key: "projectNeeds.identifiedNeedsRequired", retryable: false });
     await review.backend.connection.setProjectExtraPacks(
       project.id,
       [...new Set([...needs.extra, ...review.enable])].sort(),
@@ -616,20 +591,19 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
     current();
     if (
       review.errors.length > 0 ||
-      review.needs.unknown.length > 0 ||
+      unreadableWorkflows(review.needs).length > 0 ||
       review.changes.length === 0 ||
-      review.changes.some(({ version }) => version === null) ||
       new Set(review.changes.map(({ pack }) => pack)).size !==
         review.changes.length
     ) {
-      throw new Error(t("projectNeeds.exactVersionsRequired"));
+      throw new AppFailureError({ key: "projectNeeds.identifiedNeedsRequired", retryable: false });
     }
     const environment =
       await review.backend.connection.activeEnvironment(signal);
     await recheck();
     const packs = review.changes.map(({ pack, version }) => ({
       pack,
-      version: version!,
+      version,
     }));
     const plan = await review.backend.connection.api.packs.planInstall(
       packs,
@@ -644,6 +618,14 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
     await recheck();
     if (performance.now() >= expiresAt)
       throw new Error(t("search.installExpired"));
+    const versions = new Map(review.needs.installed.map(({ pack, version }) => [pack, version]));
+    const selected = new Map(plan.plan.sources?.packs.map(({ pack, version }) => [pack, version]));
+    for (const [pack, version] of selected) versions.set(pack, version);
+    for (const { pack, version } of review.changes) {
+      if (selected.has(pack)) continue;
+      if (version === null) throw new Error(t("projectNeeds.changed"));
+      versions.set(pack, version);
+    }
     const prepared = {
       installation: plan,
       expiresAt,
@@ -658,7 +640,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
         plan.confirmation !== undefined &&
         plan.plan["format"] === "dinkster.project-pack-plan/1"
       ) {
-        this.projectPackReviews.set(result, { review, environment, recheck });
+        this.projectPackReviews.set(result, { review, environment, versions, recheck });
       }
       return result;
     };
@@ -778,7 +760,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
       acknowledged = true;
       if (prepared.scope === "only-project") {
         this.projectPackInstallations.set(backend, "installed");
-        await this.reconnectSeparateProject(review, prepared, result, initiatingTab);
+        await this.reconnectSeparateProject(review, prepared, result, initiatingTab, retained.versions);
         return;
       }
       if (backend.connection.status.get() !== "connected") {
@@ -802,11 +784,7 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
       const running = await backend.connection.activeEnvironment();
       if (needs.installed === undefined)
         throw new Error(t("projectNeeds.activationChanged"));
-      const expected = new Map(
-        review.needs.installed.map(({ pack, version }) => [pack, version]),
-      );
-      for (const { pack, version } of review.changes)
-        expected.set(pack, version!);
+      const expected = retained.versions;
       const selected = [
         ...new Set([
           ...review.enable,
@@ -831,10 +809,10 @@ export class ProjectNeedsController implements BackendLifecycle, TabLifecycle {
         running.snapshot !== environment.snapshot ||
         environment.snapshot !== String(result.current) ||
         environment.id !== retained.environment.id ||
-        needs.unknown.length > 0 ||
+        unreadableWorkflows(needs).length > 0 ||
         selected.some(
           (pack) =>
-            !expected.has(pack) || installed.get(pack) !== expected.get(pack),
+            !expected.has(pack) || !installed.has(pack) || installed.get(pack) !== expected.get(pack),
         )
       ) {
         throw new Error(t("projectNeeds.activationChanged"));

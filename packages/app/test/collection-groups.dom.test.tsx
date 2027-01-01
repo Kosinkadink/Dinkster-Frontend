@@ -31,6 +31,7 @@ describe("CollectionPanel grouped rows", () => {
       "second-pack",
     ];
     const packs = new Map(ids.map((id) => [id, { displayName: id }]));
+    packs.set("dinkster-tool-29", { displayName: "Partner Nodes" });
     const schemas = new Map<string, NodeSchema>(
       ids.map((pack) => [
         pack,
@@ -80,7 +81,7 @@ describe("CollectionPanel grouped rows", () => {
       expect(root.querySelectorAll("[data-entry]")).toHaveLength(32);
       expect(
         root.querySelector('[data-entry="dinkster-tool-29"]')!.textContent,
-      ).toContain("tool 29");
+      ).toContain("Partner Nodes");
       expect(group().querySelector(".collection-initials")).toBeNull();
       group().querySelector("summary")!.click();
       const search = root.querySelector<HTMLInputElement>(

@@ -175,6 +175,7 @@ export const ENGINE_ROUTES = {
     preparationCancel: { method: 'POST', path: '/api/packs/install/preparation/cancel' },
     preparationStatus: { method: 'POST', path: '/api/packs/install/preparation/status' },
     prepare: { method: 'POST', path: '/api/packs/install/prepare' },
+    providers: { method: 'POST', path: '/api/packs/install/providers' },
     reconnect: { method: 'POST', path: '/api/packs/install/preparation/reconnect' },
     settings: { method: 'GET', path: '/api/packs/{packId}/settings' },
     updateSettings: { method: 'PUT', path: '/api/packs/{packId}/settings' },
@@ -227,12 +228,15 @@ export const SUPERVISOR_ROUTES = {
   },
   home: {
     engineLog: { method: 'GET', path: '/supervisor/engine/log' },
+    listRecovery: { method: 'POST', path: '/supervisor/projects/{project}/recovery/list' },
     openEngine: { method: 'POST', path: '/supervisor/engine' },
     openProjectFolder: { method: 'POST', path: '/supervisor/projects/{project}/folder' },
     projectInstallation: { method: 'GET', path: '/supervisor/projects/{project}/installation' },
     provisionalNodes: { method: 'GET', path: '/api/nodes/provisional' },
+    readRecovery: { method: 'POST', path: '/supervisor/projects/{project}/recovery/read' },
     setProjectInstallation: { method: 'PUT', path: '/supervisor/projects/{project}/installation' },
     stopEngine: { method: 'POST', path: '/supervisor/engine/stop' },
+    writeRecovery: { method: 'POST', path: '/supervisor/projects/{project}/recovery/write' },
   },
   installations: {
     allowPackInternet: { method: 'POST', path: '/supervisor/installations/packs/internet' },
@@ -311,6 +315,7 @@ export const PERSON_ONLY_ROUTES = [
   'packs.preparationCancel',
   'packs.preparationStatus',
   'packs.prepare',
+  'packs.providers',
   'packs.reconnect',
   'runtimeSettings.answerSecurity',
 ] as const

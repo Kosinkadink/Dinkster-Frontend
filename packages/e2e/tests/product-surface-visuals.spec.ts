@@ -579,7 +579,18 @@ const emptyVisualBackend = async (route: Route): Promise<void> => {
     path.endsWith("/api/history") ||
     path.endsWith("/api/history/runs")
   ) {
-    await route.fulfill({ json: { records: [] } });
+    const params = new URL(route.request().url()).searchParams;
+    await route.fulfill({
+      json: {
+        records: [],
+        ...(params.has("workflowLineage")
+          ? {
+              project: params.get("project"),
+              workflowLineage: params.get("workflowLineage"),
+            }
+          : {}),
+      },
+    });
   } else if (path.endsWith("/api/projects/default")) {
     await route.fulfill({
       json: {

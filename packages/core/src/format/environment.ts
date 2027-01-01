@@ -35,7 +35,7 @@ export interface EnvironmentSource {
   /** /api/nodes packs table (absent on ComfyUI V1 backends). */
   readonly packs?: ReadonlyMap<string, PackInfo>
   /** /api/nodes "dinkster" header (absent on V1 and older Dinkster backends). */
-  readonly server?: { readonly version: string; readonly schemaWire: number }
+  readonly server?: EnvironmentStamp['dinkster']
   /** The frontend build performing the stamping. */
   readonly frontendVersion?: string
 }
@@ -148,7 +148,13 @@ export function sanitizeEnvironment(raw: unknown): {
     const d = raw['dinkster']
     const version = isObj(d) ? optStr(d['version']) : undefined
     const schemaWire = isObj(d) && typeof d['schemaWire'] === 'number' ? d['schemaWire'] : undefined
-    if (version !== undefined && schemaWire !== undefined) dinkster = { version, schemaWire }
+    const services = isObj(d) ? d['services'] : undefined
+    const name = isObj(services) ? services['name'] : undefined
+    const validServices = name === 'production' || name === 'qa' || name === 'custom'
+    if (services !== undefined && !validServices) dropped.push('dinkster.services')
+    if (version !== undefined && schemaWire !== undefined) dinkster = {
+      version, schemaWire, ...(validServices ? { services: { name } } : {}),
+    }
     else dropped.push('dinkster')
   }
 

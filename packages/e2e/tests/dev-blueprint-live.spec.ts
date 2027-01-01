@@ -2,7 +2,7 @@ import { chooseLibrarySource, expect, nativeTest as test, waitForWorkspaceReady 
 
 test('updated sampler blueprints load even when the browser retained their previous bytes', async ({ page }) => {
   // Routing disables the browser cache. Only the old, unversioned URLs have stale bytes.
-  await page.route(/\/api\/packs\/dinkster-sampling\/blueprints\/k-sampler(-advanced)?$/, async route => {
+  await page.route(/\/api\/packs\/dinkster-core\/blueprints\/k-sampler(-advanced)?$/, async route => {
     const response = await route.fetch()
     await route.fulfill({ response, body: await response.text() + '\n' })
   })
@@ -13,7 +13,7 @@ test('updated sampler blueprints load even when the browser retained their previ
     const position = { x, y: 310 }
     await canvas.dblclick({ position })
     await page.getByTestId('palette-search').fill(name)
-    await page.locator(`[data-key="entry:blueprint:dinkster-sampling/${id}"]`).click()
+    await page.locator(`[data-key="entry:blueprint:dinkster-core/${id}"]`).click()
     await canvas.click({ position })
     await expect.poll(() => page.evaluate(() => {
       const doc = window.__dinksterTest!.app.activeTab()!.store.doc
@@ -23,7 +23,7 @@ test('updated sampler blueprints load even when the browser retained their previ
   const openSearch = async () => {
     await canvas.dblclick({ position: { x: 160, y: 150 } })
     await page.getByTestId('palette-search').fill('KSampler')
-    await expect(page.getByRole('option', { name: 'KSampler dinkster-sampling', exact: true })).toBeVisible()
+    await expect(page.locator('[data-key="entry:blueprint:dinkster-core/k-sampler"]')).toBeVisible()
   }
   await openSearch()
   await expect(page.locator('[data-key^="entry:#"]')).toHaveCount(0)

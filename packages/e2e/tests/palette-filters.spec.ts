@@ -34,7 +34,7 @@ test('in: filters by declared input type with residual text ranking', async ({ p
   await expect(page.locator('[data-key="entry:dinkster.latent.vae_decode"]')).toBeVisible()
   await expect(page.locator('[data-key="entry:dinkster.image.load_image"]')).not.toBeVisible()
   await search.fill('in:latent')
-  const sampler = page.locator('[data-key="entry:blueprint:dinkster-sampling/k-sampler"]')
+  const sampler = page.locator('[data-key="entry:blueprint:dinkster-core/k-sampler"]')
   const count = Number(await rows(page).first().getAttribute('aria-setsize'))
   // Only near-visible results mount; navigate the list to reveal the matching node.
   for (let index = 0; index < count && !await sampler.isVisible(); index++) await search.press('ArrowDown')
@@ -48,7 +48,7 @@ nativeTest('long node names do not overlap their row context or preview pack', a
   await page.getByTestId('palette-search').fill('CLIP Text Encode (SDXL Refiner)')
   const row = page.locator('[data-key="entry:dinkster.sd.clip_text_encode_sdxl_refiner"]')
   await expect(row).toBeVisible()
-  await expect(page.getByTestId('search-preview')).toContainText('dinkster-sd')
+  await expect(page.getByTestId('search-preview')).toContainText('dinkster-model-families')
   await expect.poll(() => row.evaluate((element) => {
     const name = element.querySelector('.dinkster-search-row-title')?.getBoundingClientRect()
     const context = element.querySelector('.dinkster-search-row-detail')?.getBoundingClientRect()

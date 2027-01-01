@@ -469,9 +469,11 @@ export function templateCollectionSource(
             .slice(offset, nextOffset)
             .map(({ template, ref }) => {
               const models = templateModels(template, backend);
+              const installedName = backend.registry.get()?.packs?.get(template.pack)?.displayName;
               const packName =
-                packNames.get(template.pack) ??
-                backend.registry.get()?.packs?.get(template.pack)?.displayName;
+                ref.kind === "local"
+                  ? installedName ?? packNames.get(template.pack)
+                  : packNames.get(template.pack) ?? installedName;
               const assets =
                 backend.registry.get()?.packs?.get(template.pack)?.assets ?? [];
               const declared = assets.filter((asset) =>
@@ -843,7 +845,7 @@ export const runsFilterOf = (
  * Actions are explicit because click-as-activation would make delete
  * unreachable: selecting an entry would open a tab and close the panel.
  */
-export function runsSource(app: AppState): CollectionSource {
+export function runsSource(app: AppState, workflowLineage?: () => string | undefined): CollectionSource {
   return backendCollectionSource(
     {
       id: "runs",
@@ -852,13 +854,19 @@ export function runsSource(app: AppState): CollectionSource {
         const backend = app.libraryBackend();
         if (!backend)
           return { items: [], total: 0, disabledActions: ["clear"] };
-        const cursor = decodeOwnedCursor(backend.id, req.cursor);
+        const lineage = workflowLineage?.();
+        if (workflowLineage && lineage === undefined)
+          return { items: [], total: 0, disabledActions: ["clear"] };
+        const workflow = lineage === undefined ? {} : { project: activeProjectId(), workflowLineage: lineage };
+        const cursorOwner = lineage === undefined ? backend.id : JSON.stringify([backend.id, workflow]);
+        const cursor = decodeOwnedCursor(cursorOwner, req.cursor);
         const filter = runsFilterOf(req.query);
         const listing: Promise<HistoryPage> =
           filter === undefined
             ? Promise.resolve({ records: [] })
             : backend.connection.listHistory({
                 scope: LIBRARY_SCOPE,
+                ...workflow,
                 ...filter,
                 limit: req.limit,
                 ...(cursor !== undefined ? { cursor } : {}),
@@ -869,14 +877,23 @@ export function runsSource(app: AppState): CollectionSource {
             ? listing
             : backend.connection.listHistory({
                 scope: LIBRARY_SCOPE,
+                ...workflow,
                 limit: 1,
               });
         const [page, unfiltered] = await Promise.all([listing, corpus]);
-        const nextCursor = encodeOwnedCursor(backend.id, page.cursor);
+        const nextCursor = encodeOwnedCursor(cursorOwner, page.cursor);
+        // Keep current-session rows (including unstamped runs) in their live
+        // view, without repeating them when durable publication catches up.
+        const tab = lineage === undefined ? undefined : app.tabs.get().find(tab => tab.store.doc.lineage === lineage);
+        const live = tab === undefined ? [] : app.executionsForTab(tab).filter(execution =>
+          !app.hiddenHistoryExecutions.get().has(execution.key) &&
+          execution.status !== "running" && execution.status !== "queued");
+        const records = lineage === undefined ? page.records : page.records.filter(record =>
+          !live.some(execution => execution.ref.connection === backend.id && execution.jobRef === record.jobRef));
         return {
           owner: backend.id,
           disabledActions: unfiltered.records.length === 0 ? ["clear"] : [],
-          items: groupNoOpHistoryRuns(page.records).map((row) =>
+          items: groupNoOpHistoryRuns(records).map((row) =>
             runRowEntry(row, backend),
           ),
           ...(filter === undefined ? { total: 0 } : {}),
@@ -885,6 +902,7 @@ export function runsSource(app: AppState): CollectionSource {
       },
     },
     () => app.libraryBackend(),
+    () => [activeProjectId(), workflowLineage?.()],
   );
 }
 

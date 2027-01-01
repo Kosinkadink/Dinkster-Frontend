@@ -3273,10 +3273,45 @@ function compileImpl(
     }
   }
 
+  // An unwired optional invariant stays absent on both sides of the region.
+  // Work outside-in so a nested region does not invent a value from an absent
+  // parent port. Count, element and state ports keep their strict contracts.
+  const omittedRegionInputs = new Map<string, Set<string>>()
+  for (const region of [...regions.values()].sort((a, b) => a.childPath.length - b.childPath.length)) {
+    const fn = flat.get(region.runtimeId)!
+    const contract = region.node.region!
+    const parent = regionOfPath(region.occ.instancePath)
+    const omitted = new Set<string>()
+    for (const input of fn.elab.inputs) {
+      const id = input.spec.id
+      if (!input.spec.optional || id === contract.countPort || contract.elementPorts?.includes(id) || contract.statePorts?.includes(id)) continue
+      // Promoted widget defaults are sent in pass 3; they already supply this port.
+      const fallback = input.spec.widget && sentWhenUnset(sentSpecOf(input.spec, input.hiddenByScope))
+      const staged = regionInputs.get(fn.runtimeId)?.get(id) ?? fn.inputs[id]
+      const value = staged === undefined ? fallback : staged
+      const link = value === undefined ? undefined : asDinksterLink(value as Json)
+      if (value === undefined || (link?.node === DINKSTER_REGION_PSEUDO_NODE && parent && omittedRegionInputs.get(parent.runtimeId)?.has(link.output))) {
+        omitted.add(input.address.port)
+        delete fn.inputs[id]
+        fn.linkedInputs.delete(id)
+      }
+    }
+    omittedRegionInputs.set(region.runtimeId, omitted)
+  }
   for (const [runtimeId, inputs] of regionInputs) {
     const bodyNode = flat.get(runtimeId)
     if (!bodyNode) continue
+    const owner = regionOfPath(bodyNode.occ.instancePath)
     for (const [inputId, value] of inputs) {
+      const link = asDinksterLink(value)
+      if (owner && link?.node === DINKSTER_REGION_PSEUDO_NODE && omittedRegionInputs.get(owner.runtimeId)?.has(link.output)) {
+        const existing = bodyNode.inputs[inputId]
+        if (existing !== undefined && asDinksterLink(existing as Json)?.node === DINKSTER_REGION_PSEUDO_NODE) {
+          delete bodyNode.inputs[inputId]
+          bodyNode.linkedInputs.delete(inputId)
+        }
+        continue
+      }
       bodyNode.inputs[inputId] = value
       bodyNode.linkedInputs.add(inputId)
       const input = bodyNode.elab.inputs.find((candidate) => candidate.spec.id === inputId)!
@@ -4110,6 +4145,7 @@ function compileImpl(
       if (contract.countPort !== undefined) ports[contract.countPort] = { kind: 'concrete', types: ['INT'] }
       for (const input of fn.elab.inputs) {
         if (input.apiName === undefined || input.spec.sent === false || input.spec.id === contract.countPort) continue
+        if (omittedRegionInputs.get(region.runtimeId)?.has(input.address.port)) continue
         const item = input.spec
         const incoming = nativeInputType(fn, item.id)
         const bodyType = contract.elementPorts?.includes(item.id) && incoming?.kind === 'list' ? incoming.element : incoming
@@ -4301,10 +4337,15 @@ function compileImpl(
  * Switch pick is the one undecidable input - its branch is rolled at queue
  * time - so the closure is a SUPERSET there: every branch's upstream counts
  * as "may run", and no chooser is required.
+ * Failed attempts append their diagnostics to the optional sink, so callers
+ * can explain a refused scope without compiling it again.
  */
-export function scopeClosure(input: CompileInput): ScopeClosure | undefined {
+export function scopeClosure(input: CompileInput, diagnostics?: Diagnostic[]): ScopeClosure | undefined {
   const { result, structural, inactiveExclusive } = compileImpl(input, true)
-  if (!result.ok) return undefined
+  if (!result.ok) {
+    diagnostics?.push(...result.diagnostics)
+    return undefined
+  }
   const included = new Set(Object.values(result.artifact.provenance.toSource))
   return {
     scope: input.scope,

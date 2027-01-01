@@ -1,5 +1,6 @@
 import { expect, test } from "../visual.js";
 import type { WorkflowDocument } from "@dinkster/core";
+import { mockEmptyHistory } from "./fixtures.js";
 
 test("portable projects retain unresolved work without an engine and remember only explicit local choices", async ({
   page,
@@ -134,17 +135,19 @@ test("portable projects retain unresolved work without an engine and remember on
       });
     if (url.pathname === "/supervisor/setup/active")
       return route.fulfill({ json: { activeJob: null } });
-    return route.fulfill({
-      json: {
-        protocol: 1,
-        role: "home",
-        homeId: "portable-home",
-        state: engineRoot ? "ready" : "stopped",
-        ...(engineRoot ? { open: { root: engineRoot, engine: "main" } } : {}),
-        installations: 2,
-        projectsFolder: "/projects",
-      },
-    });
+    if (url.pathname === "/supervisor/status" || url.pathname === "/supervisor/engine")
+      return route.fulfill({
+        json: {
+          protocol: 1,
+          role: "home",
+          homeId: "portable-home",
+          state: engineRoot ? "ready" : "stopped",
+          ...(engineRoot ? { open: { root: engineRoot, engine: "main" } } : {}),
+          installations: 2,
+          projectsFolder: "/projects",
+        },
+      });
+    return route.fulfill({ status: 404, json: { error: "not-found" } });
   });
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
@@ -214,6 +217,7 @@ test("portable projects retain unresolved work without an engine and remember on
       });
     return route.fulfill({ status: 404, json: { error: "not-found" } });
   });
+  await mockEmptyHistory(page);
   await page.goto("/");
   await expect(page.getByTestId("projects-page")).toBeVisible();
   await expect(
@@ -372,6 +376,14 @@ test("portable projects retain unresolved work without an engine and remember on
   await expect(recentlyOpened).toContainText("Opened just now");
   await page.screenshot({ path: testInfo.outputPath("run-once-opened-without-restart.png") });
   await page.getByTestId("projects-page").getByRole("button", { name: project.name, exact: true }).click();
+  await expect(page.getByTestId("app-shell")).toHaveAttribute("data-view", "editor");
+  // A fresh open rechecks the unavailable remembered installation, not the
+  // previous one-off choice. Running elsewhere still needs an explicit choice.
+  await expect(page.getByRole("button", { name: "Select run target", exact: true })).toBeVisible();
+  expect(submissions).toEqual([]);
+  await page.getByRole("button", { name: "Select run target", exact: true }).click();
+  await page.getByRole("button", { name: "Run once", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Nightly experiments", exact: true }).click();
   await expect(page.getByTestId("queue-button")).toBeEnabled();
   expect(preference).toBe("stable-id");
   expect(bindingWrites).toBe(1);
