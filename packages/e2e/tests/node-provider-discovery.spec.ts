@@ -26,7 +26,12 @@ test('missing node discovery preserves explicit release choice and invalidates s
   await page.route('**/api/projects?*', route => route.fulfill({ json: { items: [project], cursor: null } }))
   await page.route('**/api/projects/default', route => route.fulfill({ json: { project } }))
   await page.route('**/api/projects/default/needs', route => route.fulfill({ json: {
-    packs: [{ pack: 'saved-untrusted-hint', version: '99.0' }], extra: [], unknown: [], installed: [],
+    packs: [{ pack: 'saved-untrusted-hint', version: '99.0' }], extra: [], installed: [],
+    unknown: [{ scope: 'local', id: 'readable-unstamped' }], unreadable: [],
+    nodeNeeds: [
+      { node: 'image.catalog', pack: null, status: 'unknown', reasons: ['No installed provider.'] },
+      { node: 'sound.catalog', pack: null, status: 'unknown', reasons: ['No installed provider.'] },
+    ],
   } }))
   await page.route('**/api/packs/install/providers', async route => {
     lookups++
@@ -53,17 +58,18 @@ test('missing node discovery preserves explicit release choice and invalidates s
         nodes: { 'image.catalog': { pack: 'saved-untrusted-hint', signature: 'old-signature' } } },
       graphs: { g0: { id: 'g0', name: 'Root', nodes: {
         first: { id: 'first', type: 'image.catalog', values: {} }, second: { id: 'second', type: 'image.catalog', values: {} },
-      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } }, view: { graphs: {} },
+        third: { id: 'third', type: 'sound.catalog', values: {} },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 3 } }, view: { graphs: {} },
     }, 'Missing image')
     await (app as typeof app & { projectNeeds: { checkProjectNeeds(backend: unknown): Promise<void> } })
       .projectNeeds.checkProjectNeeds(app.backendForTab(app.activeTab()!))
   })
   await openRailPanel(page, 'Problems')
   const panel = page.getByTestId('problems-panel')
-  const find = panel.getByRole('button', { name: 'Find providers', exact: true })
+  const find = panel.locator('[data-key="provider:image.catalog"]').getByRole('button', { name: 'Find providers', exact: true })
   const cancel = panel.getByRole('button', { name: 'Cancel', exact: true })
   const review = panel.getByRole('button', { name: 'Review current-provider 1.0', exact: true })
-  await expect(find).toHaveCount(1)
+  await expect(panel.getByRole('button', { name: 'Find providers', exact: true })).toHaveCount(2)
   await expect(panel.locator('[data-key="pack:saved-untrusted-hint"]')).toHaveCount(0)
   expect(lookups).toBe(0)
   expect(preparations).toEqual([])
@@ -120,11 +126,24 @@ test('missing node discovery preserves explicit release choice and invalidates s
     await expect(review).toHaveCount(0)
     expect(preparations).toEqual([])
   }
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    for (const tab of app.tabs.get()) app.closeTab(tab.id)
+    await app.createWorkflow()
+    await app.settleWorkflow(app.activeTab()!)
+    await (app as typeof app & { projectNeeds: { checkProjectNeeds(backend: unknown): Promise<void> } })
+      .projectNeeds.checkProjectNeeds(app.backendForTab(app.activeTab()!))
+  })
+  await expect(panel.getByRole('button', { name: 'Find providers', exact: true })).toHaveCount(2)
+  await expect(panel.locator('[data-key="pack:saved-untrusted-hint"]')).toHaveCount(0)
+  await panel.screenshot({ path: info.outputPath('closed-saved-needs.png') })
   response = 'multiple'
   await find.click()
   await expect(review).toBeVisible()
   await review.click()
   await expect.poll(() => preparations).toEqual([{ packs: [{ pack: 'current-provider', version: '1.0' }], project: 'default', revision: 1, scope: 'every-project' }])
+  await expect(panel.locator('[data-key="provider:sound.catalog"]')).toBeVisible()
+  await panel.screenshot({ path: info.outputPath('partial-provider-review.png') })
   expect(applications).toBe(0)
   expect(errors).toEqual([])
 })

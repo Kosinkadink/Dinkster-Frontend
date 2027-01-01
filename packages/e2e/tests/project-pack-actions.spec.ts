@@ -90,7 +90,11 @@ for (const entry of ['search', 'import', 'import-unknown', 'browser-import'] as 
         return route.fulfill({ json: { project: project() } })
       })
       await page.route('**/api/projects/default/needs', (route) => route.fulfill({ json: {
-        packs: badgePacks, extra: extras, unknown: [], installed: activated ? requested : [],
+        packs: badgePacks, extra: [...extras, ...badgePacks.map(({ pack }) => pack)], installed: activated ? requested : [],
+        unknown: entry === 'browser-import' && scope === 'every-project' ? [{ scope: 'local', id: 'readable-unstamped' }] : [],
+        unreadable: [],
+        nodeNeeds: [{ node: 'image.catalog', pack: extras.length > 0 ? 'image-tools' : null,
+          status: extras.length > 0 ? 'available' : 'unknown', reasons: [] }],
       } }))
       await page.route(/\/api\/projects\/(sibling|other)\/needs$/, (route) => route.fulfill({ json: {
         packs: [], extra: ['image-tools'], unknown: unknown ? [{ scope: 'workflow', id: 'unavailable' }] : [], installed: [],

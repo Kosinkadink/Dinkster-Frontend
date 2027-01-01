@@ -9358,6 +9358,11 @@ describe("workflow library wire", () => {
           : {}),
         extra: ["extra-c"],
         unknown: [{ scope: "local", id: "unreadable" }],
+        unreadable: [{ scope: "local", id: "unreadable" }],
+        nodeNeeds: [
+          { node: "missing.first", pack: null, status: "unknown", reasons: ["No installed provider."] },
+          { node: "tools.node", pack: "tools-a", status: "incompatible", reasons: ["Review input mode."] },
+        ],
       };
       const { conn, requests } = submitHarness((url, init) => {
         if (url.endsWith("/needs")) return jsonResponse(200, needs);
@@ -9410,6 +9415,14 @@ describe("workflow library wire", () => {
     },
     { packs: [], installed: [], extra: [null], unknown: [] },
     { packs: [], installed: [], extra: [], unknown: [{ scope: "local" }] },
+    { packs: [], installed: [], extra: [], unknown: [], unreadable: [{ scope: "local" }] },
+    { packs: [], installed: [], extra: [], unknown: [], nodeNeeds: [
+      { node: "missing", pack: "saved-hint", status: "unknown", reasons: [] },
+    ] },
+    { packs: [], installed: [], extra: [], unknown: [], nodeNeeds: [
+      { node: "same", pack: null, status: "unknown", reasons: [] },
+      { node: "same", pack: "live", status: "available", reasons: [] },
+    ] },
     { packs: [], installed: [], extra: [] },
     { packs: [], installed: null, extra: [], unknown: [] },
     {

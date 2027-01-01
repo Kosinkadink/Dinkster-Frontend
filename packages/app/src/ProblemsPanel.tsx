@@ -122,8 +122,14 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     return review !== undefined && isProjectBackend(review.backend.baseUrl, review.project.id)
       ? [...new Set(review.changes.map(({ pack }) => pack))].sort() : []
   })
-  const unresolvedTypes = createMemo(() => [...new Set((props.importedNodes?.() ?? [])
-    .filter((node) => node.status !== 'installed' && !node.type.startsWith('#')).map((node) => node.type))].sort())
+  const unresolvedTypes = createMemo(() => {
+    const review = projectNeeds()
+    const tab = props.app.activeTab()
+    const saved = tab && review?.backend === props.app.backendForTab(tab) && review.current() && review.needs.unreadable !== undefined
+      ? (review.needs.nodeNeeds ?? []).filter((node) => node.status === 'unknown').map((node) => node.node) : []
+    return [...new Set([...saved, ...(props.importedNodes?.() ?? [])
+      .filter((node) => node.status !== 'installed' && !node.type.startsWith('#')).map((node) => node.type)])].sort()
+  })
   const [providerLookup, setProviderLookup] = createSignal<ProviderLookup>()
   let providerController: AbortController | undefined
   const [install, setInstall] = createSignal<PackInstallReview>()

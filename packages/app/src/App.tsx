@@ -2459,6 +2459,8 @@ export function App(props: {
       const missingPackCount = new Set([
         ...importedNodes().filter((node) => node.status !== "installed" && !node.type.startsWith("#"))
           .map((node) => `provider:${node.type}`),
+        ...(tab && managedReview?.backend === app.backendForTab(tab) && managedReview.current() && managedReview.needs.unreadable !== undefined
+          ? (managedReview.needs.nodeNeeds ?? []).filter((node) => node.status === "unknown").map((node) => `provider:${node.node}`) : []),
         ...(managedReview?.changes.map(({ pack }) => `pack:${pack}`) ?? []),
       ]).size;
       if (lines.length === 0 && missingPackCount === 0) return undefined;
@@ -4898,11 +4900,14 @@ export function App(props: {
               {(review) => (
                 <Show
                   when={
-                    review.changes.length === 0 ||
-                    !isProjectBackend(
-                      review.backend.baseUrl,
-                      review.project.id,
-                    )
+                    (review.enable.length > 0 ||
+                      review.changes.length > 0 ||
+                      review.unknownWorkflows.length > 0) &&
+                    (review.changes.length === 0 ||
+                      !isProjectBackend(
+                        review.backend.baseUrl,
+                        review.project.id,
+                      ))
                   }
                 >
                   <ProjectNeedsPrompt app={app} review={review} />

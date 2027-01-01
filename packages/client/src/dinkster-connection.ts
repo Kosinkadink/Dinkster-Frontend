@@ -3765,7 +3765,9 @@ export class DinksterConnection {
       new Set(installed.map(({ pack }) => pack)).size !== installed.length
     )
       throw invalid();
-    const unknown = body["unknown"].map((raw: unknown) => {
+    const readRecords = (rows: unknown): ProjectNeeds["unknown"] => {
+      if (!Array.isArray(rows)) throw invalid();
+      return rows.map((raw: unknown) => {
       if (typeof raw !== "object" || raw === null || Array.isArray(raw))
         throw invalid();
       const record = raw as Record<string, unknown>;
@@ -3777,7 +3779,28 @@ export class DinksterConnection {
       )
         throw invalid();
       return { scope: record["scope"], id: record["id"] };
-    });
+      });
+    };
+    const unknown = readRecords(body["unknown"]);
+    const unreadable = body["unreadable"] === undefined ? undefined : readRecords(body["unreadable"]);
+    let nodeNeeds: ProjectNeeds["nodeNeeds"];
+    if (body["nodeNeeds"] !== undefined) {
+      if (!Array.isArray(body["nodeNeeds"])) throw invalid();
+      const seen = new Set<string>();
+      nodeNeeds = body["nodeNeeds"].map((raw: unknown) => {
+        if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw invalid();
+        const row = raw as Record<string, unknown>;
+        if (typeof row["node"] !== "string" || !row["node"].trim() || seen.has(row["node"]) ||
+          !["available", "incompatible", "unknown"].includes(String(row["status"])) ||
+          (row["status"] === "unknown" ? row["pack"] !== null
+            : typeof row["pack"] !== "string" || !row["pack"].trim()) ||
+          !Array.isArray(row["reasons"]) || !row["reasons"].every((reason: unknown) => typeof reason === "string"))
+          throw invalid();
+        seen.add(row["node"]);
+        return { node: row["node"], pack: row["pack"] as string | null,
+          status: row["status"] as "available" | "incompatible" | "unknown", reasons: row["reasons"] as string[] };
+      });
+    }
     for (const field of ["canWrite", "hasInstalledNodes"]) {
       if (body[field] !== undefined && typeof body[field] !== "boolean")
         throw invalid();
@@ -3787,6 +3810,8 @@ export class DinksterConnection {
       ...(installed === undefined ? {} : { installed }),
       extra: body["extra"] as string[],
       unknown,
+      ...(unreadable === undefined ? {} : { unreadable }),
+      ...(nodeNeeds === undefined ? {} : { nodeNeeds }),
       ...(body["canWrite"] === undefined
         ? {}
         : { canWrite: body["canWrite"] as boolean }),
