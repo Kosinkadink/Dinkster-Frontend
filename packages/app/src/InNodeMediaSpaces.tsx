@@ -84,7 +84,7 @@ function EditorVideoControls(props: { transport: VideoTransport; source: MediaPi
   </div>
 }
 
-function createCropControls(props: MediaSpaceProps) {
+function createCropControls(props: MediaSpaceProps & { videoEdits?: boolean }) {
   const message = useAppMessage()
   const preview = props.preview
   const [draft, setDraft] = createSignal<CanvasCropBox>()
@@ -142,6 +142,7 @@ function createCropControls(props: MediaSpaceProps) {
   const note = () => {
     const box = kept()
     if (known() && props.source) {
+      if (props.videoEdits && typeof box === 'object') return message('inNodeCrop.bounds', { ...box })
       const fitted = normalized(), dimensions = size()
       return fitted ? message('inNodeCrop.kept', { width: Math.round(fitted.width * dimensions.width), height: Math.round(fitted.height * dimensions.height) }) : message('inNodeMedia.notKnown')
     }

@@ -2099,6 +2099,24 @@ describe('editors shown in the node', () => {
 })
 
 describe('editor rows', () => {
+  it('keeps edit switches together above the picture without moving the active fields', () => {
+    const edits = ['trim', 'crop', 'frames']
+    const schema = schemaOf([
+      { kind: 'editor', id: 'picture', widget: { widgetType: 'TRIM', options: { editSwitches: edits }, reads: {} } },
+      ...edits.map(id => ({ kind: 'choice' as const, id, required: true, shared: [], options: [
+        { key: 'off', rows: [] }, { key: 'on', rows: [widget('amount')] },
+      ] })),
+    ])
+    const layout = layoutNode(schema, { ...nodeData, dynamic: {
+      trim: { selected: 'off' }, crop: { selected: 'on' }, frames: { selected: 'off' },
+    } }, defaultTokens, measure, widgetMeasure)
+    const rows = layout.rows.filter(row => row.kind === 'widget')
+    expect(rows.map(row => row.inputId)).toEqual([...edits, 'picture', 'crop.amount'])
+    expect(rows.slice(0, 3).map(row => row.derivedValue)).toEqual([false, true, false])
+    expect(new Set(rows.slice(0, 3).map(row => row.y)).size).toBe(1)
+    expect(rows[3]!.y).toBeGreaterThan(rows[0]!.y)
+  })
+
   const viewport: NodeSchema['body'][number] = {
     kind: 'editor', id: 'viewport',
     widget: { widgetType: 'LOAD_3D', options: {}, writes: { state: 'view_state' }, reads: { width: 'width', model: 'model', color: 'mode.tint' } },

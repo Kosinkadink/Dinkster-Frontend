@@ -384,6 +384,7 @@
   "inNodeMedia.pause": "暂停",
   "inNodeCrop.incoming": "输入 {width} x {height}",
   "inNodeCrop.kept": "保留 {width} x {height}",
+  "inNodeCrop.bounds": "在 {x}, {y} 保留 {width} x {height}",
   "inNodeCrop.lastRun": "上次运行：{size}",
   "inNodeTrim.oneFrame": "保留 1 帧",
   "inNodeTrim.keptCount": "保留 {count} 帧",
