@@ -469,9 +469,11 @@ export function templateCollectionSource(
             .slice(offset, nextOffset)
             .map(({ template, ref }) => {
               const models = templateModels(template, backend);
+              const installedName = backend.registry.get()?.packs?.get(template.pack)?.displayName;
               const packName =
-                packNames.get(template.pack) ??
-                backend.registry.get()?.packs?.get(template.pack)?.displayName;
+                ref.kind === "local"
+                  ? installedName ?? packNames.get(template.pack)
+                  : packNames.get(template.pack) ?? installedName;
               const assets =
                 backend.registry.get()?.packs?.get(template.pack)?.assets ?? [];
               const declared = assets.filter((asset) =>
