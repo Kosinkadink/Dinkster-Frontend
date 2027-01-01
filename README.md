@@ -1,10 +1,19 @@
 # Dinkster-Frontend
 
-This repository contains Dinkster's browser editor, workflow compiler and
-shared UI. To create workflows, start with the
-[Dinkster guide](https://github.com/Kosinkadink/Dinkster) or
-[install Desktop](https://github.com/Kosinkadink/Dinkster-Desktop#install-and-open-desktop).
-Both include the editor. You only need this checkout to develop the frontend.
+The editor comes with Dinkster. Download the **Desktop 0.2.10-rc.4 preview**
+for your computer:
+
+- [Windows x64 with NVIDIA CUDA](https://github.com/Kosinkadink/Dinkster-Desktop/releases/download/desktop-v0.2.10-rc.4/Dinkster-0.2.10-rc.4-Setup.exe)
+- [Linux x64 with NVIDIA CUDA](https://github.com/Kosinkadink/Dinkster-Desktop/releases/download/desktop-v0.2.10-rc.4/Dinkster-0.2.10-rc.4-linux-x86_64.AppImage)
+- [macOS 14+ on Apple Silicon with MPS](https://github.com/Kosinkadink/Dinkster-Desktop/releases/download/desktop-v0.2.10-rc.4/Dinkster-0.2.10-rc.4-macos-arm64.zip)
+
+Follow [Desktop setup](https://github.com/Kosinkadink/Dinkster-Desktop#install-and-open-desktop),
+confirm the GPU build in Home and open a project. Import the
+[first-image workflow](https://github.com/Kosinkadink/Dinkster/blob/main/docs/quickstart-sd15.json)
+and choose **Run**. Use **Updates** in Home to review app and engine updates
+separately. Stable does not offer preview builds. See the
+[Dinkster guide](https://github.com/Kosinkadink/Dinkster) for model setup and
+browser installation. You only need this checkout to develop the frontend.
 
 ## Run from source
 
@@ -14,14 +23,17 @@ version used by CI. Clone `Dinkster` and `Dinkster-Frontend` side by side.
 For matching API definitions, use the Dinkster commit named by `DINKSTER_REF`
 in [the CI pins](.github/ci-siblings.json).
 
-From their parent directory, start the development engine. On Windows, use
-`.\run.ps1 --no-browser` instead. The first run downloads dependencies and
-prepares a contributor environment. See the [source quickstart](https://github.com/Kosinkadink/Dinkster/blob/main/docs/quickstart.md)
-for platform prerequisites, storage locations and model setup.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/). From
+the parent directory, prepare and start a development engine. The example
+uses Linux with NVIDIA CUDA. Replace `linux-nvidia` with `win-nvidia` on
+Windows or `mac-arm64` on Apple Silicon. For older NVIDIA hardware on Windows,
+check the [driver requirements](https://github.com/Kosinkadink/Dinkster/blob/main/docs/environments-and-updates.md#choosing-the-nvidia-variant)
+before selecting `win-nvidia-cu126`. Setup downloads the dependencies.
 
 ```sh
 cd Dinkster
-./run.sh --no-browser
+uv run --no-project python scripts/develop.py setup --variant linux-nvidia --yes
+uv run --no-project python scripts/develop.py start --port 3639 --yes
 ```
 
 In a second terminal, start from the same parent directory:
