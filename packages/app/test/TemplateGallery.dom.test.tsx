@@ -96,7 +96,7 @@ describe('Template collection', () => {
 })
 
 describe('TemplatesPage', () => {
-  it('shows installed and registry sources with registry names before declared names and raw ids', async () => {
+  it('uses installed presentation for installed templates and registry names for registry templates', async () => {
     const app = new AppState()
     const backend = app.libraryBackend()!
     backend.templatesEnabled.set(true)
@@ -107,6 +107,7 @@ describe('TemplatesPage', () => {
       packs: {
         'installed-images': { displayName: 'Declared images' },
         'declared-tools': { displayName: 'Declared tools' },
+        'registry-images': { displayName: 'Different installed name' },
       },
     }))
     const template = (pack: string, name: string) => ({ pack, id: name, name, digest: 'sha256:a' })
@@ -135,7 +136,7 @@ describe('TemplatesPage', () => {
       onBlank={() => {}} onOpenStorage={() => {}} />, host)
     try {
       for (const [title, name, source] of [
-        ['Installed example', 'Published images', 'Installed pack'],
+        ['Installed example', 'Declared images', 'Installed pack'],
         ['Declared example', 'Declared tools', 'Installed pack'],
         ['Raw example', 'unlisted-pack', 'Installed pack'],
         ['Registry example', 'Registry images', 'Registry'],
