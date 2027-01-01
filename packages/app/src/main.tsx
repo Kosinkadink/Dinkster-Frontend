@@ -176,7 +176,9 @@ async function startProjectEditor(
   await initializeWorkspace(projectId, desktopWindow?.context.id)
   const person = await currentProjectPerson()
   initializeProjectScope(projectId, person)
-  const editor = await startEditor(host, desktopLocale, desktopWindow, shell, projectName, await createAppState(), { restoreProject: true, ...(onFrame ? { onFrame } : {}) })
+  const project = await engineProjectRead(sharedShellSession().connection, projectId)()
+  const app = await createAppState(project.uid ? { projectId, personId: person, projectUid: project.uid } : undefined)
+  const editor = await startEditor(host, desktopLocale, desktopWindow, shell, projectName, app, { restoreProject: true, ...(onFrame ? { onFrame } : {}) })
   const desktop = desktopBridge()
   if (!desktop?.reportUpdateHealth) return editor.dispose
   // Updates keeps this editor mounted. A report interrupted by navigation needs
@@ -251,9 +253,11 @@ async function startEditor(
     {...(shell ? { shell } : {})}
   />, host)
   editors.add(app)
+  const stopNavigationGuard = shell?.registerNavigationGuard?.(crossOrigin => app.prepareForNavigation(crossOrigin))
   const dispose = (): void => {
     if (disposed) return
     disposed = true
+    stopNavigationGuard?.()
     editors.delete(app)
     disposeRender()
     disposeLocale()

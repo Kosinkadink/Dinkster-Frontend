@@ -2,13 +2,10 @@
  * Where the one app stands under the always-on process: the projects page or
  * one project's editor, and how a project opens.
  *
- * A project opens in the shared app (a fade, no page load) only when its
- * installation's engine speaks the schema wire version this build speaks and
- * the installation has not chosen a frontend of its own. Otherwise the
- * installation's own frontend opens at the process's installation frontend
- * address with a page load. The check uses the wire version this code speaks,
- * never a declared range. Once the selected frontend is loaded at its own
- * address, Shell reuses it for that installation's compatible projects.
+ * Build identity belongs to the JavaScript loaded in this document, not to
+ * the server's current files: an update can replace them underneath this page.
+ * Matching builds can share a document; other builds use the installation's
+ * frontend address. Schema compatibility alone cannot identify a build.
  */
 import { supportsSchemaWire } from "@dinkster/core";
 import {
@@ -20,12 +17,13 @@ import {
   fetchSupervisorStatusResponse,
   probeOriginHead,
   requestFailure,
+  supervisorApi,
   type SupervisorProbe,
   type SupervisorProgress,
   type SupervisorStatus,
 } from "@dinkster/client";
 import { createSignal, type Accessor } from "solid-js";
-import { PROJECT_URL_PARAM, validProjectId } from "./projects.js";
+import { PROJECT_URL_PARAM, RECOVERY_SLOT_PARAM, RECOVERY_SOURCE_PARAM, validProjectId, workflowRecoverySource } from "./projects.js";
 
 declare const __DINKSTER_BUILD__: string | undefined;
 
@@ -101,6 +99,8 @@ export interface InstallationFrontend {
   readonly selected: string | null;
   /** Whether it has a frontend the installation frontend address can serve. */
   readonly available: boolean;
+  /** Immutable identity from the installation's served build.json, when known. */
+  readonly build?: string;
 }
 
 export interface ProjectInstallation {
@@ -119,6 +119,12 @@ export interface HomeStatus {
   readonly progress?: SupervisorProgress | undefined;
   readonly libraryPause?: "updating" | "moving";
   readonly installationFrontend?: string;
+  /** Home's bound shared listener, supplied only on installation listeners. */
+  readonly sharedFrontend?: string;
+  /** Build currently served by Home's shared listener, when known. */
+  readonly sharedFrontendBuild?: string;
+  readonly frontendKind?: "installed" | "folder" | "dev";
+  readonly selectionEpoch?: number;
   readonly openFolder?: boolean;
   readonly projectsFolder?: string;
   readonly frontendBuild?: string;
@@ -145,7 +151,7 @@ export interface SupervisorStatusSnapshot {
 
 export type OpenPath =
   | { readonly kind: "here" }
-  | { readonly kind: "own"; readonly reason: "older" | "development" }
+  | { readonly kind: "own"; readonly reason: "older" | "development" | "build" }
   | { readonly kind: "unavailable" };
 
 const NEW_PROJECT_PARAM = "newProject";
@@ -365,7 +371,11 @@ async function fetchSupervisorSnapshot(
     return { home, probe, raw: record };
   } catch (error) {
     if (error instanceof Error && error.name !== "SyntaxError")
-      return { home: undefined, probe: classifySupervisorError(error), raw: undefined };
+      return {
+        home: undefined,
+        probe: classifySupervisorError(error),
+        raw: undefined,
+      };
     return { home: undefined, probe: { kind: "absent" }, raw: undefined };
   }
 }
@@ -535,14 +545,29 @@ export function viewFromUrl(url: URL): ShellView {
     kind: "projects",
     newProject: url.searchParams.has(NEW_PROJECT_PARAM),
     ...(installationRoot ? { installationRoot } : {}),
-    ...(url.searchParams.has("updates") ? { place: "updates" as const }
-      : url.searchParams.has("installations") ? { place: "installations" as const } : {}),
+    ...(url.searchParams.has("updates")
+      ? { place: "updates" as const }
+      : url.searchParams.has("installations")
+        ? { place: "installations" as const }
+        : {}),
   };
 }
 
-/** The address of a view, keeping the current address's other parameters. */
-export function urlForView(current: URL, view: ShellView): URL {
-  const url = new URL(current.href);
+/** Keep local parameters in-document; carry only window identity to another origin. */
+export function urlForView(
+  current: URL,
+  view: ShellView,
+  destination?: URL,
+): URL {
+  const url = new URL(destination?.href ?? current.href);
+  if (destination !== undefined) {
+    for (const key of ["dinksterWindow", "dinksterWindowKind", RECOVERY_SLOT_PARAM, RECOVERY_SOURCE_PARAM]) {
+      const value = current.searchParams.get(key);
+      if (value !== null) url.searchParams.set(key, value);
+    }
+    const source = workflowRecoverySource();
+    if (source !== undefined) url.searchParams.set(RECOVERY_SOURCE_PARAM, source);
+  }
   url.searchParams.delete(PROJECT_URL_PARAM);
   url.searchParams.delete("dinksterWorkflow");
   url.searchParams.delete(NEW_PROJECT_PARAM);
@@ -551,7 +576,8 @@ export function urlForView(current: URL, view: ShellView): URL {
   url.searchParams.delete("installations");
   if (view.kind === "editor") {
     url.searchParams.set(PROJECT_URL_PARAM, view.projectId);
-    if (view.workflowId) url.searchParams.set("dinksterWorkflow", view.workflowId);
+    if (view.workflowId)
+      url.searchParams.set("dinksterWorkflow", view.workflowId);
   } else if (view.place) url.searchParams.set(view.place, "");
   else if (view.installationRoot)
     url.searchParams.set(INSTALLATION_PARAM, view.installationRoot);
@@ -562,15 +588,76 @@ export function urlForView(current: URL, view: ShellView): URL {
 /** How a project on an installation with these facts opens from this build. */
 export function openPath(
   facts: InstallationFrontend | undefined,
+  loadedInstallation = false,
+  sharedDevelopment = false,
 ): OpenPath {
-  // An installation the process cannot describe opens here; its engine says the rest.
-  if (facts === undefined) return { kind: "here" };
-  if (facts.selected === null && supportsSchemaWire(facts.wire)) return { kind: "here" };
+  // Unknown identity cannot establish equality with the shared document.
+  if (facts === undefined)
+    return loadedInstallation || sharedDevelopment
+      ? { kind: "here" }
+      : { kind: "own", reason: "build" };
+  const knownBuild =
+    typeof facts.build === "string" &&
+    facts.build !== "" &&
+    facts.build !== "development";
+  if (
+    supportsSchemaWire(facts.wire) &&
+    ((sharedDevelopment && facts.selected === null) ||
+      (knownBuild
+        ? FRONTEND_BUILD !== "development" && facts.build === FRONTEND_BUILD
+        : loadedInstallation))
+  )
+    return { kind: "here" };
   if (!facts.available) return { kind: "unavailable" };
   return {
     kind: "own",
-    reason: facts.selected === null ? "older" : "development",
+    reason:
+      facts.selected !== null
+        ? "development"
+        : supportsSchemaWire(facts.wire)
+          ? "build"
+          : "older",
   };
+}
+
+function browserLocalHost(hostname: string): boolean {
+  const host = hostname.replace(/\.$/, "");
+  return (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    /^127\.\d+\.\d+\.\d+$/.test(host) ||
+    host === "[::1]" ||
+    host === "0.0.0.0" ||
+    host === "[::]" ||
+    /^\[::ffff:7f[0-9a-f]{2}:/.test(host)
+  );
+}
+
+/** Navigation authority comes from Home status, never from a return URL parameter. */
+export function frontendOrigin(value: string | undefined): URL | undefined {
+  if (value === undefined) return undefined;
+  try {
+    const url = new URL(value);
+    // A remote Home's loopback address points at the browser's machine.
+    // Do not probe it or substitute the remote hostname for a different listener.
+    if (
+      browserLocalHost(url.hostname) &&
+      !browserLocalHost(globalThis.location?.hostname ?? "")
+    )
+      return undefined;
+    if (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.username === "" &&
+      url.password === "" &&
+      url.pathname === "/" &&
+      url.search === "" &&
+      url.hash === ""
+    )
+      return url;
+  } catch {
+    // A malformed status address cannot become a navigation destination.
+  }
+  return undefined;
 }
 
 /** The status of the always-on process serving this page, or undefined when none does. */
@@ -588,14 +675,40 @@ export async function readInstallationFrontends(): Promise<
   const { data } = await fetchSupervisorInstallations<{
     installations: readonly { root: string; frontend: InstallationFrontend }[];
   }>();
-  return new Map((data?.installations ?? []).map((row) => [row.root, row.frontend]));
+  return new Map(
+    (data?.installations ?? []).map((row) => [row.root, row.frontend]),
+  );
 }
 
 export async function readProjectInstallation(
   project: string,
+  expectedProjectUid?: string,
 ): Promise<ProjectInstallation | undefined> {
-  const { root, installationId } = await fetchSupervisorProjectInstallation(project);
-  if (root === null) return undefined;
+  const { root, installationId, preferredEnvironmentId, project: selectedProject } = await fetchSupervisorProjectInstallation(project);
+  if (expectedProjectUid !== undefined && selectedProject?.uid !== expectedProjectUid)
+    return undefined;
+  if (root === null) {
+    // A missing remembered installation is not permission to run somewhere else.
+    if (preferredEnvironmentId !== null) return undefined;
+    const { data } = await fetchSupervisorInstallations<{
+      installations: readonly { root: string; installationId?: string; name?: string }[];
+    }>();
+    if (data?.installations.length !== 1) return undefined;
+    const row = data.installations[0]!;
+    try {
+      const facts = await supervisorApi("").installations.facts<{
+        environmentId?: string;
+        current?: number | null;
+        host?: { kind: string };
+      }>(row.root);
+      if (!facts.environmentId || facts.current == null ||
+        (facts.host?.kind !== "local" && facts.host?.kind !== "wsl")) return undefined;
+      // This is a session choice, never a write to the project's remembered preference.
+      return { ...row, engine: "main" };
+    } catch {
+      return undefined;
+    }
+  }
   if (typeof root !== "string" || !root)
     throw new Error("Malformed project installation");
   return {

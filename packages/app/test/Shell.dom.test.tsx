@@ -5,12 +5,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DINKSTER_SCHEMA_WIRE_VERSION } from "@dinkster/core";
 import { Shell, type ShellNavigation } from "../src/Shell.js";
 import { initializeProjectScope, PROJECT_URL_PARAM } from "../src/projects.js";
-import type { HomeStatus, InstallationFrontend } from "../src/shell-route.js";
+import {
+  FRONTEND_BUILD,
+  requestSupervisorSnapshot,
+  type HomeStatus,
+  type InstallationFrontend,
+} from "../src/shell-route.js";
 
 const here = DINKSTER_SCHEMA_WIRE_VERSION;
 const installations: Record<string, InstallationFrontend> = {
-  "/same": { wire: here, selected: null, available: true },
-  "/broken": { wire: here, selected: null, available: true },
+  "/same": {
+    wire: here,
+    selected: null,
+    available: true,
+    build: FRONTEND_BUILD,
+  },
+  "/broken": {
+    wire: here,
+    selected: null,
+    available: true,
+    build: FRONTEND_BUILD,
+  },
   "/older": { wire: here + 1, selected: null, available: true },
   "/developed": { wire: here, selected: "folder", available: true },
   "/other-developed": { wire: here, selected: "folder", available: true },
@@ -64,6 +79,7 @@ function mount(
         return Response.json({
           project: {
             id: decodeURIComponent(project[1]!),
+            uid: "11111111-1111-4111-8111-111111111111",
             name: decodeURIComponent(project[1]!),
             created: "2026-01-01T00:00:00Z",
             revision: 1,
@@ -168,6 +184,117 @@ describe("the one app shell", () => {
     document.body.replaceChildren();
   });
 
+  it.each(["here", "own", "unavailable"] as const)("resolves late setup through %s without replacing the editor or remembering a target", async (path) => {
+    let ready = false;
+    const frontend = path === "here" ? installations["/same"] : {
+      wire: path === "unavailable" ? here + 1 : here,
+      selected: null,
+      available: path !== "unavailable",
+      build: "another-frontend-build",
+    };
+    const view = mount(
+      { role: "home", state: "stopped" },
+      new Map([
+        ["/supervisor/projects/film/installation", async () =>
+          Response.json({ root: null, preferredEnvironmentId: null,
+            project: { uid: "11111111-1111-4111-8111-111111111111" } })],
+        ["/supervisor/installations", async () => Response.json({
+          installations: ready ? [{ root: "/same", frontend }] : [],
+        })],
+        ["/supervisor/installations/facts?root=%2Fsame", async () => Response.json({
+          environmentId: "local-environment", host: { kind: "local" }, current: 1,
+        })],
+      ]),
+    );
+    view.shell.openProject("film");
+    await vi.waitFor(() => expect(view.editors).toEqual(["film"]));
+    expect(view.shell.runTarget!.expectedEnvironmentId()).toBeUndefined();
+    ready = true;
+    view.become({ state: "ready", open: { root: "/same", engine: "main" } });
+    if (path === "here") {
+      await vi.waitFor(() => expect(view.shell.runTarget!.expectedEnvironmentId()).toBe("local-environment"), { timeout: 4000 });
+      expect(view.shell.runTarget!.editorChange?.()).toBeUndefined();
+    } else {
+      await vi.waitFor(() => expect(view.shell.runTarget!.editorChange?.()).toBeDefined(), { timeout: 4000 });
+      expect(view.shell.runTarget!.expectedEnvironmentId()).toBeUndefined();
+      expect(typeof view.shell.runTarget!.editorChange?.()?.reopen).toBe(path === "own" ? "function" : "undefined");
+      expect(view.opened).toEqual([]);
+      expect(view.navigated).toEqual([]);
+    }
+    expect(view.editors).toEqual(["film"]);
+    expect(view.recorded).toEqual(["film"]);
+    if (path === "own") {
+      view.shell.runTarget!.editorChange!()!.reopen!();
+      await vi.waitFor(() => expect(view.opened).toMatchObject([{ root: "/same", engine: "main" }]));
+      view.become({ state: "ready", installationFrontend: "http://127.0.0.1:3637" });
+      await vi.waitFor(() => expect(view.navigated).toEqual([`http://127.0.0.1:3637/?${PROJECT_URL_PARAM}=film`]));
+      expect(view.editors).toEqual(["film"]);
+    }
+    view.shell.runTarget!.clear();
+    window.dispatchEvent(new Event("focus"));
+    expect(view.shell.runTarget!.expectedEnvironmentId()).toBeUndefined();
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  });
+
+  it.each(["refused", "ready-changed", "project-changed", "epoch-changed"] as const)("discards automatic run authority when %s while its read is pending", async (change) => {
+    let ready = false;
+    let epochChanged = false;
+    let factsReads = 0;
+    let choiceReads = 0;
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+    const view = mount({ role: "home", state: "stopped" }, new Map([
+      ["/supervisor/projects/film/installation", async () => {
+        choiceReads += 1;
+        return Response.json({ root: null, preferredEnvironmentId: null, project: {
+          uid: ready && change === "project-changed"
+            ? "22222222-2222-4222-8222-222222222222"
+            : "11111111-1111-4111-8111-111111111111",
+        } });
+      }],
+      ["/supervisor/installations", async () => Response.json({
+        installations: ready ? [{ root: "/same", frontend: epochChanged
+          ? { ...installations["/same"], build: "new-editor-build" }
+          : installations["/same"] }] : [],
+      })],
+      ["/supervisor/installations/facts?root=%2Fsame", async () => {
+        if (++factsReads === 2) await barrier;
+        return Response.json({ environmentId: "old-environment", host: { kind: "local" }, current: 1 });
+      }],
+    ]));
+    view.shell.openProject("film");
+    await vi.waitFor(() => expect(view.shell.opening()).toBeUndefined());
+    expect(view.editors).toEqual(["film"]);
+    const retained = view.root.querySelector("main")!;
+    retained.textContent = "unsaved library A work";
+    ready = true;
+    view.become({ state: "ready", selectionEpoch: 1, open: { root: "/same", engine: "main" } });
+    await requestSupervisorSnapshot("", undefined, true);
+    if (change === "project-changed") {
+      await vi.waitFor(() => expect(choiceReads).toBeGreaterThan(1));
+    } else {
+      await vi.waitFor(() => expect(factsReads).toBe(2));
+      if (change === "refused") view.shell.runTarget!.clear();
+      else {
+        epochChanged = change === "epoch-changed";
+        view.become({ state: "ready", selectionEpoch: 2, open: {
+          root: epochChanged ? "/same" : "/other-developed", engine: "main",
+        } });
+        await requestSupervisorSnapshot("", undefined, true);
+      }
+    }
+    release();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(view.shell.runTarget!.expectedEnvironmentId()).toBeUndefined();
+    if (epochChanged) {
+      await vi.waitFor(() => expect(view.shell.runTarget!.editorChange?.()?.reopen).toBeTypeOf("function"));
+      expect(view.navigated).toEqual([]);
+    }
+    expect(view.root.querySelector("main")).toBe(retained);
+    expect(retained.textContent).toBe("unsaved library A work");
+    expect(view.opened).toEqual([]);
+  });
+
   it("preserves the mounted editor when another client changes installation", async () => {
     let replacementReady = false;
     const reads = new Map([
@@ -178,7 +305,12 @@ describe("the one app shell", () => {
             installations: [
               {
                 root: "/same",
-                frontend: { wire: here, selected: null, available: false },
+                frontend: {
+                  wire: here,
+                  selected: null,
+                  available: false,
+                  build: FRONTEND_BUILD,
+                },
               },
               {
                 root: "/replacement",
@@ -186,6 +318,7 @@ describe("the one app shell", () => {
                   wire: replacementReady ? here : null,
                   selected: null,
                   available: false,
+                  build: FRONTEND_BUILD,
                 },
               },
             ],
@@ -306,15 +439,10 @@ describe("the one app shell", () => {
       vi.useFakeTimers();
       history.replaceState(null, "", "/?dinksterProject=film");
       let releaseBinding!: () => void;
-      let releaseFacts!: () => void;
-      let factsStarted = false;
       let composing = true;
       let bindingReads = 0;
       const binding = new Promise<void>((resolve) => {
         releaseBinding = resolve;
-      });
-      const facts = new Promise<void>((resolve) => {
-        releaseFacts = resolve;
       });
       const view = mount(
         {
@@ -336,20 +464,10 @@ describe("the one app shell", () => {
               await binding;
             },
           ],
-          [
-            "/supervisor/installations",
-            () => {
-              factsStarted = true;
-              return facts;
-            },
-          ],
         ]),
       );
       try {
         await vi.advanceTimersByTimeAsync(0);
-        expect(factsStarted).toBe(true);
-        releaseFacts();
-        await facts;
         expect(view.text("app-shell-editor")).toBe("");
         await vi.advanceTimersByTimeAsync(1000);
         expect(bindingReads).toBe(1);
@@ -368,7 +486,6 @@ describe("the one app shell", () => {
         expect(view.opened).toEqual([]);
         expect(view.navigated).toEqual([]);
       } finally {
-        releaseFacts();
         releaseBinding();
         view.dispose();
         vi.useRealTimers();
@@ -501,7 +618,9 @@ describe("the one app shell", () => {
     view.shell.showProjects();
     await vi.waitFor(() => expect(view.page()).not.toBeNull());
     view.shell.returnToEditor();
-    expect(view.shell.view()).toEqual({ kind: "editor", projectId: "film" });
+    await vi.waitFor(() =>
+      expect(view.shell.view()).toEqual({ kind: "editor", projectId: "film" }),
+    );
     expect(view.shell.opening()).toBeUndefined();
     await vi.waitFor(() => expect(view.page()).toBeNull());
     expect(
@@ -602,6 +721,142 @@ describe("the one app shell", () => {
     view.dispose();
   });
 
+  it("uses loaded build identity on reopen and returns to Home's authoritative origin", async () => {
+    history.replaceState(
+      null,
+      "",
+      "/?dinksterProject=film&dinksterWindow=primary&dinksterWindowKind=primary&unrelated=private",
+    );
+    let build = FRONTEND_BUILD;
+    const reads = new Map<string, () => Promise<Response>>([
+      [
+        "/supervisor/installations",
+        async () =>
+          Response.json({
+            installations: [
+              {
+                root: "/same",
+                frontend: {
+                  wire: here,
+                  selected: null,
+                  available: true,
+                  build,
+                },
+              },
+            ],
+          }),
+      ],
+      [`${location.origin}/`, async () => new Response("")],
+      ["http://127.0.0.1:3638/", async () => new Response("")],
+    ]);
+    const view = mount(
+      {
+        role: "home",
+        state: "ready",
+        open: { root: "/same", engine: "main" },
+        installationFrontend: location.origin,
+        sharedFrontend: "http://127.0.0.1:3638",
+        // The server can update underneath an already loaded document.
+        frontendBuild: "updated-build",
+      },
+      reads,
+    );
+    await vi.waitFor(() => expect(view.editors).toEqual(["film"]));
+    expect(view.navigated).toEqual([]);
+    const editor = view.root.querySelector(
+      '[data-testid="app-shell-editor"]',
+    )!.firstChild;
+    view.shell.returnToEditor();
+    await vi.waitFor(() => expect(view.shell.opening()).toBeUndefined());
+    expect(view.editors).toEqual(["film"]);
+    expect(editor?.isConnected).toBe(true);
+
+    build = "updated-build";
+    const beforeRefusal = view.opened.length;
+    const stopGuard = view.shell.registerNavigationGuard!(async () => {
+      throw new Error("Draft admission refused");
+    });
+    view.shell.openProject("film", { root: "/same", engine: "main" });
+    await vi.waitFor(() => expect(view.shell.opening()?.failed).toBeTruthy());
+    expect(view.navigated).toEqual([]);
+    expect(view.opened).toHaveLength(beforeRefusal);
+    expect(view.disposed).toEqual([]);
+    expect(editor?.isConnected).toBe(true);
+    stopGuard();
+    view.shell.openProject("film", { root: "/same", engine: "main" });
+    await vi.waitFor(() =>
+      expect(view.navigated).toEqual([
+        `${location.origin}/?dinksterWindow=primary&dinksterWindowKind=primary&dinksterProject=film`,
+      ]),
+    );
+    expect(view.editors).toEqual(["film"]);
+    expect(view.disposed).toEqual([]);
+    expect(view.shell.opening()?.reason).toBe(
+      "This installation uses a different editor build.",
+    );
+
+    // Returning directly from another build must find Home's existing drafts.
+    build = "shared-current-build";
+    view.become({ sharedFrontendBuild: build });
+    view.shell.openProject("other-film", { root: "/same", engine: "main" });
+    await vi.waitFor(() =>
+      expect(view.navigated.at(-1)).toBe(
+        "http://127.0.0.1:3638/?dinksterWindow=primary&dinksterWindowKind=primary&dinksterProject=other-film",
+      ),
+    );
+    expect(view.editors).toEqual(["film"]);
+    expect(editor?.isConnected).toBe(true);
+
+    history.replaceState(
+      null,
+      "",
+      "/?dinksterProject=film&dinksterWindow=workflow-7&dinksterWindowKind=workflow&dinksterRecoverySlot=7&unrelated=private",
+    );
+    view.shell.showProjects({ place: "updates" });
+    await vi.waitFor(() =>
+      expect(view.navigated.at(-1)).toBe(
+        "http://127.0.0.1:3638/?dinksterWindow=workflow-7&dinksterWindowKind=workflow&dinksterRecoverySlot=7&updates=",
+      ),
+    );
+    expect(view.disposed).toEqual([]);
+  });
+
+  it.each(["192.0.2.10", "127.attacker.example"])(
+    "keeps a remote browser at %s away from server-advertised loopback editors",
+    async (host) => {
+      vi.stubGlobal("location", new URL(`http://${host}:3638/`));
+      const view = mount({
+        role: "home",
+        state: "ready",
+        sharedFrontend: "http://127.0.0.1:3638",
+      });
+      view.shell.openProject("bookshop", { root: "/older", engine: "main" });
+      await vi.waitFor(() => expect(view.opened).toHaveLength(1));
+      view.become({
+        state: "ready",
+        installationFrontend: "http://127.0.0.1:3637",
+      });
+      await vi.waitFor(() =>
+        expect(
+          view.navigated.length > 0 ||
+            view.shell.opening()?.failed !== undefined,
+        ).toBe(true),
+      );
+      expect(view.shell.opening()?.failed).toBeDefined();
+      expect(view.navigated).toEqual([]);
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(([input]) =>
+            String(input).startsWith("http://127."),
+          ),
+      ).toBe(false);
+      view.shell.showProjects();
+      expect(view.shell.view().kind).toBe("projects");
+      expect(view.navigated).toEqual([]);
+    },
+  );
+
   it("opens an installation on another wire version at its own address once its engine is ready", async () => {
     const view = mount();
     view.shell.openProject("bookshop", {
@@ -692,7 +947,12 @@ describe("the one app shell", () => {
         installations: [
           {
             root: "/none",
-            frontend: { wire: here, selected: null, available: true },
+            frontend: {
+              wire: here,
+              selected: null,
+              available: true,
+              build: FRONTEND_BUILD,
+            },
           },
         ],
       }),
@@ -767,6 +1027,21 @@ describe("the one app shell", () => {
     history.replaceState(null, "", "/?dinksterProject=bookshop");
     const reads = new Map<string, () => Promise<Response>>([
       [`${location.origin}/`, async () => new Response("")],
+      [
+        "/supervisor/installations",
+        async () =>
+          Response.json({
+            installations: Object.entries(installations).map(
+              ([root, frontend]) => ({
+                root,
+                frontend:
+                  root === "/developed"
+                    ? { ...frontend, build: FRONTEND_BUILD }
+                    : frontend,
+              }),
+            ),
+          }),
+      ],
     ]);
     const view = mount(
       {
@@ -800,7 +1075,12 @@ describe("the one app shell", () => {
   });
 
   it("waits behind library updates and moves without duplicate opens, follows moved installations, and retains library errors", async () => {
-    installations["/moved"] = { wire: here, selected: null, available: true };
+    installations["/moved"] = {
+      wire: here,
+      selected: null,
+      available: true,
+      build: FRONTEND_BUILD,
+    };
     let projectRoot = "/same";
     let status: HomeStatus = {
       role: "home",
@@ -998,11 +1278,13 @@ describe("the one app shell", () => {
       wire: here,
       selected: null,
       available: true,
+      build: FRONTEND_BUILD,
     };
     installations["/release-b"] = {
       wire: here,
       selected: null,
       available: true,
+      build: FRONTEND_BUILD,
     };
     let projectRoot = "/release-a";
     let requests = 0;
@@ -1088,7 +1370,12 @@ describe("the one app shell", () => {
             installations: [
               {
                 root: "/release-a",
-                frontend: { wire: here, selected: null, available: false },
+                frontend: {
+                  wire: here,
+                  selected: null,
+                  available: false,
+                  build: FRONTEND_BUILD,
+                },
               },
               {
                 root: "/release-b",
@@ -1096,6 +1383,7 @@ describe("the one app shell", () => {
                   wire: installationReads >= 3 ? here : null,
                   selected: null,
                   available: false,
+                  build: FRONTEND_BUILD,
                 },
               },
             ],

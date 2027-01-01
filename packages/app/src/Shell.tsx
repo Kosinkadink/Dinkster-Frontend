@@ -11,9 +11,9 @@
  *
  * A project whose installation needs its own frontend shows the page's
  * opening state while its engine starts, then the screen fades to the frame
- * colour and the browser loads that frontend at the installation frontend
- * address, which starts on the same colour (index.html) and fades its first
- * frame in.
+ * colour and the browser loads that frontend at Home's shared address when
+ * its build matches, otherwise at the installation frontend address. The
+ * document starts on the same colour (index.html) and fades its first frame in.
  */
 import {
   createEffect,
@@ -25,7 +25,6 @@ import {
   type Accessor,
   type JSX,
 } from "solid-js";
-import { supportsSchemaWire } from "@dinkster/core";
 import {
   probeNoCorsOrigin,
   recordProjectOpened,
@@ -40,11 +39,14 @@ import { sharedShellSession, type ShellSession } from "./shell-session.js";
 import { activeProjectId, clearProjectBrowserState } from "./projects.js";
 import { ProductToast } from "@dinkster/ui";
 import {
+  FRONTEND_BUILD,
+  frontendOrigin,
   openPath,
   readHomeStatus,
   readInstallationFrontends,
   readProjectInstallation,
   sameInstallation,
+  subscribeSupervisorStatus,
   urlForView,
   viewFromUrl,
   type HomeStatus,
@@ -93,6 +95,10 @@ export interface ShellNavigation {
   readonly recovery?: HomeRecovery;
   readonly runTarget?: {
     readonly expectedEnvironmentId: Accessor<string | undefined>;
+    readonly editorChange?: Accessor<{
+      readonly reason: string;
+      readonly reopen?: () => void;
+    } | undefined>;
     clear(): void;
   };
   readonly view: Accessor<ShellView>;
@@ -116,6 +122,7 @@ export interface ShellNavigation {
   }): void;
   returnToEditor(): void;
   cancelOpening(): void;
+  registerNavigationGuard?(guard: (crossOrigin: boolean) => Promise<void>): () => void;
 }
 
 export type ProjectsPageComponent = (props: {
@@ -164,9 +171,14 @@ export function Shell(props: {
       if (recorded) invalidateProjectsStore(session.connection, projectId);
     });
   };
-  const loadedInstallation =
-    props.home.installationFrontend !== undefined &&
-    new URL(props.home.installationFrontend).origin === location.origin
+  const sharedFrontend = frontendOrigin(props.home.sharedFrontend);
+  const sharedDevelopment =
+    FRONTEND_BUILD === "development" &&
+    (props.home.frontendKind === "dev" || import.meta.env.DEV) &&
+    sharedFrontend === undefined &&
+    frontendOrigin(props.home.installationFrontend)?.origin !== location.origin;
+  let loadedInstallation =
+    frontendOrigin(props.home.installationFrontend)?.origin === location.origin
       ? props.home.open
       : undefined;
   let alive = true;
@@ -234,18 +246,38 @@ export function Shell(props: {
   const [opening, setOpening] = createSignal<ProjectOpening>();
   const [editorProject, setEditorProject] = createSignal<string>();
   const [editorProjectName, setEditorProjectName] = createSignal<string>();
+  let editorProjectUid: string | undefined;
+  let runTargetRevision = 0;
   const [expectedEnvironmentId, setExpectedEnvironmentId] = createSignal<string>();
-  const captureRunTarget = async (installation: ShellInstallation | undefined): Promise<void> => {
+  const [unresolvedProject, setUnresolvedProject] = createSignal<string>();
+  const [editorChange, setEditorChange] = createSignal<{
+    readonly reason: string;
+    readonly reopen?: () => void;
+  }>();
+  const [readySelection, setReadySelection] = createSignal<Pick<HomeStatus, "open" | "selectionEpoch"> | undefined>(undefined, {
+    // Reopening the same installation can select a different editor.
+    equals: (a, b) => a === b || (a !== undefined && b !== undefined &&
+      a.selectionEpoch === b.selectionEpoch && sameInstallation(a.open, b.open)),
+  });
+  const captureRunTarget = async (
+    installation: ShellInstallation | undefined,
+    current: () => boolean = () => true,
+  ): Promise<boolean> => {
     const selectionAttempt = attempt;
+    const revision = ++runTargetRevision;
     setExpectedEnvironmentId(undefined);
-    if (!installation) return;
+    if (!installation) return false;
     try {
       const facts = await supervisorApi("").installations.facts<{ environmentId?: string | null }>(installation.root);
-      if (selectionAttempt === attempt && typeof facts.environmentId === "string" && facts.environmentId !== "")
+      if (alive && selectionAttempt === attempt && revision === runTargetRevision && current() &&
+        typeof facts.environmentId === "string" && facts.environmentId !== "") {
         setExpectedEnvironmentId(facts.environmentId);
+        return true;
+      }
     } catch {
       // Unreadable identity blocks running, never portable editing or saving.
     }
+    return false;
   };
   const [notification, setNotification] = createSignal<{
     readonly message: string;
@@ -255,6 +287,7 @@ export function Shell(props: {
   let heldHost!: HTMLDivElement;
   let coverElement!: HTMLDivElement;
   let disposeEditor: (() => void) | undefined;
+  let navigationGuard: ((crossOrigin: boolean) => Promise<void>) | undefined;
   let openInstallation: ProjectInstallation | undefined = props.home.open;
   let home: HomeStatus | undefined =
     view().kind === "editor" ? props.home : undefined;
@@ -369,6 +402,8 @@ export function Shell(props: {
     await mounting.catch(() => undefined);
     if (run !== attempt) return;
     mounting = (async () => {
+      await navigationGuard?.(false);
+      if (run !== attempt) return;
       disposeEditor?.();
       disposeEditor = undefined;
       setEditorProject(undefined);
@@ -451,6 +486,10 @@ export function Shell(props: {
         throw routeFailure("supervisor", "status", 503, status.detail);
       }
       home = status;
+      if (
+        !sameInstallation(loadedInstallation, status.open) ||
+        status.selectionEpoch !== props.home.selectionEpoch
+      ) loadedInstallation = undefined;
       return waited;
     }
     return waited;
@@ -461,6 +500,7 @@ export function Shell(props: {
     run: number,
   ): Promise<void> => {
     if (sameInstallation(openInstallation, installation)) return;
+    loadedInstallation = undefined;
     const answer = await recovery.read(async () =>
       run === attempt
         ? registerEngine(installation, () => run === attempt)
@@ -483,9 +523,10 @@ export function Shell(props: {
   const openElsewhere = async (
     projectId: string,
     installation: ShellInstallation,
-    reason: "older" | "development",
+    reason: "older" | "development" | "build",
     run: number,
     workflowId?: string,
+    build?: string,
   ): Promise<void> => {
     const name = nameOf(installation);
     const base = {
@@ -494,17 +535,21 @@ export function Shell(props: {
       reason: message(
         reason === "older"
           ? "shell.opening.reason.older"
-          : "shell.opening.reason.development",
+          : reason === "development"
+            ? "shell.opening.reason.development"
+            : "shell.opening.reason.build",
       ),
     };
     setOpening(base);
     push({ kind: "projects", newProject: false });
     if (!pageShown() || !pageOpaque()) await fadePage(true);
     try {
+      await navigationGuard?.(true);
+      if (run !== attempt) return;
       await openInstallationEngine(installation, run);
-      let status: HomeStatus | undefined;
+      let destination: URL | undefined;
       while (run === attempt) {
-        status = await recovery.read(async () => {
+        const status = await recovery.read(async () => {
           const answer = await readHomeStatus();
           if (answer === undefined)
             throw routeFailure("supervisor", "status");
@@ -512,29 +557,39 @@ export function Shell(props: {
         });
         if (status?.state === "failed")
           throw routeFailure("supervisor", "status", 200, status.detail);
-        if (
-          status?.state === "ready" &&
-          status.installationFrontend !== undefined
-        ) {
-          const answered = await probeNoCorsOrigin(
-            status.installationFrontend + "/",
-          );
+        // Prefer the same code at Home's origin, where its existing drafts live.
+        // The loaded document and the shared listener may be different builds.
+        const matchingHome =
+          build !== undefined && build !== "" && build !== "development" &&
+          build === status.sharedFrontendBuild
+            ? frontendOrigin(status.sharedFrontend)
+            : undefined;
+        destination = matchingHome ?? frontendOrigin(status.installationFrontend);
+        if (status.state === "ready" && sameInstallation(status.open, installation)) {
+          if (destination === undefined)
+            throw routeFailure("supervisor", "status");
+          const answered = await probeNoCorsOrigin(destination.href);
           if (answered) break;
         }
         await wait(ENGINE_POLL_MS);
       }
-      if (run !== attempt || status?.installationFrontend === undefined) return;
+      if (run !== attempt || destination === undefined) return;
       await cover(true);
       if (run !== attempt) return void cover(false);
-      const target = urlForView(new URL(status.installationFrontend + "/"), {
+      await navigationGuard?.(true);
+      if (run !== attempt) return void cover(false);
+      const target = urlForView(new URL(location.href), {
         kind: "editor",
         projectId,
         ...(workflowId ? { workflowId } : {}),
-      });
+      }, destination);
       recordOpened(projectId);
       (props.navigate ?? ((url) => location.assign(url)))(target.href);
     } catch (error) {
-      if (run === attempt) setOpening(failedOpening(base, installation, error));
+      if (run === attempt) {
+        void cover(false);
+        setOpening(failedOpening(base, installation, error));
+      }
     }
   };
 
@@ -557,8 +612,13 @@ export function Shell(props: {
         })
       : message("shell.opening.here");
     setOpening({ projectId, line });
+    setEditorChange(undefined);
+    setUnresolvedProject(installation === undefined ? projectId : undefined);
     let initialProjectName = projectName;
+    let projectUid: string | undefined;
     try {
+      if (replacing || starting) await navigationGuard?.(false);
+      if (run !== attempt) return;
       const waitedBefore = await waitLibraryPause(run);
       if (run !== attempt) return;
       if (waitedBefore === "moving") {
@@ -569,13 +629,13 @@ export function Shell(props: {
         if (run !== attempt) return;
         if (moved !== undefined) installation = moved;
       }
-      if (starting && initialProjectName === undefined) {
+      if (installation === undefined || (starting && initialProjectName === undefined)) {
         // Home serves the library now; during engine startup it may refuse project reads.
-        initialProjectName = (
-          await recovery.read(() =>
-            engineProjectRead(session.connection, projectId)(),
-          )
-        ).name;
+        const project = await recovery.read(() =>
+          engineProjectRead(session.connection, projectId)(),
+        );
+        initialProjectName ??= project.name;
+        projectUid = project.uid;
         if (run !== attempt) return;
       }
       await captureRunTarget(installation);
@@ -597,8 +657,10 @@ export function Shell(props: {
         }
       }
     } catch (error) {
-      if (run === attempt && installation !== undefined)
-        setOpening(failedOpening({ projectId, line }, installation, error));
+      if (run === attempt)
+        setOpening(installation !== undefined
+          ? failedOpening({ projectId, line }, installation, error)
+          : { projectId, line, ...openingProblem(error), failed: message("shell.opening.editorFailed") });
       return;
     }
     if (run !== attempt) return;
@@ -614,7 +676,10 @@ export function Shell(props: {
     }
     try {
       await recovery.read(() => mount(projectId, run, initialProjectName));
-      if (run === attempt) editorInstallation = openInstallation;
+      if (run === attempt) {
+        editorInstallation = openInstallation;
+        editorProjectUid = projectUid;
+      }
     } catch (error) {
       if (run !== attempt) return;
       console.warn("Project editor could not open", error);
@@ -660,58 +725,34 @@ export function Shell(props: {
       home = undefined;
       facts = undefined;
     }
-    if (
-      projectId === editorProject() &&
-      openInstallation !== undefined &&
-      sameInstallation(editorInstallation, openInstallation) &&
-      (installation === undefined ||
-        sameInstallation(editorInstallation, installation))
-    ) {
-      if (installation !== undefined) await captureRunTarget(installation);
-      if (run !== attempt) return;
-      setOpening(undefined);
-      push({ kind: "editor", projectId, ...(workflowId ? { workflowId } : {}) });
-      delete editorHost.dataset["stage"];
-      delete editorHost.dataset["stageScope"];
-      void fadePage(false);
-      if (covered()) void cover(false);
-      return;
-    }
     setOpening({ projectId, line: message("shell.opening.here") });
-    const installationFacts = readFacts();
     const initial = initialProject;
     initialProject = undefined;
-    if (installation === undefined) {
-      try {
-        const waited = await waitLibraryPause(run);
-        if (run !== attempt) return;
-        if (waited === "moving") facts = undefined;
+    try {
+      const waited = await waitLibraryPause(run);
+      if (run !== attempt) return;
+      if (waited !== undefined) facts = undefined;
+      if (installation === undefined || waited === "moving") {
         installation =
           initial?.projectId === projectId && waited === undefined
             ? initial.installation
             : await recovery.read(() => readProjectInstallation(projectId));
-      } catch (error) {
-        if (run !== attempt) return;
-        push({ kind: "projects", newProject: false });
-        setOpening({
-          projectId,
-          line: message("shell.opening.here"),
-          ...openingProblem(error),
-          failed: message("shell.opening.editorFailed"),
-        });
-        if (!pageShown() || !pageOpaque()) await fadePage(true);
-        return;
       }
+    } catch (error) {
+      if (run !== attempt) return;
+      push({ kind: "projects", newProject: false });
+      const base = { projectId, line: message("shell.opening.here") };
+      setOpening(installation !== undefined
+        ? failedOpening(base, installation, error)
+        : { ...base, ...openingProblem(error), failed: message("shell.opening.editorFailed") });
+      if (!pageShown() || !pageOpaque()) await fadePage(true);
+      return;
     }
     // Home serves portable work even when this machine has no chosen engine.
     if (installation === undefined)
       return openHere(projectId, undefined, run, projectName, workflowId);
-    let frontend =
-      installation === undefined
-        ? undefined
-        : (await installationFacts).get(installation.root);
+    let frontend = (await readFacts()).get(installation.root);
     if (
-      installation !== undefined &&
       frontend?.wire === null &&
       !frontend.available
     ) {
@@ -729,23 +770,22 @@ export function Shell(props: {
         frontend = (await readFacts()).get(installation.root);
       }
     }
-    const path =
-      installation === undefined
-        ? { kind: "unavailable" as const }
-        : sameInstallation(loadedInstallation, installation) &&
-            frontend?.available &&
-            supportsSchemaWire(frontend.wire)
-          ? { kind: "here" as const }
-          : openPath(frontend);
+    // Only arrival may use an unidentified own frontend. A later explicit open
+    // reloads it because an override can change without a comparable build ID.
+    const path = openPath(
+      frontend,
+      run === 1 && sameInstallation(loadedInstallation, installation),
+      sharedDevelopment,
+    );
     if (run !== attempt) return;
-    const target = installation;
-    if (path.kind === "own" && target !== undefined)
+    if (path.kind === "own")
       return openElsewhere(
         projectId,
-        { ...target, ...installation },
+        installation,
         path.reason,
         run,
         workflowId,
+        frontend?.build,
       );
     if (path.kind === "unavailable") {
       push({ kind: "projects", newProject: false });
@@ -753,19 +793,57 @@ export function Shell(props: {
       setOpening({
         projectId,
         line: message("shell.opening.here"),
-        failed: message(
-          installation === undefined
-            ? "shell.opening.editorFailed"
-            : "shell.opening.unavailable",
-        ),
-        ...(installation === undefined ? {} : { requiresEditorUpdate: true }),
+        failed: message("shell.opening.unavailable"),
+        requiresEditorUpdate: true,
       });
+      return;
+    }
+    if (
+      projectId === editorProject() &&
+      openInstallation !== undefined &&
+      sameInstallation(editorInstallation, openInstallation) &&
+      sameInstallation(editorInstallation, installation)
+    ) {
+      await captureRunTarget(installation);
+      if (run !== attempt) return;
+      setOpening(undefined);
+      push({ kind: "editor", projectId, ...(workflowId ? { workflowId } : {}) });
+      delete editorHost.dataset["stage"];
+      delete editorHost.dataset["stageScope"];
+      void fadePage(false);
+      if (covered()) void cover(false);
       return;
     }
     return openHere(projectId, installation, run, projectName, workflowId);
   };
 
+  const showProjects = (next: Extract<ShellView, { kind: "projects" }>, pop = false): void => {
+    const run = ++attempt;
+    setOpening(undefined);
+    if (sharedFrontend !== undefined && sharedFrontend.origin !== location.origin) {
+      void Promise.resolve().then(() => navigationGuard?.(true)).then(() => cover(true)).then(() => navigationGuard?.(true)).then(() => {
+        if (run === attempt)
+          (props.navigate ?? ((url) => location.assign(url)))(urlForView(new URL(location.href), next, sharedFrontend).href);
+      }).catch(error => {
+        if (run === attempt) {
+          void cover(false);
+          setOpening({ projectId: editorProject() ?? activeProjectId(),
+            line: message("shell.opening.here"), ...openingProblem(error), failed: message("shell.opening.editorFailed") });
+        }
+      });
+      return;
+    }
+    if (pop) setView(next);
+    else push(next);
+    if (!pageShown() || !pageOpaque()) void fadePage(true);
+    if (covered()) void cover(false);
+  };
+
   const navigation: ShellNavigation = {
+    registerNavigationGuard: guard => {
+      navigationGuard = guard;
+      return () => { if (navigationGuard === guard) navigationGuard = undefined; };
+    },
     session,
     recovery,
     view,
@@ -798,7 +876,12 @@ export function Shell(props: {
           tone: "info",
         });
     },
-    runTarget: { expectedEnvironmentId, clear: () => setExpectedEnvironmentId(undefined) },
+    runTarget: { expectedEnvironmentId, editorChange, clear: () => {
+      runTargetRevision += 1;
+      setEditorChange(undefined);
+      setUnresolvedProject(undefined);
+      setExpectedEnvironmentId(undefined);
+    } },
     openProject: (projectId, installation, projectName, workflowId) =>
       void open(projectId, installation, projectName, workflowId),
     returnToEditor: () => {
@@ -806,9 +889,7 @@ export function Shell(props: {
       if (projectId !== undefined) void open(projectId);
     },
     showProjects: (options) => {
-      attempt += 1;
-      setOpening(undefined);
-      push({
+      showProjects({
         kind: "projects",
         newProject: options?.newProject === true,
         ...(options?.place ? { place: options.place } : {}),
@@ -816,8 +897,6 @@ export function Shell(props: {
           ? { installationRoot: options.installationRoot }
           : {}),
       });
-      if (!pageShown() || !pageOpaque()) void fadePage(true);
-      if (covered()) void cover(false);
     },
     cancelOpening: () => {
       attempt += 1;
@@ -839,11 +918,7 @@ export function Shell(props: {
         void resumeEditor();
       else void open(next.projectId, undefined, undefined, next.workflowId);
     } else {
-      attempt += 1;
-      setOpening(undefined);
-      setView(next);
-      if (!pageShown() || !pageOpaque()) void fadePage(true);
-      if (covered()) void cover(false);
+      showProjects(next, true);
     }
   };
 
@@ -858,7 +933,7 @@ export function Shell(props: {
       return;
     const run = attempt;
     try {
-      const installation = await readProjectInstallation(current.projectId);
+      const installation = await readProjectInstallation(current.projectId, editorProjectUid);
       if (run !== attempt || view() !== current) return;
       // Another client can remember a different run target. Keep this editor's
       // drafts mounted; only an explicit open or run may start that target.
@@ -879,6 +954,51 @@ export function Shell(props: {
     ),
   );
 
+  // Setup may finish after a portable editor has mounted. Capture its target
+  // without replacing that editor or losing its unsaved work.
+  const stopRunTargetStatus = subscribeSupervisorStatus("", (snapshot) => {
+    setReadySelection(snapshot.home?.state === "ready" ? snapshot.home : undefined);
+  }, { passive: true });
+  onCleanup(stopRunTargetStatus);
+  createEffect(() => {
+    const projectId = unresolvedProject();
+    const selection = readySelection();
+    const ready = selection?.open;
+    setEditorChange(undefined);
+    if (!projectId || projectId !== editorProject() || !editorProjectUid || !ready || opening() || expectedEnvironmentId()) return;
+    const run = attempt;
+    let active = true;
+    onCleanup(() => { active = false; });
+    const current = () => active && alive && run === attempt && unresolvedProject() === projectId &&
+      expectedEnvironmentId() === undefined && readySelection() === selection;
+    void readProjectInstallation(projectId, editorProjectUid).then(async (installation) => {
+      if (!current() || !sameInstallation(installation, ready)) return;
+      const frontend = (await recovery.read(readInstallationFrontends)).get(ready.root);
+      if (!current()) return;
+      const path = openPath(frontend, false, sharedDevelopment);
+      if (path.kind !== "here") {
+        setEditorChange({
+          reason: path.kind === "unavailable"
+            ? message("shell.opening.unavailable")
+            : message("shell.run.editorChange"),
+          ...(path.kind === "own" ? { reopen: () => {
+            if (!current()) return;
+            facts = undefined;
+            const shown = view();
+            const workflowId = shown.kind === "editor" ? shown.workflowId : undefined;
+            void open(projectId, undefined, editorProjectName(), workflowId);
+          } } : {}),
+        });
+        return;
+      }
+      if (await captureRunTarget(installation, current)) {
+        openInstallation = installation;
+        editorInstallation = installation;
+        setUnresolvedProject(undefined);
+      }
+    }).catch(() => undefined);
+  });
+
   onMount(() => {
     window.addEventListener("popstate", follow);
     // The page restored from the back-forward cache after leaving on the frame colour.
@@ -897,6 +1017,8 @@ export function Shell(props: {
     });
     const initial = view();
     if (initial.kind === "editor") void open(initial.projectId, undefined, undefined, initial.workflowId);
+    else if (sharedFrontend !== undefined && sharedFrontend.origin !== location.origin)
+      showProjects(initial, true);
     else props.onContentReady?.();
   });
 

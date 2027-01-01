@@ -4256,6 +4256,11 @@ export function App(props: {
                     </div>
                   )}
                 </Show>
+                <Show when={paneFocused() && !libraryError() && props.shell?.runTarget?.editorChange?.()}>
+                  {(change) => <div class="canvas-library-error-banner dinkster-root" data-testid="run-editor-change">
+                    <ProductNotice tone="info">{change().reason}</ProductNotice>
+                  </div>}
+                </Show>
                 <Show
                   when={
                     paneActiveTab()?.id === editFailure()?.tabId &&
@@ -4493,9 +4498,13 @@ export function App(props: {
                                 </Show>
                                   }
                                 >
-                                  <SharedProductButton density="panel" onClick={() => props.shell!.showProjects()}>
-                                    {message("projects.run.select")}
-                                  </SharedProductButton>
+                                  <Show when={props.shell?.runTarget?.editorChange?.()} fallback={
+                                    <SharedProductButton density="panel" onClick={() => props.shell!.showProjects()}>
+                                      {message("projects.run.select")}
+                                    </SharedProductButton>
+                                  }>{(change) => <SharedProductButton density="panel" disabled={!change().reopen} onClick={() => change().reopen?.()}>
+                                    {message(change().reopen ? "shell.run.reopen" : "shell.run.unavailable")}
+                                  </SharedProductButton>}</Show>
                                 </Show>
                               )}
                               hideRunList={

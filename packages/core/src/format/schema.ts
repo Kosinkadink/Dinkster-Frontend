@@ -241,6 +241,11 @@ export const WORKFLOW_SCHEMA = {
           properties: {
             version: { type: 'string', minLength: 1 },
             schemaWire: { type: 'integer' },
+            services: {
+              type: 'object',
+              required: ['name'],
+              properties: { name: { enum: ['production', 'qa', 'custom'] } },
+            },
           },
         },
         frontend: {

@@ -187,13 +187,15 @@ describe('loadDocument with environment stamps', () => {
   it('a valid stamp survives loading', () => {
     const json = baseJson()
     json['environment'] = {
-      dinkster: { version: '0.9.0', schemaWire: 1 },
+      dinkster: { version: '0.9.0', schemaWire: 1, services: { name: 'custom' } },
       packs: { core: { version: '1.2.0' } },
       nodes: { 'core.add': { pack: 'core', signature: 'sig-add-1' } },
     }
     const result = loadDocument(json)
     expect(errors(result.diagnostics)).toEqual([])
     expect(result.document?.environment?.nodes['core.add']?.signature).toBe('sig-add-1')
+    expect(result.document?.environment).toEqual(json['environment'])
+    expect(loadDocument(JSON.parse(JSON.stringify(result.document))).document).toEqual(result.document)
   })
 
   it('a malformed stamp warns and drops but NEVER blocks loading', () => {
