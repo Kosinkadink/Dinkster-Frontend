@@ -242,6 +242,18 @@ describe('media before a run', () => {
     expect(sceneValues(false, true)).toEqual([91, 17, 6, 30])
   })
 
+  it('limits the selected pictures without replacing the trim range', () => {
+    for (const nth of [3, 2]) {
+      const values: Record<string, number> = { max_output_frames: 100, 'pick.nth': nth, fps: 0, width: 0, height: 0 }
+      const edit = videoFramesEdit({ field: part => values[part], params: { singleRange: true },
+        choice: id => id === 'pick' ? 'every-nth' : 'nothing' })!
+      const result = applyMediaEdits({ width: 320, height: 180, frameCount: 960, fps: 30 }, [
+        { kind: 'trim', unit: 'frames', start: 300, length: 600 }, edit,
+      ])
+      expect(result).toMatchObject({ frames: Array.from({ length: 100 }, (_, i) => 300 + i * nth) })
+    }
+  })
+
   it('shows model fitting after selection, including custom odd multiples and too few frames', () => {
     const values: Record<string, number | string> = { start_frame: 2, frame_count: 12,
       'pick.nth': 2, fps: 0, width: 0, height: 0,

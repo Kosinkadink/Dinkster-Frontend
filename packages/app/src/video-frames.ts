@@ -162,7 +162,9 @@ export function videoFramesEdit({ field, choice, params }: MediaEditorParts): Ex
     const value: Json | undefined = field(part)
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined
   }
-  const start = number('start_frame'), count = number('frame_count'), fps = number('fps')
+  const start = params?.['singleRange'] ? 0 : number('start_frame')
+  let count = params?.['singleRange'] ? number('max_output_frames') : number('frame_count')
+  const fps = number('fps')
   const width = number('width'), height = number('height')
   if (start === undefined || count === undefined || fps === undefined || width === undefined || height === undefined) return undefined
   const kind = choice('pick') ?? choice('frames.pick') ?? 'every-frame'
@@ -174,13 +176,15 @@ export function videoFramesEdit({ field, choice, params }: MediaEditorParts): Ex
     if (nth === undefined) return undefined
     pick = { kind, nth }
   } else if (kind === 'evenly-spaced' || kind === 'random') {
-    const count = number('pick.count')
-    if (count === undefined) return undefined
+    const requested = number('pick.count')
+    if (requested === undefined) return undefined
+    const samples = params?.['singleRange'] && count ? Math.min(requested, count) : requested
+    if (params?.['singleRange']) count = 0
     if (kind === 'random') {
       const seed = number('pick.seed')
       if (seed === undefined) return undefined
-      pick = { kind, count, seed }
-    } else pick = { kind, count }
+      pick = { kind, count: samples, seed }
+    } else pick = { kind, count: samples }
   } else return undefined
   const fitTo = choice('fit_to') ?? choice('frames.fit_to') ?? 'nothing'
   if (fitTo === 'nothing') return { kind: 'frames', start, count, pick, fps, width, height }
