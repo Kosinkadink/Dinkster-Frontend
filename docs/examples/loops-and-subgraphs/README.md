@@ -27,7 +27,7 @@ Set `DINKSTER_LIVE_URL` to check compilation and results on the live engine:
 DINKSTER_LIVE_URL=http://127.0.0.1:8765 pnpm --filter @dinkster/client test
 ```
 
-The browser CPU acceptance imports the documents through the app menu,
+The browser test imports the documents through the app menu,
 confirms their authored region structure, submits the region, and checks the
 same result table through the execution store. Leave port 5299 free for the
 isolated frontend. The browser tests skip if the engine does not report
