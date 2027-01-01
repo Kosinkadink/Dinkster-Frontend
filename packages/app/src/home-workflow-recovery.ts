@@ -47,6 +47,7 @@ export class HomeWorkflowRecovery {
   private pending: Promise<void> = Promise.resolve()
   private readonly codec = new WorkflowPersistenceCodec()
   private heads: readonly RecoveryHead[]
+  private acknowledged: { readonly identity: string; readonly head: RecoveryHead } | undefined
 
   constructor(readonly projectId: string, private current: ProjectRecoveryState) {
     this.heads = mergeHeads(readHeads(current.draft))
@@ -127,6 +128,13 @@ export class HomeWorkflowRecovery {
     const head: RecoveryHead = { writer: this.writer, clock: { ...this.observed, [this.writer]: ++this.sequence }, draft }
     this.observed[this.writer] = this.sequence
     const write = this.pending.catch(() => undefined).then(async () => {
+      const identity = await this.draftIdentity(draft)
+      // A final guard can run after Home selected another library. Unchanged
+      // content is already durable; only new edits require another Home write.
+      if (this.acknowledged?.identity === identity) {
+        await journal(JSON.stringify({ bindingId: this.bindingId, head: this.acknowledged.head }))
+        return
+      }
       await journal(JSON.stringify({ bindingId: this.bindingId, head }))
       for (let attempt = 0; attempt < 4; attempt++) {
         const heads = mergeHeads([...this.heads, head])
@@ -136,6 +144,7 @@ export class HomeWorkflowRecovery {
           })
           this.current = answer
           this.heads = readHeads(answer.draft)
+          this.acknowledged = { identity, head }
           return
         } catch (error) {
           if (!(error instanceof RequestFailure) || error.status !== 409 || error.code === 'recovery-binding-changed') throw error

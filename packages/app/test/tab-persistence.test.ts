@@ -92,6 +92,7 @@ describe("open-tab persistence", () => {
         projectUid: scope.projectUid, slots: current.draft === null ? [] : [current], next: null });
       if (String(input).endsWith("/write")) {
         if (refuseWrites) return Response.json({ error: "recovery-unavailable" }, { status: 503 });
+        if (body.bindingId !== current.bindingId) return Response.json({ error: "recovery-binding-changed" }, { status: 409 });
         if (body.expectedRevision !== current.revision) return Response.json({ error: "stale-recovery" }, { status: 409 });
         expect(body.bindingId).toBe(current.bindingId);
         current = { ...current, revision: String(++revision), draft: body.draft! };
@@ -115,6 +116,11 @@ describe("open-tab persistence", () => {
       const first = await open();
       expect(await first.restore(null)).toBeUndefined();
       await first.write(snapshot("Original"), keep);
+      const firstLibrary = current;
+      current = { ...current, bindingId: "another-library" };
+      await first.write(snapshot("Original"), keep);
+      await expect(first.write(snapshot("Edited after selection changed"), keep)).rejects.toThrow();
+      current = firstLibrary;
       const stale = await open();
       await stale.restore(null);
       const next = await open();
@@ -161,6 +167,12 @@ describe("open-tab persistence", () => {
       } })).ok).toBe(true);
       await source.prepareForNavigation(true);
       expect(await projectUnsavedWorkflowCount("film", "local", scope.projectUid)).toBe(1);
+      // Home may already serve the destination library at the final guard.
+      // Unchanged source content was acknowledged before the engine switched.
+      const sourceLibrary = current;
+      current = { ...current, bindingId: "destination-library" };
+      await source.prepareForNavigation(true);
+      current = sourceLibrary;
       source.dispose();
 
       vi.stubGlobal("indexedDB", new IDBFactory());
@@ -188,10 +200,11 @@ describe("open-tab persistence", () => {
       editableApps.push(replacement);
       expect(replacement.tabs.get().some(entry => Object.values(entry.store.doc.graphs).some(graph =>
         Object.values(graph.nodes).some(node => node.title === "Keep across build switch")))).toBe(false);
-      const incomplete = await open();
-      await incomplete.restore(null);
-      await incomplete.write(JSON.stringify({ v: 1, active: seedBasic.lineage,
-        tabs: [{ title: "Unfinished", doc: seedBasic, importPending: true }] }), async () => {});
+      current = { ...current, revision: String(++revision), draft: JSON.stringify({ v: 1, heads: [{
+        writer: "unfinished-client", clock: { "unfinished-client": 1 }, draft: JSON.stringify({
+          v: 1, active: seedBasic.lineage, tabs: [{ title: "Unfinished", doc: seedBasic, importPending: true }],
+        }),
+      }] }) };
       const original = current.draft;
       const refused = await open();
       await expect(refused.restore(null)).rejects.toThrow();
