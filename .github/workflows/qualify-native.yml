@@ -1,0 +1,163 @@
+name: Build grouped engine and qualify native pack locks
+on:
+  push:
+    branches: [qualify-native-1c0bc07c9e7b]
+permissions:
+  contents: read
+  actions: read
+env:
+  NODES: 'bbad2b0767e7e5d84a655b4680b06c9e452d6b78'
+  SOURCE: '1c0bc07c9e7bfc8e6c44843b6c702de18077e9f1'
+jobs:
+  stage:
+    if: github.repository == 'Kosinkadink/Dinkster-Frontend' && github.event.created && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      engine: ${{ steps.stage.outputs.engine }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: Kosinkadink/Dinkster
+          ref: ${{ env.SOURCE }}
+          path: Dinkster
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: Kosinkadink/dinkster-nodes
+          ref: ${{ env.NODES }}
+          path: nodes
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: '53071843080'
+          path: editor
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: '0.13.9'
+          python-version: '3.14.10'
+          enable-cache: false
+      - id: stage
+        run: |
+          set -euo pipefail
+          test "$(git -C Dinkster rev-parse HEAD)" = "$SOURCE"
+          test "$(git -C nodes rev-parse HEAD)" = "$NODES"
+          curl -fsS --retry 3 https://releases.dinkster.org/channels/stable.json -o stable.json
+          echo 'b64ff2c39cf3bb6f749754a3ad7aff55d81c7a4cbe475172cdf30c999a5915e0  stable.json' | sha256sum -c
+          PYTHONPATH=$PWD/Dinkster uv run --no-project --python 3.14.10 --with packaging==26.2 python - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          from scripts import acquire_engine_bases as bases, build_release as b
+          root = Path('Dinkster').resolve()
+          pins = json.loads((root/'scripts/base_bundles.json').read_bytes())
+          stable = json.loads(Path('stable.json').read_bytes())['signed']['base']
+          assert pins.keys() == stable.keys()
+          paths = []
+          for variant in sorted(pins, key=lambda v: v != 'linux-cpu'):
+              path = Path('inputs/bases') / variant / 'manifest.json'
+              path.parent.mkdir(parents=True)
+              url = 'https://releases.dinkster.org/' + stable[variant]['locations'][0]['path']
+              subprocess.run(['curl','-fsS','--retry','3',url,'-o',path], check=True)
+              m = bases.qualify(root,path,'base-'+variant+'-'+pins[variant])
+              assert m['id'] == stable[variant]['id'] == 'sha256:'+pins[variant]
+              paths.append(path)
+          editor, = Path('editor/frontend-release').glob('*.whl')
+          out = Path('inputs/engine').resolve()
+          m = b.build(root,out,'v0.0.28',editor,base_manifests=paths)
+          (out/'.gitignore').unlink(missing_ok=True)
+          b.check_release(out,100_000_000)
+          assert m['commit'] == os.environ['SOURCE'] and m['dependencies'].keys() == pins.keys()
+          PY
+          (cd nodes && uv sync --locked --only-group dev && uv pip install --no-deps --reinstall ../inputs/engine/*.whl && uv run --no-sync python -m scripts.build_official_packs --output ../inputs/sources)
+          (cd inputs/sources && sha256sum -c - <<'SUMS'
+          4951fd8d6825764067fb4791557a6560012de4a98f655d8c94c6666413b788a9  dinkster_3d-0.0.20-py3-none-any.whl
+          cf836faeb5cca5f14a11844d873e9cb3c5c97ae427911f8fcda8a576ee88aec3  dinkster_core-0.0.1-py3-none-any.whl
+          8164ae9125dc0775f5b04248f63ffd2fc18db693dd2c3ce6158c372e03ce14e5  dinkster_media-0.0.1-py3-none-any.whl
+          259404c70921638f0b415755aa973a155b40fbd5ff4e81934ce6ed27b3f34b78  dinkster_model_families-0.0.1-py3-none-any.whl
+          6891311e43d6eddb48a3407a9f90152089ca50c33293a41493df1392254e32dc  dinkster_nodes_remote-0.0.26-py3-none-any.whl
+          4426f79c130867a7f628b98f70b1ce02363b8811d60fc9d53d21ab962e3c75ed  dinkster_nvidia_rtx-0.0.3-py3-none-any.whl
+          221cc1335186b6751bc416060dc117f49c28b973dddd5c42588f4ffdf65855b7  dinkster_pack_helpers-0.0.49-py3-none-any.whl
+          14c9f2a0161879bdcf13f683bce5cf2c2f91299b6f74c387ba9d56a119cd40db  dinkster_utilities-0.0.29-py3-none-any.whl
+          14623727ddbf0bfd5e70a9a26f0a37e540f8e2f8ef3314d7ebe127e1f5ae6c22  dinkster_vision-0.0.1-py3-none-any.whl
+          94c0d8130b4a225921c0b92203e971f7ca4c8e74e250e11fee690dfdb513faeb  official-packs.lock
+          SUMS
+          )
+          (cd inputs && find engine bases sources -type f ! -name '.*' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          echo "engine=sha256:$(sha256sum inputs/engine/release-manifest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: grouped-inputs
+          path: inputs
+          if-no-files-found: error
+  locks:
+    needs: stage
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"variant":"linux-amd","runner":"ubuntu-latest"},{"variant":"linux-cpu","runner":"ubuntu-latest"},{"variant":"linux-intel","runner":"ubuntu-latest"},{"variant":"linux-nvidia","runner":"ubuntu-latest"},{"variant":"mac-arm64","runner":"macos-latest"},{"variant":"win-amd","runner":"windows-latest"},{"variant":"win-cpu","runner":"windows-latest"},{"variant":"win-intel","runner":"windows-latest"},{"variant":"win-nvidia","runner":"windows-latest"},{"variant":"win-nvidia-cu126","runner":"windows-latest"}]
+    env:
+      VARIANT: ${{ matrix.variant }}
+      ENGINE: ${{ needs.stage.outputs.engine }}
+    steps:
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: Join-Path $env:ProgramFiles 'Git/bin' >> $env:GITHUB_PATH
+      - uses: actions/checkout@v5
+        with:
+          repository: Kosinkadink/dinkster-nodes
+          ref: ${{ env.NODES }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: grouped-inputs
+          path: inputs
+      - uses: actions/download-artifact@v7
+        with:
+          repository: Kosinkadink/Dinkster-Frontend
+          github-token: ${{ github.token }}
+          run-id: '53071843080'
+          path: editor
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: '0.12.8'
+          python-version: '3.12'
+          activate-environment: true
+          enable-cache: false
+      - name: Verify the exact runtime and pack sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$NODES"
+          (cd inputs && sha256sum -c SHA256SUMS)
+          uv sync --locked --only-group dev
+          uv pip install --no-deps --reinstall inputs/engine/*.whl
+          uv run --no-sync python - <<'PY'
+          import hashlib, json, os, shutil
+          from pathlib import Path
+          from dinkster_store import object_path, readable_label
+          manifest = Path('inputs/engine/release-manifest.json').read_bytes()
+          assert 'sha256:' + hashlib.sha256(manifest).hexdigest() == os.environ['ENGINE']
+          engine = json.loads(manifest)
+          compiler, = [w for w in engine['dependencies'][os.environ['VARIANT']]['wheels'] if w['name'] == 'dinkster-workflow']
+          for row in (engine['frontend'], compiler):
+              wheel, = Path('editor').glob('*/' + row['url'].split('/')[-1])
+              assert wheel.stat().st_size == row['size'] and hashlib.sha256(wheel.read_bytes()).hexdigest() == row['sha256']
+              dest = object_path(Path('store/wheels').resolve(), 'sha256:' + row['sha256'], label=readable_label(wheel.stem))
+              dest.mkdir(parents=True, exist_ok=True)
+              shutil.copyfile(wheel, dest / wheel.name)
+          PY
+      - name: Resolve on the native provisioned interpreter
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--release inputs/engine --base-manifest "inputs/bases/$VARIANT/manifest.json" --engine-identity "$ENGINE")
+          uv run --no-sync python -m scripts.prepare_admission_engine "${args[@]}" --output runtime --store store
+          uv run --no-sync python -m scripts.build_release_pack_locks "${args[@]}" --sources inputs/sources --output locks --runtime runtime
+      - uses: actions/upload-artifact@v6
+        with:
+          name: locks-${{ matrix.variant }}
+          path: locks
+          if-no-files-found: error
