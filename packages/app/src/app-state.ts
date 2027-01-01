@@ -46,7 +46,7 @@ import { workflowScenes, type WorkflowScenes, type WorkflowScenesInput } from ".
 import { receiveWorkflowScenes } from "./workflow-scene-transfer.js"
 import { lastRunListCountChoices, lastRunListCounts } from "./companion-display.js"
 import { selectionExecutionScopes, type SelectionExecutionScopes } from "./selection-execution-scopes.js"
-import type { WorkflowProblems } from "./workflow-problem-scan.js"
+import { problemScanHost, type WorkflowProblems } from "./workflow-problem-scan.js"
 import { persistenceJson, persistenceValuePrepared, persistedWorkflowDigest, withPersistenceSources } from "./workflow-persistence-value.js"
 import seedBasic from "../../core/fixtures/workflows/seed-basic.json"
 import seedSubgraph from "../../core/fixtures/workflows/seed-subgraph.json"
@@ -81,7 +81,7 @@ import { portableWorkflow, RunMachines, workerFor, type MachinePlan } from "./ru
 import { ExecutionSettings } from "./execution-settings.js"
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, type AppCommand } from "./settings.js"
 import { createActionHost, type ButtonPlace } from "./button-presses.js"
-import { ProblemFixes, problemFixKey } from "./problem-fixes.js"
+import { isolatedRootAdditions, ProblemFixes, problemFixKey } from "./problem-fixes.js"
 import { AdjustmentNotices } from "./adjustment-notices.js"
 import { ExecutionResults } from "./execution-results.js"
 import { ModelDownloads } from "./app-model-downloads.js"
@@ -5316,7 +5316,7 @@ export class AppState {
       if (graphId !== document.root) yield* visit(graphId, [], new Set());
   }
 
-  /** Every occurrence is checked: siblings can store different promoted values. */
+  /** Unless additions are isolated, check every occurrence: siblings can store different promoted values. */
   scanTabProblemFixes(
     tab: Tab,
     document = tab.store.doc,
@@ -5326,23 +5326,29 @@ export class AppState {
       readonly resolve?: SchemaResolver;
       readonly keptOnly?: boolean;
     } = {},
+    added?: ReadonlySet<string>,
   ): readonly StoredProblemFix[] {
+    const registry = this.registryForTab(tab);
     if (
       isReadOnlyTab(tab) ||
-      this.registryForTab(tab) === undefined ||
+      registry === undefined ||
       (options.keptOnly && !this.keptNumberFixes.get(tab.store)?.size)
     )
       return [];
-    const { lookupAnswers, fileFacts, resolve } = options;
+    const backend = this.backendForTab(tab);
+    const host = {
+      ...problemScanHost(document, options.resolve ?? registry.resolve),
+      lookupAnswers: options.lookupAnswers ?? lookupAnswersOf(backend.lookups),
+      fileFacts: options.fileFacts ?? backend.fileFacts.read,
+    };
+    const places = added === undefined ? this.tabNodePlaces(tab, document)
+      : Array.from(added, (nodeId): ButtonPlace => ({
+          tab, graphId: document.root, nodeId, button: "", instancePath: [],
+        }));
     const fixes = new Map<string, StoredProblemFix>();
     // Keep definition-only causes: promoted fields can hide a definition's stored values.
     const occurrenceCauses = new Set<string>();
-    for (const place of this.tabNodePlaces(tab, document)) {
-      const host = {
-        ...createActionHost(this, undefined, place, resolve),
-        ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
-        ...(fileFacts === undefined ? {} : { fileFacts }),
-      };
+    for (const place of places) {
       for (const fix of [
         ...storedNumberFixes(document, place, host),
         ...storedRuleFixes(document, place, host),
@@ -9400,8 +9406,9 @@ export class AppState {
       if (!outcome.ok) reportFailure(outcome.diagnostics);
       return this.acceptPendingRedoBranch(tab, invocation, outcome);
     }
-    const existing = this.scanTabProblemFixes(tab);
-    const fixes = this.scanTabProblemFixes(tab, prepared.document).filter(
+    const added = isolatedRootAdditions(prepared);
+    const existing = added === undefined ? this.scanTabProblemFixes(tab) : [];
+    const fixes = this.scanTabProblemFixes(tab, prepared.document, {}, added).filter(
       (fix) =>
         (fix.kind === "number"
           ? numbers

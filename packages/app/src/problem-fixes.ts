@@ -12,11 +12,13 @@ import {
   parseDinksterSchema,
   planReplacementJoins,
   ruleProblemRefs,
+  subgraphDefIdOf,
   t,
   type CompanionSourceMap,
   type Diagnostic,
   type DocumentSession,
   type JoinReplacementRule,
+  type PreparedDocumentDispatch,
   type StoredProblemFix,
   type StoredSaveTargetFix,
 } from "@dinkster/core";
@@ -162,6 +164,38 @@ export const problemFixKey = (fix: StoredProblemFix): string =>
     fix.kind,
     fix.kind === "rule" ? fix.rule : fix.valueKey,
   ]);
+
+/** Only a disconnected addition can skip checking both sides of the edit.
+ * Inspect the staged writes: a paste or placement can also connect old nodes,
+ * import definitions, or carry companion edits. */
+export function isolatedRootAdditions({
+  currentDocument, document, forward,
+}: Extract<PreparedDocumentDispatch, { ok: true }>): Set<string> | undefined {
+  const root = document.root;
+  const before = currentDocument.graphs[root]!;
+  const after = document.graphs[root]!;
+  const added = new Set<string>();
+  for (const { path } of forward) {
+    const [area, graph, field, id] = path;
+    if (area === "view") continue;
+    if (area !== "graphs" || graph !== root) return;
+    if (field === "nextOrdinal" || field === "actorCursors") continue;
+    if (typeof id !== "string") return;
+    if (field === "nodes" && !before.nodes[id]) {
+      const node = after.nodes[id];
+      if (!node || subgraphDefIdOf(node.type) !== undefined) return;
+      added.add(id);
+    } else if (field === "reroutes" && !before.reroutes[id]) continue;
+    else if (field === "links" && !before.links[id]) {
+      const link = after.links[id];
+      if (!link) return;
+      for (const end of [link.from, link.to]) {
+        if ("node" in end ? before.nodes[end.node] : before.reroutes[end.reroute]) return;
+      }
+    } else return;
+  }
+  return added;
+}
 
 /** Fix all never opens another interaction or starts a lookup. */
 export function problemFixIsImmediate(fix: ProblemFix): boolean {

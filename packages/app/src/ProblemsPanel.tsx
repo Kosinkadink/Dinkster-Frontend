@@ -442,6 +442,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         return prefix !== undefined && line.diagnostic.message.startsWith(prefix)
           ? line.diagnostic.message.slice(prefix.length) : line.diagnostic.message
       }, { document: doc, resolve, readOnly: isReadOnlyTab(tab),
+        wireCounts: field?.wireCounts ?? new Map(),
         listRepairs: field?.listRepairs ?? new Map(), ...(group.nodeId === undefined ? {} : {
         occurrence: { instancePath: (group.instancePath ?? []).map(asNodeId), node: asNodeId(group.nodeId) },
       }) }).map((line) => {

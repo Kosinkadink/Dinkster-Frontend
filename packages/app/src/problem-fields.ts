@@ -4,7 +4,7 @@ import {
   type NodeId, type NodeSchema, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
 import { outputRowKey } from '@dinkster/canvas'
-import { problemBoxLineKey, type ProblemBoxRow } from './problem-box.js'
+import { problemBoxLineKey, problemWireRemoval, type ProblemBoxRow } from './problem-box.js'
 import type { NodeProblemGroup } from './problem-display.js'
 import { listInputActions, type ListInputRepair } from './list-input-repairs.js'
 
@@ -21,6 +21,7 @@ export interface ProblemFields {
   readonly rows: readonly (ProblemBoxRow & { readonly record?: string })[]
   readonly parents: readonly (string | undefined)[]
   readonly listRepairs: ReadonlyMap<string, readonly ListInputRepair[]>
+  readonly wireCounts: ReadonlyMap<string, number>
 }
 
 /** Field names and actions use the same occurrence interface as the canvas. */
@@ -72,10 +73,17 @@ export function problemFields({ document: doc, schemas, groups, typeAcceptance }
       parents.push(child === undefined ? parent.title || parentSchema?.displayName : childGraph?.name || parentSchema?.displayName)
       parentGraph = childGraph
     }
-    const listRepairs = new Map(group.lines.map((line) => [problemBoxLineKey(line), listInputActions(doc, resolve,
-      group.nodeId === undefined ? line.diagnostic : { ...line.diagnostic, anchor: { ...line.diagnostic.anchor,
+    const listRepairs = new Map<string, readonly ListInputRepair[]>()
+    const wireCounts = new Map<string, number>()
+    for (const line of group.lines) {
+      const key = problemBoxLineKey(line)
+      const diagnostic = group.nodeId === undefined ? line.diagnostic : { ...line.diagnostic, anchor: { ...line.diagnostic.anchor,
         occurrence: { instancePath: (group.instancePath ?? []) as readonly NodeId[], node: group.nodeId as NodeId },
-      } })]))
-    return [group.key, { name: schema?.displayName, rows, parents, listRepairs }] as const
+      } }
+      listRepairs.set(key, listInputActions(doc, resolve, diagnostic))
+      const removal = problemWireRemoval(doc, resolve, diagnostic)
+      if (removal !== undefined) wireCounts.set(key, removal.count)
+    }
+    return [group.key, { name: schema?.displayName, rows, parents, listRepairs, wireCounts }] as const
   }))
 }
