@@ -1,7 +1,8 @@
 import { Show, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
-import { assetRenditionUrl, DinksterValuesClient, type RenditionResult } from '@dinkster/client'
+import { assetRenditionUrl, DinksterValuesClient, type ConnectionStatus, type RenditionResult } from '@dinkster/client'
+import { createSignal as createCoreSignal } from '@dinkster/core'
 import { assetAccess } from './fixtures/asset-access.js'
 import { VideoPreview } from '../src/VideoPreview.js'
 import { PreviewDownload } from '../src/PreviewDownload.js'
@@ -689,6 +690,42 @@ it('opens resolved native results without generating windows and leaves window-o
     expect(generated).toEqual([])
     dispose()
   }
+})
+
+it('reopens only partial HTTP streams on reconnect and restores their clock and play intent', () => {
+  const status = createCoreSignal<ConnectionStatus>('connected')
+  const root = document.createElement('div')
+  document.body.append(root)
+  const playback = new VideoPlaybackMemory().for('stream')
+  const url = 'http://localhost/video.webm'
+  disposers.push(render(() => <VideoPreview media={{ kind: 'video', src: url, mime: 'video/webm' }}
+    connection={{ status }} playback={playback} />, root))
+  const video = root.querySelector('video')!
+  let end = 40, currentSrc = url, paused = false
+  Object.defineProperties(video, {
+    duration: { value: 60 }, videoWidth: { value: 320 }, paused: { get: () => paused },
+    currentSrc: { get: () => currentSrc }, buffered: { value: { length: 1, start: () => 0, end: () => end } },
+  })
+  vi.spyOn(video, 'load').mockImplementation(() => { video.currentTime = 0; paused = true })
+  vi.spyOn(video, 'play').mockImplementation(async () => { paused = false })
+  for (const playing of [true, false]) {
+    paused = !playing
+    video.currentTime = 12.5
+    video.dispatchEvent(new Event('timeupdate'))
+    status.set('reconnecting')
+    expect(video.currentTime).toBe(12.5)
+    status.set('connected')
+    expect(video.currentTime).toBe(0)
+    video.dispatchEvent(new Event('loadedmetadata'))
+    expect(video.currentTime).toBe(12.5)
+    expect(paused).toBe(!playing)
+  }
+  end = 60
+  status.set('reconnecting'); status.set('connected')
+  expect(video.currentTime).toBe(12.5)
+  end = 40; currentSrc = 'blob:preview'
+  status.set('reconnecting'); status.set('connected')
+  expect(video.currentTime).toBe(12.5)
 })
 
 it('defers poster-backed saved video until Play or seek while retaining autoplay and restored playback', async () => {

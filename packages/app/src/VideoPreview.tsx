@@ -1,7 +1,7 @@
 import { formatMediaDimensions, mediaDimensions } from './media-dimensions.js'
 import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup, useContext } from 'solid-js'
 import { containRect, type NodePreview } from '@dinkster/canvas'
-import { fetchMediaBlob, type RenditionResult, type videoWindows } from '@dinkster/client'
+import { fetchMediaBlob, type DinksterConnection, type RenditionResult, type videoWindows } from '@dinkster/client'
 import { CanvasItemStrip, ProductFieldError, ProductIconButton, ProductImage, ProductNotice } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -28,6 +28,7 @@ function StillFrameNotice() {
 
 export function VideoPreview(props: {
   readonly showAsset?: ShowAsset | undefined
+  readonly connection?: Pick<DinksterConnection, 'status'> | undefined
   readonly nodeMenu?: boolean
   readonly previewBounds?: { readonly width: number; readonly height: number }
   readonly media: NodePreview
@@ -587,6 +588,22 @@ export function VideoPreview(props: {
       playing: playing(), level: level(), preferences: { ...playbackPreferences },
     }
   }
+  createEffect(() => {
+    const connection = props.connection
+    if (!connection) return
+    // Firefox can keep every HTTP slot occupied by buffered ranges from the
+    // previous server, even after it exits. Release them on reconnect, not
+    // while offline. The normal metadata handler resumes the saved clock.
+    onCleanup(connection.status.subscribe(status => {
+      if (status !== 'connected' || !video || !playback || !/^https?:/.test(video.currentSrc)) return
+      // NETWORK_IDLE includes suspended partial downloads with an open socket.
+      const buffered = video.buffered
+      if (buffered.length === 1 && buffered.start(0) === 0 && buffered.end(0) >= video.duration) return
+      rememberPlayback()
+      restoring = playback.current
+      video.load()
+    }))
+  })
   const rememberPicture = (): void => {
     if (framePending() || buffering()) return
     const shown = local.picture()

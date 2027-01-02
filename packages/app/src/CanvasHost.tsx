@@ -14821,6 +14821,7 @@ export function CanvasHost(props: {
                     <NodeMediaOverlay
                       showAsset={props.showAsset}
                       ownerId={id}
+                      connection={previewConnection()}
                       offscreen={!visibleMediaPreviewIds().includes(id)}
                       media={
                         currentItem().media as NodePreview & {
