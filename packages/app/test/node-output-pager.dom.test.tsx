@@ -11,6 +11,17 @@ afterEach(() => document.body.replaceChildren())
 const canvasBounds = { left: 10, top: 20, width: 800, height: 600 }
 
 describe('NodeOutputPager', () => {
+  it('opens the picture menu before original dimensions arrive', () => {
+    const canvas = document.createElement('canvas')
+    const dispose = render(() => <NodeOutputPager title="Image" index={0} count={1}
+      rect={{ x: 100, y: 120, width: 300, height: 220 }} scale={1} canvas={canvas} canvasBounds={canvasBounds}
+      picture={{ image: canvas, src: 'blob:poster', download: { src: '/original', name: 'original.png' } }}
+      onPrevious={vi.fn()} onNext={vi.fn()} onOpen={vi.fn()} />, document.body)
+    document.querySelector('[data-testid="node-output-pager"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true }))
+    expect(document.querySelector('[role=menu]')?.textContent).toContain('Open in viewer')
+    dispose()
+  })
+
   it('requires enough visible intersection to keep projected controls focusable', () => {
     const canvas = { left: 10, top: 20, width: 800, height: 600 }
     expect(visibleOutputPagerRect({ x: -300, y: 100, width: 500, height: 200 }, canvas)).toEqual({ x: 10, y: 100, width: 190, height: 200 })

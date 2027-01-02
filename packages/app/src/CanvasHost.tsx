@@ -80,7 +80,7 @@ import { NodeCatalogRecovery } from "./NodeCatalogRecovery.js"
 import { ProductCascadingMenu } from "@dinkster/ui"
 import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionGroupInvocation, selectionLifecycleMenuGroups, selectionOnSurface, selectionSurfaces, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from "./menu-target.js"
 import { BadgePopover, badgePosition, type BadgeAnchor } from "./BadgePopover.js"
-import { nodeHeaderTooltipImmediate, type TooltipController } from "./tooltips.js"
+import { nodeHeaderTooltipImmediate, storedFieldValue, wiredField, type TooltipController } from "./tooltips.js"
 import { deprecationBadgeInfo, replacementGuidance, subgraphBadgeInfo } from "./badge-info.js"
 import { configuredWorkers, SubgraphMachineMenu, type MachineAnchor } from "./RunMachineMenu.js"
 import { machineOccurrence } from "./run-machines.js"
@@ -132,7 +132,7 @@ import { NodeMediaWorld, NodeOverlayRoot, NodeMediaOverlay, NodeValueOverlay, LI
 export { inactiveSceneNodesFor, selectedInputPreviewA11yTargets, CanvasPreviewA11y, lazyInactiveSceneNodes, clipboardSceneEndpointTypes, armedPlacementStatus, seededPointerWorld, titleCenteredPlacement, armedPlacementGhost, palettePickCommitsImmediately, storedValueProblems, unavailableFieldProblems, unresolvedAssetImportDiagnostic, installCanvasGestureGuards, linkSpliceInvocations, rerouteDropInvocations, linkDropInvocations, recordFieldInsertions, linkDropPaletteGhost, toolboxMenuRequest, nodeTitleInvocation, extractSubgraphInvocationThroughBridge, flattenSubgraphThroughBridge, occurrenceDeleteDecision, lifecycleOtherSelectionCount, selectionDeleteInvocation, type PlacementGeometry } from "./canvas-host-helpers.js"
 export { NodeMediaOverlay, NodeValueOverlay, NodeModel3dOverlay, NodeOutputPager, visibleOutputPagerRect, coreOccurrencePlanner, occurrenceCompactionTarget, dispatchOccurrenceIntention } from "./CanvasNodeOverlays.js"
 
-import { containRect } from '@dinkster/canvas'
+import { containRect, imageDimensions } from '@dinkster/canvas'
 import { createPreviewMenu, type PictureMenu, type ShowAsset } from './PreviewMenu.js'
 
 let clipboardFallback: string | undefined;
@@ -1423,7 +1423,7 @@ export function CanvasHost(props: {
   ): RowRepresentation | undefined => undefined;
   let showRowNote = (
     _from: { readonly nodeId: string; readonly valueKey: string },
-    _note: RowFocusNote,
+    _note?: RowFocusNote,
   ): void => {};
   interface ControllerMenuState {
     readonly x: number;
@@ -5045,18 +5045,7 @@ export function CanvasHost(props: {
             renderer.fieldCompanion(hit.node.id, hit.row.valueKey)?.state ===
             "nothing"
           ) {
-            const values = hit.node.node.values;
-            const stored = Object.hasOwn(values, hit.row.valueKey)
-              ? values[hit.row.valueKey]
-              : effectiveWidgetDefault(hit.row.spec);
-            showRowNote(
-              { nodeId: hit.node.id, valueKey: hit.row.valueKey },
-              {
-                kind: "absence",
-                state: "nothing",
-                stored: formatReadOnlyWidgetValue(stored, hit.row.spec),
-              },
-            );
+            showRowNote({ nodeId: hit.node.id, valueKey: hit.row.valueKey });
           } else
             focusEditorRow({ nodeId: hit.node.id, valueKey: hit.row.valueKey });
         },
@@ -5738,9 +5727,9 @@ export function CanvasHost(props: {
           if (hit.kind === 'body' && hit.node.layout.preview) {
             const preview = renderer.getNodePreviews()[hit.node.id];
             const open = pictureMenus.get(hit.node.id);
-            if (preview?.kind !== 'video' && preview?.image && preview.width && preview.height && preview.download && preview.src) {
+            if (preview?.kind !== 'video' && preview?.image && preview.download && preview.src) {
               const media = splitPreviewRect(hit.node.layout.preview, defaultTokens.previewCaptionHeight, preview.savedCaptionHeight).media;
-              const box = containRect(media, preview);
+              const box = containRect(media, imageDimensions(preview.image));
               const x = worldX - hit.node.x - box.x;
               const y = worldY - hit.node.y - box.y;
               if (x >= 0 && y >= 0 && x < box.width && y < box.height) {
@@ -10802,7 +10791,7 @@ export function CanvasHost(props: {
       const widgetValueA11yTargets = scene.nodes.flatMap((node) =>
         node.layout.rows.flatMap((row) => {
           if (row.kind !== "widget") return [];
-          const companion = model.companions[node.id]?.[row.valueKey];
+          const companion = companionDisplays[node.id]?.[row.valueKey];
           const connection = linkedWidgetInputs.get(node.id)?.get(row.inputId);
           const linked =
             model.companionSources.get(node.id)?.has(row.inputId) ||
@@ -12814,10 +12803,7 @@ export function CanvasHost(props: {
           : panelWire.value === undefined
             ? { value: null, state: "unknown" as const }
             : { value: panelWire.value });
-      const storedValue = row.derivedValue ?? (Object.hasOwn(node.node.values, row.valueKey)
-        ? node.node.values[row.valueKey]
-        : declared);
-      const stored = formatReadOnlyWidgetValue(storedValue, row.spec);
+      const storedValue = storedFieldValue(row, node.node.values);
       const optionsState =
         node.elaborated === undefined
           ? undefined
@@ -12842,15 +12828,7 @@ export function CanvasHost(props: {
       const unbounded =
         row.spec.element !== undefined ||
         !["INT", "FLOAT", "COLOR", "BOOLEAN"].includes(row.spec.widgetType);
-      const arriving: RowFocusNote | undefined = !driven ? undefined : unknown ? {
-        kind: "absence",
-        state: companion?.state === "nothing" ? "nothing" : "unknown",
-        stored,
-      } : {
-        kind: "value",
-        value: formatReadOnlyWidgetValue(companion.value, row.spec),
-        stored,
-      };
+      const arriving = driven ? wiredField(row, storedValue, companion, widgetRegistry()) : undefined;
       // The default reads as the closed row would read it, in full.
       let defaultText =
         declared === undefined
@@ -12870,13 +12848,13 @@ export function CanvasHost(props: {
                 label: row.name ?? row.label,
                 value:
                   storedValue === undefined
-                    ? stored
+                    ? formatReadOnlyWidgetValue(storedValue, row.spec)
                     : (widgetValueText(
                         widgetRegistry(),
                         row.viewId,
                         storedValue,
                         row.spec,
-                      ) ?? stored),
+                      ) ?? formatReadOnlyWidgetValue(storedValue, row.spec)),
                 choice: true,
               },
             }
@@ -12936,7 +12914,9 @@ export function CanvasHost(props: {
       closedNote = undefined;
       if (closed?.nodeId === from.nodeId && closed.valueKey === from.valueKey)
         return;
-      setRowFocus({ ...rowFocusAt(tab, node, row), note });
+      const focus = rowFocusAt(tab, node, row);
+      const content = note ?? focus.arriving;
+      if (content) setRowFocus({ ...focus, note: content });
       canvasEl.focus();
     };
 

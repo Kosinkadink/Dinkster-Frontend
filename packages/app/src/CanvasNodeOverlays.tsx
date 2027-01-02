@@ -1091,7 +1091,7 @@ export function NodeOutputPager(props: {
   const context = createPreviewMenu(props.showAsset, selection);
   createEffect(on(() => props.picture?.src, context.reset))
   const open: PictureMenu = (x, y, picture) => {
-    if (!picture.image || !picture.width || !picture.height || !picture.download || !picture.src) return;
+    if (!picture.image || !picture.download || !picture.src) return;
     setPlaying(false);
     context.open({ x, y, focus: root.contains(document.activeElement) ? document.activeElement as HTMLElement : root,
       ...selection(), download: picture.download });

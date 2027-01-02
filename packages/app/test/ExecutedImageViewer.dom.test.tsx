@@ -281,6 +281,17 @@ describe('ExecutedImageViewer', () => {
     expect(revoke).toHaveBeenCalledTimes(create.mock.calls.length)
   })
 
+  it('uses decoded original video dimensions when inspection only knows timing', () => {
+    const media: VideoNodePreview = { kind: 'video', mime: 'video/mp4', src: 'blob:original', videoInspection: fileVideoInspection({ fps: 24 })! }
+    const viewer = mount([{ key: 'video', runtimeId: 'node-3', outputId: 'video', descriptorIndex: 0,
+      url: 'blob:original', kind: 'asset', mediaType: 'video/mp4', media }])
+    const video = viewer.root.querySelector('video')!
+    Object.defineProperties(video, { videoWidth: { value: 1920 }, videoHeight: { value: 1080 } })
+    video.dispatchEvent(new Event('loadedmetadata'))
+    expect(viewer.facts()).toContain('1920\u00d71080')
+    viewer.dispose()
+  })
+
   it('labels video containers from original file facts rather than playback MIME or filename', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1, 2, 3]))))
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:saved-video')

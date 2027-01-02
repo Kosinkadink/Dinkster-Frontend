@@ -18,7 +18,7 @@ import {
   Show,
   untrack,
 } from "solid-js";
-import { canvasPaintTokens, widgetValueText } from "@dinkster/canvas";
+import { canvasPaintTokens } from "@dinkster/canvas";
 import {
   copyText,
   ProductCanvasHint,
@@ -829,30 +829,7 @@ export function App(props: {
         resolveSchema,
         typeDisplayNames: registry?.typeDisplayNames,
         resolvePack: (id) => registry?.packs?.get(id),
-        // Reading a value never edits it; a value the view cannot read falls
-        // back to its plain text.
-        widgetReadout: (row, value) => {
-          try {
-            const readout = widgets
-              .viewsFor(row.spec.widgetType)
-              .find((view) => view.id === row.viewId)
-              ?.readout?.(value, row.spec);
-            if (readout !== undefined) return readout;
-            const summary = widgetValueText(
-              widgets,
-              row.viewId,
-              value,
-              row.spec,
-            );
-            return summary === null
-              ? []
-              : summary === undefined
-                ? undefined
-                : [summary];
-          } catch {
-            return undefined;
-          }
-        },
+        widgets,
         // The tooltip's 12px/1.4 lines fit between 8px window margins, after
         // its padding, border and title gap.
         tooltipLines: Math.floor((window.innerHeight - 16 - 21) / 16.8),

@@ -1765,6 +1765,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-field-side[data-place='above-field'] > .dinkster-canvas-side-messages, .dinkster-canvas-field-side[data-place='above-node'] > .dinkster-canvas-side-messages { order: -1; }
 .dinkster-canvas-side-reading { margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dinkster-canvas-side-result, .dinkster-canvas-side-problem, .dinkster-canvas-side-help { margin: 0; }
+.dinkster-canvas-side-result { white-space: pre-wrap; }
 .dinkster-canvas-side-problem { display: flex; align-items: start; gap: calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); color: var(--dinkster-text-primary); }
 .dinkster-canvas-side-problem-glyph { flex: none; width: var(--dinkster-space-12); height: var(--dinkster-space-12); margin-top: calc((1lh - var(--dinkster-space-12)) / 2); color: var(--dinkster-warning-foreground); stroke-width: 2; }
 .dinkster-canvas-side-problem > span { min-width: 0; }
