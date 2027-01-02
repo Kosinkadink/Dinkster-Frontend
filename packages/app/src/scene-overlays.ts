@@ -676,7 +676,7 @@ export function representedPreviewAssetForNode(
   if (node.layout === undefined) return undefined
   if (mediaOutputs !== undefined && node.elaborated !== undefined) {
     for (const output of elabOutputsOf(node.elaborated)) {
-      if (output.spec.preview !== true) continue
+      if (output.spec.preview !== true && !supportsOutputRepresentation(output.spec.represents)) continue
       const media = mediaOutputs.get(output.address.port)
       if (media === undefined) continue
       const selected = previewAssetOf(media.asset as unknown as Json, previewRendererFor, media.rendition === 'video')

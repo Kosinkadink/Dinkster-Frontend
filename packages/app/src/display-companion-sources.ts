@@ -1,6 +1,6 @@
 import {
   buildGraphConnectivity, buildRerouteIndex, changedAroundUses, changedWorkflowParts, deriveMirrorEstimates, documentPrimitiveResolver,
-  effectiveWidgetDefault, elabInputsOf, elabOutputsOf, elaborateInterface, hasPreviewSurface, occurrenceWalker, primitiveOf,
+  effectiveWidgetDefault, elabInputsOf, elabOutputsOf, elaborateInterface, hasPreviewSurface, occurrenceWalker, outputsOf, primitiveOf,
   isPortEndpoint, oncePerGraph, reachable, traceEndpoint, valueKeyOf, withPrimitiveValue,
   type CompanionSourceMap, type ElaborateOptions, type GraphDef, type Json, type MirrorEstimateMap, type NodeId,
   type NodeSchema, type OccurrencePlace, type WorkflowDocument,
@@ -194,11 +194,15 @@ export function displayCompanionSources(input: DisplayCompanionInput, read?: (qu
   // Every node with a preview, a subgraph node included, shows the media it will hold in this use.
   if (input.mirrorPreviews === true) for (const id of Object.keys(def.nodes)) {
     const held = walker.nodeOf({ ...place, nodeId: id })
-    if (held === undefined || !hasPreviewSurface(held.schema)) continue
+    if (held === undefined) continue
     const { node, schema } = held
+    // A loader can represent a wired image without declaring a final preview.
+    const wired = sources.get(id)
+    if (!hasPreviewSurface(schema) && !(wired && outputsOf(schema).some(output =>
+      output.represents && wired.has(output.represents.input)))) continue
     const outputs = new Map<string, MediaBeforeRun>()
     for (const output of elabOutputsOf(elaborateInterface(schema, node))) {
-      if (output.spec.preview !== true) continue
+      if (output.spec.preview !== true && !(output.spec.represents && wired?.has(output.spec.represents.input))) continue
       const value = mediaBeforeRun(walker, { ...place, nodeId: node.id, outputId: output.address.port })
       if (value !== undefined) outputs.set(output.address.port, value)
     }

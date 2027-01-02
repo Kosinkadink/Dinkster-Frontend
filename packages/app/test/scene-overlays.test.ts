@@ -283,6 +283,51 @@ describe('represented output previews', () => {
     occurrenceWalker({ root: def.id, graphs: { [def.id]: def }, view: { graphs: {} } } as unknown as WorkflowDocument, resolve)
   const at = (nodeId: string) => ({ graphId: 'g0', instancePath: [], nodeId, inputId: 'input' })
 
+  it('composes wired image renditions without reviving a stored file or discarded alpha', () => {
+    const dormant = { ...stored, digest: `blake3:${'b'.repeat(64)}` }
+    const preview = (first: string, second: string, from: { node: string; port: string } | { node: string; tap: string } = { node: 'first', port: 'image' }) => {
+      const schemas = new Map([['first', representedSchema({ rendition: first })],
+        ['second', representedSchema({ rendition: second })], ['last', representedSchema()]])
+      const def = { ...representedBase().def, nodes: {
+        first: { id: 'first', type: 'first', values: { image: stored } },
+        second: { id: 'second', type: 'second', values: { image: dormant } },
+        last: { id: 'last', type: 'last', values: { image: dormant } },
+      }, links: {
+        a: { id: 'a', from, to: { node: 'second', port: 'image' } },
+        b: { id: 'b', from: { node: 'second', port: 'image' }, to: { node: 'last', port: 'image' } },
+      } } as unknown as GraphDef
+      const document = { ...boundarySample(1), root: def.id, graphs: { [def.id]: def } }
+      const { media } = displayCompanionSources({ document, def, instancePath: [], schemas, automaticValues: undefined, mirrorPreviews: true })
+      const built = buildScene({ document, graphId: def.id, resolve: type => schemas.get(type), tokens: defaultTokens,
+        measure: text => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.asset', rows: 1 }), { representations: builtInWidgetLooks }) })
+      return representedPreviewAssetForNode(built.nodes.find(n => n.id === 'last')!, schemas.get('last'),
+        previewRegistry.previewRendererFor, media?.get('last')?.outputs, {})
+    }
+    const keep = 'decoded-image', drop = 'decoded-image-rgb'
+    expect(preview(keep, keep)).toMatchObject({ digest, rendition: keep, outputId: 'image' })
+    expect(preview(keep, drop)).toMatchObject({ digest, rendition: drop })
+    expect(preview(drop, keep)).toMatchObject({ digest, rendition: drop })
+    expect(preview(drop, drop)).toMatchObject({ digest, rendition: drop })
+    expect(preview(drop, keep, { node: 'first', tap: 'image' })).toMatchObject({ digest, rendition: keep })
+    expect(preview('unknown', keep)).toBeUndefined()
+    expect(preview(keep, keep, { node: 'last', port: 'image' })).toBeUndefined()
+  })
+
+  it('waits for execution when a computed image replaces the stored file', () => {
+    const args = representedBase()
+    const def = { ...args.def, nodes: { ...args.def.nodes, generated: { id: 'generated', type: 'generate', values: {} } },
+      links: { a: { id: 'a', from: { node: 'generated', port: 'out' }, to: { node: 'loader', port: 'image' } } },
+    } as unknown as GraphDef
+    const executed = { ...source, key: 'executed', runtimeId: 'loader' }
+    const draw = (completed: boolean) => deriveSceneOverlays({ ...args, def,
+      exec: completed ? exec({ status: 'completed', nodes: { loader: { state: 'done' } } }) : undefined,
+      exactProducer: () => true,
+      loader: { ...args.loader, sourceFor: () => executed, resolve: () => decoded },
+    })
+    expect(draw(false).previewSources.loader).toBeUndefined()
+    expect(draw(true).previewSources.loader).toBe(executed)
+  })
+
   it('finds the file chosen on the node wired into an input only through an output standing for it', () => {
     const def = {
       id: 'g0',
