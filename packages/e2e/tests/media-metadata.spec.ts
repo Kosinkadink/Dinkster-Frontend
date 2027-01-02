@@ -3,7 +3,7 @@ import { expect, executionDetails, mockOutputImages, mockProjectPacks, waitForWo
 
 const descriptors = {
   image: { typeId: 'comfy.IMAGE', fingerprint: 'image-source', meta: { channels: { layout: 'rgba', alpha: 'straight' }, dtype: 'float32', color: { primaries: 1, transfer: 13, range: 2 }, storage_dtype: 'fp32' } },
-  video: { typeId: 'VIDEO', fingerprint: 'video-source', meta: { container: 'mkv', probe: { video_codec: 'hevc', pix_fmt: 'yuv420p10le', alpha: false, bit_depth: 10, color_space: 'HDR PQ' }, effective: { duration: [7, 2], fps: [30000, 1001], frame_count: 105 } } },
+  video: { typeId: 'VIDEO', fingerprint: 'video-source', meta: { container: 'mkv', probe: { video_codec: 'hevc', pix_fmt: 'yuv420p10le', alpha: false, bit_depth: 10, color_space: 'HDR PQ' }, effective: { width: 320, height: 200, duration: [7, 2], fps: [30000, 1001], frame_count: 105 } } },
 }
 
 test.beforeEach(async ({ page }) => {
