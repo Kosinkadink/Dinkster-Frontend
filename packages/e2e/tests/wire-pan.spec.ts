@@ -28,7 +28,7 @@ test.beforeEach(async ({ page }) => {
       }, links: {}, nets: {}, reroutes: {} } },
       view: { graphs: { g0: { nodes: {
         source: { position: { x: 450, y: 200 } }, sink: { position: { x: 1550, y: 300 } },
-        other: { position: { x: 2050, y: 200 } },
+        other: { position: { x: 2400, y: 200 } },
       } } } },
     }, 'Wiring')
   })
@@ -81,6 +81,11 @@ test('held wires reach offscreen inputs and cancelled rewires keep the connectio
   const { canvas, pin, links, viewport } = wiring(page)
   const box = (await canvas.boundingBox())!
   const edge = box.x + box.width - 6
+  const zoom = async (delta: number, scale: number) => {
+    await page.mouse.wheel(0, delta)
+    await expect.poll(async () => (await viewport()).scale, { intervals: [25] }).toBeCloseTo(scale, 10)
+    await page.evaluate(() => new Promise(requestAnimationFrame))
+  }
   const stationary = async () => {
     const before = await viewport()
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
@@ -93,12 +98,24 @@ test('held wires reach offscreen inputs and cancelled rewires keep the connectio
     await page.mouse.down()
     await page.mouse.move(edge, box.y + 420)
     await expect.poll(async () => (await pin(id)).x, { intervals: [50] }).toBeLessThan(edge - 240)
+    expect((await pin('source')).x).toBeLessThan(box.x)
+    // A real wheel can report zero buttons even though the mouse is still down.
+    // Smooth zoom must finish and stationary edge pan must then resume.
+    const original = await links()
+    await zoom(100, Math.exp(-0.12))
+    const settled = await viewport()
+    await expect.poll(async () => (await viewport()).x, { intervals: [25] }).toBeLessThan(settled.x - 15)
     const tip = await page.evaluate(() => {
       const r = window.__dinksterTest!.renderer!
       return r.getOverlay().ghostLink!.x2 * r.getViewport().scale + r.getViewport().x
     })
     expect(tip).toBeCloseTo(edge - box.x, 0)
     await page.mouse.move(edge - 140, box.y + 420)
+    await zoom(2300, Math.exp(-2.88))
+    expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getDetailLevel())).toBe('overview')
+    expect(await links()).toEqual(original)
+    expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getOverlay().ghostLink)).toBeDefined()
+    await zoom(-2400, 1)
     await stationary()
     from = await pin(id)
     await page.mouse.move(from.x, from.y)

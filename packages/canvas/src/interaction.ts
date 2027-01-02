@@ -2463,7 +2463,8 @@ export class InteractionController {
       }
     })
     const detachViewport = renderer.onViewportChange?.(() => {
-      if (this.clickWire && !this.clickWire.press && this.lastLinkMove) this.processPointerMove(this.lastLinkMove)
+      // Zoom and edge pan can move a socket under a stationary wire.
+      if (!this.clickWire?.press && this.lastLinkMove) this.processPointerMove(this.lastLinkMove)
     })
     surface.addEventListener('pointerdown', onNavigationDown, true)
     surface.addEventListener('click', onNavigationClick, true)
@@ -2590,6 +2591,8 @@ export class InteractionController {
     const previous = this.linkPanTime
     this.linkPanTime = undefined
     if (!e || g.kind !== 'link' || previous === undefined) return
+    // setViewport cancels smooth zoom. Its final frame will recheck the edge.
+    if (this.renderer.hasActiveZoomAnimation()) return
     const rect = this.canvas.getBoundingClientRect()
     const axis = (position: number, size: number): number => {
       const band = Math.min(56, size / 4)
@@ -2602,15 +2605,14 @@ export class InteractionController {
     // Capture routes moves through panels too. Only exposed canvas can pan.
     if (this.canvas.ownerDocument.elementFromPoint(e.clientX, e.clientY) !== this.canvas) return
     const now = performance.now()
-    // CSS pixels per second, independent of zoom. Bound diagonal speed and stalls.
-    const step = 800 * Math.min(40, now - previous) / 1000 / Math.max(1, Math.hypot(dx, dy))
+    // Keep the gentle onset, adding speed near the rim up to 1160 CSS px/s.
+    const speed = 800 + 360 * Math.max(Math.abs(dx), Math.abs(dy))
+    const step = speed * Math.min(40, now - previous) / 1000 / Math.max(1, Math.hypot(dx, dy))
     const { x, y, scale } = this.renderer.getViewport()
     this.linkPanned = true
     this.linkPanTime = now
     this.renderer.setViewportGesture(true)
     this.renderer.setViewport({ x: x + dx * step, y: y + dy * step, scale })
-    // Reproject the held endpoint and refresh snapping even without a physical move.
-    this.processPointerMove(e)
   }
 
   private clearGesture(): void {
@@ -7338,11 +7340,9 @@ export class InteractionController {
 
   private onWheel(e: WheelEvent, controlKeyDown: boolean): void {
     e.preventDefault()
-    // A scroll with no buttons held while a mouse-typed gesture is active
-    // proves the release was dropped: recover before navigating. Mouse-typed
-    // only: a wheel's buttons snapshot may not reflect a held pen tip, so a
-    // trackpad scroll must not end a pen drag (pens recover via re-press).
-    if (this.gesture.kind !== 'idle' && this.activePointerType === 'mouse' && e.buttons === 0)
+    // Chromium can report wheel.buttons === 0 during a held wire. Leave
+    // release recovery to pointer/mouse events for links, as for pen drags.
+    if (this.gesture.kind !== 'idle' && this.gesture.kind !== 'link' && this.activePointerType === 'mouse' && e.buttons === 0)
       this.recoverMissedRelease('wheel-buttons0')
     const { sx, sy } = this.toScreen(e)
     const mode = this.host.wheelNavigationMode?.() ?? 'zoom'
