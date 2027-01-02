@@ -2586,7 +2586,7 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema, 
       const input = decodedInputs.get(knownValue.input)
       const inputType = input?.type.kind === 'concrete' ? input.type.name : undefined
       const outputType = output.type.kind === 'concrete' ? output.type.name : undefined
-      const samePrimitive = primitiveWidgetFor(output.type) !== undefined && inputType === outputType
+      const samePrimitive = inputType === outputType && (outputType === 'MOUNT' || primitiveWidgetFor(output.type) !== undefined)
       // A chosen option is its text, so a choice may also be known as a STRING.
       const fromChoice = inputType === 'COMBO' && (outputType === 'COMBO' || outputType === 'STRING')
       // A variable's known value applies once the variable is bound to a primitive or COMBO.

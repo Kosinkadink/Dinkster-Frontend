@@ -851,7 +851,7 @@ interface PassedAutomatic {
   readonly inputId: string
 }
 
-const KNOWN_VALUE_TYPES: ReadonlySet<string> = new Set(['INT', 'FLOAT', 'STRING', 'BOOLEAN', 'COMBO'])
+const KNOWN_VALUE_TYPES: ReadonlySet<string> = new Set(['INT', 'FLOAT', 'STRING', 'BOOLEAN', 'COMBO', 'MOUNT'])
 
 interface FlatNode {
   readonly runtimeId: string
