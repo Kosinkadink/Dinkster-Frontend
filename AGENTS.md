@@ -27,6 +27,8 @@ Each entry names the one place for a kind of change and the check in `pnpm ci:fa
 
 ## Package performance and architectural invariants
 
+- For performance work, use the [performance index](docs/performance.md) to choose a regression check and update the relevant baseline or coverage gap with the fix.
+
 Follow the scoped invariants in each package before modifying its core paths:
 - [Node interfaces and elaboration (`@dinkster/core`)](packages/core/AGENTS.md)
 - [Workflow worker pool, catalog startup, and overlays (`@dinkster/app`)](packages/app/AGENTS.md)
