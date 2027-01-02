@@ -59,26 +59,51 @@ export function CanvasCropOverlay(props: {
   box: CanvasCropBox
   disabled?: boolean
   label: string
+  controls?: Record<'n' | 's' | 'e' | 'w' | 'x' | 'y', string | undefined> & {
+    stepX: number; stepY: number; label: (edge: string) => string
+  }
+  refuse?: ((hint: string) => void) | undefined
   /** Without the shade, what lies outside the box is not dimmed. */
   shade?: boolean
   /** The picture's size in pixels: with it, Shift keeps the box square. */
   square?: { readonly width: number; readonly height: number } | undefined
   /** Resizing a square stops at the frame without changing its aspect ratio. */
   bounded?: boolean
-  onMove: (box: CanvasCropBox) => void
+  onMove: (box: CanvasCropBox, original: CanvasCropBox) => void
   onEnd: (cancelled: boolean) => void
 }) {
   let svg!: SVGSVGElement
-  let drag: { id: number; edge: string; x: number; y: number; box: CanvasCropBox } | undefined
+  let drag: { id: number; edge: string; x: number; y: number; box: CanvasCropBox; warned?: boolean } | undefined
+  const axes = (edge: string) => {
+    const x = edge === 'move' ? 'x' : edge.includes('w') ? 'w' : edge.includes('e') ? 'e' : undefined
+    const y = edge === 'move' ? 'y' : edge.includes('n') ? 'n' : edge.includes('s') ? 's' : undefined
+    const horizontal = x && props.controls?.[x], vertical = y && props.controls?.[y]
+    const freeX = x && !horizontal, freeY = y && !vertical
+    const lock = !horizontal && !vertical ? undefined : freeX ? 'y' : freeY ? 'x' : 'both'
+    return { horizontal, vertical, freeX, freeY, lock }
+  }
   const point = (event: PointerEvent) => {
     const rect = svg.getBoundingClientRect()
     return { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height }
   }
   const move = (event: PointerEvent) => {
     if (!drag || drag.id !== event.pointerId || props.disabled) return
-    const at = point(event), box = drag.box, dx = at.x - drag.x, dy = at.y - drag.y
+    const at = point(event)
+    change(drag, at.x - drag.x, at.y - drag.y, event.shiftKey)
+  }
+  const change = (drag: { edge: string; box: CanvasCropBox; warned?: boolean }, dx: number, dy: number, shift: boolean) => {
+    const box = drag.box
+    const { horizontal, vertical, freeX, freeY } = axes(drag.edge)
+    const hint = (dx && horizontal) || (dy && vertical)
+    if (hint && !drag.warned) { props.refuse?.(hint); drag.warned = true }
+    if (!freeX) dx = 0
+    if (!freeY) dy = 0
+    if (!dx && !dy) {
+      if (props.controls) props.onMove(box, box)
+      return
+    }
     if (drag.edge === 'move') {
-      props.onMove({ ...box, x: Math.max(0, Math.min(1 - box.width, box.x + dx)), y: Math.max(0, Math.min(1 - box.height, box.y + dy)) })
+      props.onMove({ ...box, x: Math.max(0, Math.min(1 - box.width, box.x + dx)), y: Math.max(0, Math.min(1 - box.height, box.y + dy)) }, box)
       return
     }
     let left = box.x, top = box.y, right = left + box.width, bottom = top + box.height
@@ -87,7 +112,7 @@ export function CanvasCropOverlay(props: {
     if (drag.edge.includes('n')) top = Math.max(0, Math.min(bottom - 0.001, top + dy))
     if (drag.edge.includes('s')) bottom = Math.min(1, Math.max(top + 0.001, bottom + dy))
     const square = props.square
-    if (square && event.shiftKey) {
+    if (square && shift) {
       // Shift keeps the box as wide as it is tall in the picture's pixels; the side held still stays put.
       let across = drag.edge.length === 2 ? Math.max((right - left) * square.width, (bottom - top) * square.height)
         : drag.edge === 'e' || drag.edge === 'w' ? (right - left) * square.width : (bottom - top) * square.height
@@ -104,15 +129,14 @@ export function CanvasCropOverlay(props: {
       else if (drag.edge.includes('s')) bottom = top + tall
       else { const middle = (top + bottom) / 2; top = middle - tall / 2; bottom = middle + tall / 2 }
     }
-    props.onMove({ x: left, y: top, width: right - left, height: bottom - top })
+    props.onMove({ x: left, y: top, width: right - left, height: bottom - top }, box)
   }
   const end = (event: PointerEvent) => {
     if (drag?.id !== event.pointerId) return
     drag = undefined
     props.onEnd(event.type !== 'pointerup')
   }
-  // Drawn in the overlay's own layout pixels, so the handles stay square and
-  // one size on any picture shape; the canvas zoom scales them with the node.
+  // Use layout pixels so pictures with different aspect ratios keep the same grip shapes.
   const [size, setSize] = createSignal({ width: 1000, height: 1000 })
   onMount(() => {
     const observer = new ResizeObserver(([entry]) => {
@@ -124,22 +148,42 @@ export function CanvasCropOverlay(props: {
   const x = () => props.box.x * size().width, y = () => props.box.y * size().height
   const width = () => props.box.width * size().width, height = () => props.box.height * size().height
   return <svg ref={svg} viewBox={`0 0 ${size().width} ${size().height}`} preserveAspectRatio="none" class="dinkster-crop-overlay"
-    role="img" aria-label={props.label} data-disabled={props.disabled ? 'true' : undefined}
+    role={props.controls ? 'group' : 'img'} aria-label={props.label} data-disabled={props.disabled ? 'true' : undefined}
+    onKeyDown={event => {
+      const edge = (event.target as Element).getAttribute('data-edge')
+      if (!props.controls || !edge || props.disabled || drag) return
+      const dx = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
+      const dy = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0
+      if (!dx && !dy) return
+      event.preventDefault(); event.stopPropagation()
+      const step = event.shiftKey ? 10 : 1
+      change({ edge, box: props.box }, dx * props.controls.stepX * step, dy * props.controls.stepY * step, false)
+      props.onEnd(false)
+    }}
     onPointerDown={(event) => {
-      if (props.disabled || event.button !== 0) return
+      if (props.disabled || event.button !== 0 || drag) return
       const edge = (event.target as Element).getAttribute('data-edge')
       if (!edge) return
       event.preventDefault()
+      const { horizontal, vertical, lock } = axes(edge)
+      if (lock === 'both') { props.refuse?.((horizontal ?? vertical)!); return }
       const at = point(event)
       drag = { id: event.pointerId, edge, ...at, box: { ...props.box } }
       svg.setPointerCapture(event.pointerId)
     }} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
     <path class="dinkster-crop-shade" data-hidden={props.shade === false ? 'true' : undefined} fill-rule="evenodd" d={`M0 0H${size().width}V${size().height}H0Z M${x()} ${y()}h${width()}v${height()}h${-width()}Z`} />
-    <rect class="dinkster-crop-box" data-edge="move" x={x()} y={y()} width={width()} height={height()} />
-    <For each={['n', 'e', 's', 'w', 'nw', 'ne', 'sw', 'se']}>{(edge) => {
+    <For each={['move', 'n', 'e', 's', 'w', 'nw', 'ne', 'sw', 'se']}>{(edge) => {
+      const body = edge === 'move'
+      const state = () => axes(edge)
       const cx = () => x() + (edge.includes('w') ? 0 : edge.includes('e') ? width() : width() / 2)
       const cy = () => y() + (edge.includes('n') ? 0 : edge.includes('s') ? height() : height() / 2)
-      return <rect class="dinkster-crop-handle" data-edge={edge} x={cx() - 2.5} y={cy() - 2.5} width="5" height="5" />
+      const w = () => state().lock === 'y' ? 13 : state().lock ? 8 : 5
+      const h = () => state().lock === 'x' ? 13 : state().lock ? 8 : 5
+      return <rect class={body ? 'dinkster-crop-box' : 'dinkster-crop-handle'} data-edge={edge} data-lock={state().lock}
+        role={props.controls ? 'button' : undefined} tabindex={props.controls && !props.disabled ? 0 : undefined}
+        aria-label={props.controls?.label(edge)} aria-description={state().horizontal ?? state().vertical}
+        aria-disabled={props.controls ? props.disabled || state().lock === 'both' : undefined}
+        x={body ? x() : cx() - w()/2} y={body ? y() : cy() - h()/2} width={body ? width() : w()} height={body ? height() : h()} />
     }}</For>
   </svg>
 }
@@ -163,6 +207,9 @@ export function CanvasTrimStrip(props: {
   waveform?: { content: JSX.Element; fullLabel: string }
   onWindow?: (window: CanvasThumbnailWindow) => void
   startFixed?: boolean; endFixed?: boolean
+  followEnd?: boolean
+  startHint?: string | undefined; endHint?: string | undefined
+  refuse?: ((hint: string) => void) | undefined
   startColor?: string | undefined; endColor?: string | undefined
   startKnown?: boolean; endKnown?: boolean
   format: (value: number) => string
@@ -210,8 +257,19 @@ export function CanvasTrimStrip(props: {
   onCleanup(() => cancelAnimationFrame(animation))
   const snap = (value: number) => Math.round(value / gap()) * gap()
   const locked = (handle: string) => props.disabled || (handle === 'seek' ? !props.onSeek : handle === 'end' ? props.endFixed : props.startFixed)
+  const hint = (handle: string) => handle === 'seek' ? undefined : handle === 'end' ? props.endHint : props.startHint
+  const blocked = (handle: string) => {
+    if (!locked(handle)) return false
+    const text = hint(handle)
+    if (text) props.refuse?.(text)
+    return true
+  }
   const change = (handle: string, value: number, from = props.start, to = props.end) => {
     if (handle === 'seek') seek(value)
+    else if (handle !== 'end' && props.followEnd) {
+      const start = clamp(snap(value), 0, props.total - minimumLength())
+      props.onMove(start, props.total, start, 'start')
+    }
     else if (handle === 'move' || (handle === 'start' && props.endFixed)) {
       const start = clamp(snap(value), 0, props.total - (to - from))
       props.onMove(start, start + to - from, start, 'move')
@@ -332,9 +390,9 @@ export function CanvasTrimStrip(props: {
     </div>
     <svg ref={svg} viewBox={`0 0 ${width()} 30`} preserveAspectRatio="none" role="group" aria-label={props.label}
       onPointerDown={(event) => {
-        if (props.disabled || event.button !== 0) return
+        if (event.button !== 0) return
         const handle = (event.target as Element).getAttribute('data-handle')
-        if (!handle || locked(handle)) return
+        if (!handle || blocked(handle)) return
         event.preventDefault()
         if (drag || pinch) return
         drag = { id: event.pointerId, handle, origin: at(pointer(event.clientX)), start: props.start, end: props.end }
@@ -342,8 +400,9 @@ export function CanvasTrimStrip(props: {
       }} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
       onKeyDown={(event) => {
         const handle = (event.target as Element).getAttribute('data-handle')
-        if (!handle || locked(handle) || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
-        event.preventDefault()
+        if (!handle || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
+        event.preventDefault(); event.stopPropagation()
+        if (blocked(handle)) return
         const edge = () => handle === 'end' ? props.end : props.start
         batch(() => {
           change(handle, edge() + (event.key === 'ArrowLeft' ? -1 : 1) * gap() * (event.shiftKey ? 10 : 1))
@@ -364,7 +423,7 @@ export function CanvasTrimStrip(props: {
       <rect class="dinkster-trim-cut" width={position(props.start)} height="30" />
       <rect class="dinkster-trim-cut" x={position(props.end)} width={Math.max(0, width() - position(props.end))} height="30" />
       <Show when={props.startKnown !== false && props.endKnown !== false}>
-        <rect class="dinkster-trim-kept" data-handle="move" tabindex={locked('move') ? -1 : 0}
+        <rect class="dinkster-trim-kept" data-handle="move" tabindex={locked('move') ? -1 : 0} aria-description={props.startHint}
           data-fixed={locked('move')} x={position(props.start)} width={Math.max(0, position(props.end) - position(props.start))} height="30" />
         <path class="dinkster-trim-outline" d={`M${position(props.start)} 1H${position(props.end)} M${position(props.start)} 29H${position(props.end)}`} />
       </Show>
@@ -376,13 +435,13 @@ export function CanvasTrimStrip(props: {
       <For each={['start', 'end'] as const}>{(handle) => {
         const x = () => position(props[handle]) - (handle === 'start' ? 8 : 0)
         return <Show when={visible(props[handle]) && (handle === 'start' ? props.startKnown !== false : props.endKnown !== false)}>
-        <rect class="dinkster-trim-handle" data-handle={handle} data-fixed={locked(handle)} tabindex={locked(handle) ? -1 : 0}
+        <rect class="dinkster-trim-handle" data-handle={handle} data-fixed={locked(handle)} tabindex={locked(handle) && !hint(handle) ? -1 : 0} aria-description={hint(handle)}
           role="slider" aria-label={formatProductString(handle === 'start' ? strings.trimStart : strings.trimEnd, { label: props.label })} aria-disabled={locked(handle)} aria-valuenow={props[handle]}
           aria-valuemin={0} aria-valuemax={props.total} aria-valuetext={props.format(props[handle])}
           x={x() - (handle === 'start' ? 6 : 0)} width="14" height="30" fill="transparent" />
         <rect class="dinkster-trim-tab" x={x()} width="8" height="30" rx="2"
           fill={handle === 'start' ? props.startColor : props.endColor} />
-        <path class="dinkster-trim-grip" d={`M${x()+4} 9v12`} />
+        <path class="dinkster-trim-grip" d={hint(handle) ? `M${x()+2} 12v-2a2 2 0 0 1 4 0v2 M${x()+1} 12h6v6h-6z` : `M${x()+4} 9v12`} />
       </Show>}}</For>
     </svg>
     <Show when={props.total > 0 && props.startKnown !== false && props.endKnown !== false}>

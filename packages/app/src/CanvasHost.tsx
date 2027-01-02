@@ -310,6 +310,7 @@ export function CanvasHost(props: {
 
   /** A refused edit on a tab that cannot change, told quietly where it happened. */
   const readOnlyRefusal = (diagnostic: Diagnostic): boolean =>
+    diagnostic.code === "canvas.wiredControl" ||
     diagnostic.code === "Frozen" ||
     diagnostic.code === "session.viewOnly" ||
     diagnostic.code === "collab.rejoinWaiting";
@@ -16187,6 +16188,12 @@ export function CanvasHost(props: {
                 return node?.dynamic?.[prefix + id]?.selected;
               },
               fixed,
+              wireHint: (part: string) => {
+                if (!at.current.wiredParts.has(part) || !schema || !node) return undefined;
+                const input = inputsFor(schema, node).inputs.find(input => input.spec.id === row(part));
+                return message("inNodeMedia.wired", { input: input?.spec.displayName ?? part.replaceAll("_", " ") });
+              },
+              refuse: (hint: string) => showGestureRefusal([diag("info", "command", "canvas.wiredControl", hint)]),
               wireColor: (part: string) => {
                 if (!at.current.wiredParts.has(part) || !schema || !node)
                   return undefined;
@@ -16642,6 +16649,7 @@ export function CanvasHost(props: {
                               <AudioTrimSpace media={trimAudio()}
                                 navigation={hostFocused() && selectedNodeIds().has(item()!.nodeId) && wheelNavigationMode()}
                                 field={at().field} choice={at().choice} fixed={at().fixed} wireColor={at().wireColor}
+                                wireHint={at().wireHint} refuse={at().refuse}
                                 commit={at().commit} preview={at().preview}
                                 measured={(height) => {
                                   const current = item();
@@ -16747,6 +16755,7 @@ export function CanvasHost(props: {
                                     choice={at().choice}
                                     fixed={at().fixed}
                                     wireColor={at().wireColor}
+                                    wireHint={at().wireHint} refuse={at().refuse}
                                     commit={at().commit}
                                     preview={at().preview}
                                     measured={(height) => {
@@ -16764,6 +16773,7 @@ export function CanvasHost(props: {
                                   field={at().field}
                                   choice={at().choice}
                                   fixed={at().fixed}
+                                  wireHint={at().wireHint} refuse={at().refuse}
                                   commit={at().commit}
                                   preview={at().preview}
                                   measured={(height) => {
