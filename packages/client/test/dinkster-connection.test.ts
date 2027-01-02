@@ -6859,6 +6859,24 @@ describe("submit", () => {
     });
   });
 
+  it.each(["selector-lowering", "node-unavailable", "resident-process-boundary"])("keeps every %s refusal anchored to its source", async (error) => {
+    const { conn } = submitHarness((url, init) => nodesRoute(url) ??
+      (url.endsWith("/api/jobs") && init?.method === "POST" ? jsonResponse(400, {
+        error, message: "First reason",
+        problems: [
+          { code: error, message: "First reason", nodeId: "n0" },
+          { code: error, message: "Second reason", nodeId: "n1", inputId: "a" },
+        ],
+      }) : undefined));
+    await conn.fetchSchemas();
+    const result = await conn.submit(chainArtifact());
+    if (result.ok) throw new Error("unexpected acceptance");
+    expect(result.diagnostics).toMatchObject([
+      { code: `validation.${error}`, message: "First reason", anchor: { occurrence: { node: "n0" } } },
+      { message: "Second reason", anchor: { occurrence: { node: "n1" }, port: { node: "n1", port: "a" } } },
+    ]);
+  });
+
   it("anchors each secret refusal to its node and input with the machine it names", async () => {
     const { conn } = submitHarness(
       (url, init) =>

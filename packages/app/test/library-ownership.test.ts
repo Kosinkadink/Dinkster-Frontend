@@ -273,6 +273,18 @@ describe("owned entry actions", () => {
     },
   );
 
+  it("does not report a cancelled library read as a failed open", async () => {
+    const { a } = await twoBackends();
+    const request = new AbortController();
+    vi.spyOn(a.connection, "getLibraryRecord").mockImplementation(async () => {
+      request.abort();
+      throw request.signal.reason;
+    });
+    expect(await app.openFromLibrary("r1", a.id, undefined, undefined, request.signal)).toBe(false);
+    expect(app.problems.get().some(row => row.code === "library.openFailed")).toBe(false);
+    expect(app.logs.get().some(row => row.source === "Actions")).toBe(false);
+  });
+
   it("openFromLibrary resolves the record on its owner, not the active backend", async () => {
     const { a, b, tab } = await twoBackends();
     app.setTabTarget(tab.id, b.id); // the click lands while B is active

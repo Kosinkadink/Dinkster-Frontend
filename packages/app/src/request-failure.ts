@@ -32,16 +32,16 @@ export function subscribeFailureDetails(listener: (detail: string) => void): () 
   return () => { detailListeners.delete(listener) }
 }
 
-export function retainFailureDetail(error: unknown): void {
+export function retainFailureDetail(error: unknown, action?: string): void {
   // Transport failures already have their own Log subscription and privacy policy.
   if (error instanceof RequestFailure || error instanceof RuntimeSettingsError || error instanceof PackInstallError || error instanceof AppFailureError) return
-  if (error instanceof PackSnapshotError) { retainFailureDetail(error.cause); return }
+  if (error instanceof PackSnapshotError) { retainFailureDetail(error.cause, action); return }
   if (error instanceof Error) {
     if (recordedFailures.has(error)) return
     recordedFailures.add(error)
   }
   const detail = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
-  if (detail) for (const listener of detailListeners) listener(detail)
+  if (detail) for (const listener of detailListeners) listener(action && action !== detail ? `${action} ${detail}` : detail)
 }
 
 /** Problems keeps the keyed explanation after its owner and dedupe fields are copied. */
@@ -51,8 +51,8 @@ export function failureDiagnostic(failure: AppFailure, code: string, scope = '')
 }
 
 /** Keep application meaning until rendering; transport failures already enter the request Log. */
-export function appFailure(error: unknown, key: AppMessageKey = 'request.failure', params?: MessageParams): AppFailure {
-  retainFailureDetail(error)
+export function appFailure(error: unknown, key: AppMessageKey = 'request.failure', params?: MessageParams, action?: string): AppFailure {
+  retainFailureDetail(error, action ?? (key === 'request.failure' ? undefined : t(key, params)))
   if (error instanceof AppFailureError) return error.failure
   if (error instanceof ProjectNeedsCheckError) return { key: 'projectNeeds.checkFailed', retryable: false, cause: error }
   if (error instanceof PackPreparationError) return {
@@ -106,12 +106,12 @@ export function schemaLoadFailure(error: unknown): { readonly reason: SchemaFail
 }
 
 export function pageLoadFailure(error: unknown, sentence: string, accessDeniedSentence = t('request.reason.access')): PageLoadError {
-  const accessDenied = appFailure(error).key === 'request.reason.access'
+  const accessDenied = appFailure(error, 'request.failure', undefined, sentence).key === 'request.reason.access'
   return new PageLoadError(accessDenied ? accessDeniedSentence : sentence, !accessDenied)
 }
 
 export function failureMessage(error: unknown, sentence = t('request.failure')): string {
-  retainFailureDetail(error)
+  retainFailureDetail(error, sentence === t('request.failure') ? undefined : sentence)
   if (error instanceof ProjectNeedsCheckError) return t('projectNeeds.checkFailed')
   const reason = failureReason(error)
   if (reason === undefined || reason === sentence) return sentence

@@ -34,7 +34,10 @@ export function ProjectAccountLink(props: {
           ? await connection.getProject(id, controller.signal) : project
         controller.signal.throwIfAborted()
         return { project: refreshed, status, choices }
-      } catch (cause) { throw pageLoadFailure(cause, message('request.projectsLoadFailed')) }
+      } catch (cause) {
+        controller.signal.throwIfAborted()
+        throw pageLoadFailure(cause, message('request.projectsLoadFailed'))
+      }
     }, { live: false })
     return { connection, controller, read, page: createPageLoad<Awaited<ReturnType<typeof read>>>() }
   })

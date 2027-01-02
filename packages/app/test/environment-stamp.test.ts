@@ -201,6 +201,7 @@ describe('load-time drift reporting', () => {
     expect(driftCodes()).toEqual(['env.node-drift'])
     loadDinksterSchemas() // second tick: the once-per-tab pass must not rerun
     expect(driftCodes()).toEqual(['env.node-drift'])
+    expect(app.logs.get().filter(row => row.source === 'environment')).toHaveLength(1)
   })
 
 })

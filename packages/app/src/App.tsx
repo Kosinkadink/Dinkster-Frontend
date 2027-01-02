@@ -735,7 +735,7 @@ export function App(props: {
     const opened = await app.openFromLibrary(
       link.workflowId, owner, contextCurrent, undefined, signal,
     );
-    if (!contextCurrent()) return false;
+    if (signal?.aborted || !contextCurrent()) return false;
     if (!opened) {
       app.problems.report(GLOBAL_PROBLEMS_OWNER, [
         failureDiagnostic({ key: "action.linkOpen", retryable: true }, "deepLink.openFailed", JSON.stringify([link.backendUrl, link.workflowId])),

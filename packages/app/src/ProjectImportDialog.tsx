@@ -91,6 +91,7 @@ export function ProjectImportDialog(props: {
             if (cursor !== undefined) cursors.add(cursor)
           } while (cursor !== undefined)
         } catch (cause) {
+          controller.signal.throwIfAborted()
           throw pageLoadFailure(cause, message('projectImport.readFailed'), message('request.access.project'))
         }
         return records
