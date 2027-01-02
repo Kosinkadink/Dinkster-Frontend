@@ -6467,6 +6467,23 @@ describe('dragging a number row', () => {
 })
 
 describe('numeric widget steppers', () => {
+  it('steps the refreshed value only when the same control is still under the press', () => {
+    const harness = interactionHarness(interactionScene())
+    harness.fire('pointerdown', 100, 35)
+    const refreshed = interactionScene() as any
+    refreshed.nodes[0].node.values.amount = 0.1
+    harness.replaceScene(refreshed)
+    harness.fire('pointerup', 100, 35)
+    harness.fire('pointerdown', 20, 35)
+    const moved = interactionScene() as any
+    moved.nodes[0].x += 100
+    harness.replaceScene(moved)
+    harness.fire('pointerup', 20, 35)
+    expect(harness.dispatched).toEqual([
+      { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'amount', value: 0.2 } },
+    ])
+  })
+
   it.each(['readOnly', 'disabled', 'inert'] as const)('preserves a %s number without stepping or dragging its stored value', (flag) => {
     const scene = interactionScene() as any
     scene.nodes[0].layout.rows[0][flag] = true

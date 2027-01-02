@@ -2417,7 +2417,25 @@ export class InteractionController {
       ) : undefined
       // A pending edit can refresh the scene during the next grip drag.
       const edge = g.kind === 'text-box-lines' ? hitTest(scene, g.startWX, g.startWY, this.hitOptions()) : undefined
+      // A previous step can arrive between press and release. Never reuse the old row.
+      let stepper = false
+      if (g.kind === 'widget' && !g.moved && !g.pin && !crossGraph) {
+        const direction = this.stepDirection(g.hit)
+        if (direction !== 0) {
+          const point = renderer.toWorld(this.downX, this.downY)
+          const hit = hitTest(scene, point.x, point.y, this.hitOptions())
+          if (hit.kind === 'widget' && hit.node.id === g.hit.node.id && hit.node.node.type === g.hit.node.node.type &&
+              hit.row.valueKey === g.hit.row.valueKey && hit.row.inputId === g.hit.row.inputId &&
+              hit.row.familyOwner?.graphId === g.hit.row.familyOwner?.graphId &&
+              hit.row.familyOwner?.nodeId === g.hit.row.familyOwner?.nodeId &&
+              hit.row.familyOwner?.valueKey === g.hit.row.familyOwner?.valueKey && this.stepDirection(hit) === direction) {
+            this.gesture = { ...g, hit }
+            stepper = true
+          }
+        }
+      }
       const idResolved =
+        stepper ||
         choiceRow !== undefined ||
         (g.kind === 'text-box-lines' && edge?.kind === 'text-box-edge' &&
           edge.node.id === g.nodeId && edge.row.valueKey === g.valueKey &&
@@ -4809,6 +4827,13 @@ export class InteractionController {
       values: { [p.inputId as string]: p.value!, [q.inputId as string]: q.value! } } })
   }
 
+  private stepDirection(hit: Extract<Hit, { kind: 'widget' }>): -1 | 0 | 1 {
+    const { row, localX, width } = hit
+    if (!isNumberRow(row) || row.derivedValue !== undefined || row.ghost || row.readOnly || row.disabled || row.inert || hit.shapeChain) return 0
+    const zone = this.renderer.widgetRowStepperZone(hit.node, row, hit.bnode?.fields?.wired[row.valueKey])
+    return zone === 0 ? 0 : localX <= zone ? -1 : localX >= width - zone ? 1 : 0
+  }
+
   /** The value a number row's stepper or drag starts from: stored, else declared, else intrinsic default. */
   private numberRowValue(hit: Pick<Extract<Hit, { kind: 'widget' }>, 'node' | 'row'>): IntegerWidgetValue | undefined {
     const row = hit.row
@@ -5597,12 +5622,8 @@ export class InteractionController {
             this.host.onControllerActivate?.(g.hit, clientX, clientY)
             return
           }
-          const numeric = isNumberRow(row)
-          const stepperZone = this.renderer.widgetRowStepperZone(g.hit.node, row, g.hit.bnode?.fields?.wired[row.valueKey])
-          const direction = stepperZone === 0 ? 0 : g.hit.localX <= stepperZone
-            ? -1
-            : g.hit.localX >= g.hit.width - stepperZone ? 1 : 0
-          if (numeric && row.derivedValue === undefined && !row.ghost && direction !== 0) {
+          const direction = this.stepDirection(g.hit)
+          if (direction !== 0) {
             const current = this.numberRowValue(g.hit)
             if (current !== undefined) {
               // Shared with controller advancement (core numeric-step): the
