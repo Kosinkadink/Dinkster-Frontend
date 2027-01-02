@@ -1,4 +1,4 @@
-import { formatMediaDimensions } from './media-dimensions.js'
+import { formatMediaDimensions, mediaDimensions } from './media-dimensions.js'
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { productGeometry } from '@dinkster/ui'
 import { assetRenditionUrl, fetchMediaBlob, type ConnectionStatus, type DinksterConnection, type ExecutionState, type SchemaRegistry, type ThumbnailSize } from '@dinkster/client'
@@ -916,8 +916,10 @@ export function ViewerBody(props: ViewerResults & {
     if (image) props.onTitle?.(title(image), inspections().get(image.key)?.index)
   })
   const originalSize = (image: ExecutedImage) => {
-    const { width, height } = inspections().get(image.key) ?? {}
-    return width && height ? { width, height } : sizes().get(image.key)
+    const inspection = inspections().get(image.key)
+    if (inspection) return mediaDimensions(inspection)
+    if (image.media && image.media.kind !== 'video') return mediaDimensions(image.media)
+    return sizes().get(image.key)
   }
   const facts = createMemo(() => {
     const image = current()

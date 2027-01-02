@@ -131,7 +131,7 @@ import { NodeMediaWorld, NodeOverlayRoot, NodeMediaOverlay, NodeValueOverlay, LI
 export { inactiveSceneNodesFor, selectedInputPreviewA11yTargets, CanvasPreviewA11y, lazyInactiveSceneNodes, clipboardSceneEndpointTypes, armedPlacementStatus, seededPointerWorld, titleCenteredPlacement, armedPlacementGhost, palettePickCommitsImmediately, storedValueProblems, unavailableFieldProblems, unresolvedAssetImportDiagnostic, installCanvasGestureGuards, linkSpliceInvocations, rerouteDropInvocations, linkDropInvocations, recordFieldInsertions, linkDropPaletteGhost, toolboxMenuRequest, nodeTitleInvocation, extractSubgraphInvocationThroughBridge, flattenSubgraphThroughBridge, occurrenceDeleteDecision, lifecycleOtherSelectionCount, selectionDeleteInvocation, type PlacementGeometry } from "./canvas-host-helpers.js"
 export { NodeMediaOverlay, NodeValueOverlay, NodeModel3dOverlay, NodeOutputPager, visibleOutputPagerRect, coreOccurrencePlanner, occurrenceCompactionTarget, dispatchOccurrenceIntention } from "./CanvasNodeOverlays.js"
 
-import { containRect } from '@dinkster/canvas'
+import { containRect, imageDimensions } from '@dinkster/canvas'
 import { createPreviewMenu, type PictureMenu, type ShowAsset } from './PreviewMenu.js'
 
 let clipboardFallback: string | undefined;
@@ -5737,9 +5737,9 @@ export function CanvasHost(props: {
           if (hit.kind === 'body' && hit.node.layout.preview) {
             const preview = renderer.getNodePreviews()[hit.node.id];
             const open = pictureMenus.get(hit.node.id);
-            if (preview?.kind !== 'video' && preview?.image && preview.width && preview.height && preview.download && preview.src) {
+            if (preview?.kind !== 'video' && preview?.image && preview.download && preview.src) {
               const media = splitPreviewRect(hit.node.layout.preview, defaultTokens.previewCaptionHeight, preview.savedCaptionHeight).media;
-              const box = containRect(media, preview);
+              const box = containRect(media, imageDimensions(preview.image));
               const x = worldX - hit.node.x - box.x;
               const y = worldY - hit.node.y - box.y;
               if (x >= 0 && y >= 0 && x < box.width && y < box.height) {

@@ -293,9 +293,7 @@ export function TrimSpace(props: MediaSpaceProps & {
     const count = keptCount()
     if (total() === undefined || start() === undefined || end() === undefined || !fps() || frames() && count === undefined) return { kept: message('inNodeMedia.notKnown') }
     if (count === 1) return { kept: message('inNodeTrim.oneFrame') }
-    const toEnd = to() >= total()!
-    const key = count === undefined ? toEnd ? 'inNodeTrim.keptRangeToEnd' : 'inNodeTrim.keptRange'
-      : toEnd ? 'inNodeTrim.keptToEnd' : 'inNodeTrim.kept'
+    const key = count === undefined ? 'inNodeTrim.keptRange' : 'inNodeTrim.kept'
     const kept = message(key, { start: frames() ? Math.round(from()) : format(from()),
       end: frames() ? Math.round(to()) : format(to()), ...(count === undefined ? {} : { count }) })
     return { kept, compact: count === undefined ? undefined : message('inNodeTrim.keptCount', { count }) }

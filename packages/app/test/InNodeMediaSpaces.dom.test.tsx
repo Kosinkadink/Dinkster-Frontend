@@ -95,7 +95,7 @@ it('retains derived pictures across unanswered frame reads and clears a genuine 
     <CropSpace source={video} field={(part) => part === 'multiple_of' ? 1 : 0}
       choice={() => 'edges'} fixed={() => false} commit={() => {}} />
   </>, element)
-  await vi.waitFor(() => expect(element.textContent).toContain('Keeps 0:00 to the end, 144 frames'))
+  await vi.waitFor(() => expect(element.textContent).toContain('Keeps 0:00 to 0:06, 144 frames'))
   const slider = element.querySelector('[aria-label="Video position"]')!
   const disabled = () => slider.getAttribute('aria-disabled') === 'true'
   await vi.waitFor(() => expect(disabled()).toBe(false))
@@ -130,7 +130,7 @@ it('retains derived pictures across unanswered frame reads and clears a genuine 
   status = 200
   for (const refresh of refreshes) refresh()
   await vi.waitFor(() => expect(element.textContent).not.toContain('Picture unavailable'))
-  expect(element.textContent).toContain('Keeps 0:02 to the end, 96 frames')
+  expect(element.textContent).toContain('Keeps 0:02 to 0:06, 96 frames')
 })
 
 it('previews crop numbers during a drag and holds the released box until acceptance', async () => {
@@ -437,16 +437,16 @@ it('counts decoded kept frames at both trim edges instead of multiplying seconds
   await vi.waitFor(() => expect(element.textContent).toContain('0:00.190'))
   expect(playhead()).toBe(cut())
   setValues({ start_time: 0.19, duration: 0 })
-  await vi.waitFor(() => expect(element.textContent).toContain('Keeps 0:00.19 to the end, 10 frames'))
+  await vi.waitFor(() => expect(element.textContent).toContain('Keeps 0:00.19 to 0:02.10, 10 frames'))
   setValues({ start_time: 0.65, duration: 0.18 })
   await vi.waitFor(() => expect(element.textContent).toContain('Picture unavailable'))
   setValues({ start_time: 0.19, duration: 0.90 })
   await vi.waitFor(() => expect(element.textContent).toContain('Keeps 0:00.19 to 0:01.09, 6 frames'))
   await vi.waitFor(() => expect(element.textContent).not.toContain('Picture unavailable'))
   setValues({ start_time: 0.19, duration: 0 })
-  await vi.waitFor(() => expect(element.textContent).toContain('Keeps 0:00.19 to the end, 10 frames'))
+  await vi.waitFor(() => expect(element.textContent).toContain('Keeps 0:00.19 to 0:02.10, 10 frames'))
   setVideo({ ...video(), inspection: { ...inspection, canSelectFrame: false } })
-  expect(element.textContent).toContain('Keeps 0:00.19 to the end')
+  expect(element.textContent).toContain('Keeps 0:00.19 to 0:02.10')
   expect(element.textContent).not.toContain('Not known before a run')
   expect(element.textContent).not.toContain('frames')
   setValues({ start_time: 0.35, duration: 0.74 })
@@ -455,7 +455,7 @@ it('counts decoded kept frames at both trim edges instead of multiplying seconds
   expect(element.textContent).not.toContain('frames')
   setValues({ start_frame: 2, frame_count: 0 })
   setUnit('frames')
-  expect(element.textContent).toContain('Keeps 2 to the end, 10 frames')
+  expect(element.textContent).toContain('Keeps 2 to 12, 10 frames')
   setValues({ start_frame: 2, frame_count: 1 })
   expect(element.querySelector('.dinkster-media-summary span:last-child')?.textContent).toBe('Keeps 1 frame')
   setVideo({ ...video(), inspection: { ...inspection, canSelectFrame: false, frameCountKind: 'estimated' } })

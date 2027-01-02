@@ -8,8 +8,8 @@
  * active connection with watchInputPreviewAvailability.
  */
 
-import { formatMediaDimensions } from './media-dimensions.js'
-import { canvasPaintTokens, type EditorSummary, type NodePreview, type NodePreviewAnimation } from '@dinkster/canvas'
+import { formatMediaDimensions, mediaDimensions } from './media-dimensions.js'
+import { canvasPaintTokens, imageDimensions, type EditorSummary, type NodePreview, type NodePreviewAnimation } from '@dinkster/canvas'
 import type { DinksterConnection, DinksterValuesClient, ExecutionState, PreviewData, PreviewRing } from '@dinkster/client'
 import { assetView, mediaOwner } from './asset-content.js'
 import { assetRenditionUrl, createMediaPreviewStore, fetchMediaResponse, requestWithDeadline } from '@dinkster/client'
@@ -174,7 +174,7 @@ export interface PreviewSource {
   readonly current?: () => boolean
   readonly authority?: AbortSignal | undefined
   readonly inputAsset?: { readonly digest: string; readonly url: string; readonly scope?: string | undefined; readonly authority?: AbortSignal | undefined }
-  load(signal?: AbortSignal): Promise<NodePreview>
+  load(signal?: AbortSignal): Promise<NodePreview & { pendingFacts?: Promise<{ width?: number; height?: number } | undefined> }>
 }
 
 export interface PreviewLoader {
@@ -914,7 +914,8 @@ export function createPreviewLoader(deps: {
   const weightOf = (preview: NodePreview): number => {
     // A playback URL describes the source resolution but retains no decoded frame.
     if (preview.kind === 'video' && !preview.image && !preview.animation) return 1
-    const pixels = typeof ImageBitmap !== 'undefined' && preview.image instanceof ImageBitmap ? preview.image : preview
+    const pixels = preview.image && ('naturalWidth' in preview.image || typeof ImageBitmap !== 'undefined' && preview.image instanceof ImageBitmap)
+      ? imageDimensions(preview.image) : preview
     return (1 + (preview.animation?.frames.length ?? 0)) * Math.max(1, Math.ceil((pixels.width ?? 1) * (pixels.height ?? 1) / (256 * 1024)))
   }
   let cacheWeight = 0
@@ -1199,9 +1200,10 @@ export function createPreviewLoader(deps: {
         const decoded = await decodeFrame(blob)
         const shape = result.nesting === undefined ? undefined : nestedListFacts(result.nesting)
         const source = original?.descriptor?.meta?.['shape'] as number[] | undefined
-        const dimensions = source ? { width: source[2]!, height: source[1]! } : decoded
-        return { ...decoded, ...dimensions, mime: result.mime, src, download, ...metadata,
-          ...(shape === undefined || !dimensions.width || !dimensions.height ? {} : { caption: `${shape}, ${formatMediaDimensions(dimensions.width, dimensions.height)}` }) }
+        const dimensions = source ? mediaDimensions({ width: source[2]!, height: source[1]! })
+          : original || result.video ? undefined : mediaDimensions(decoded)
+        return { image: decoded.image!, ...dimensions, mime: result.mime, src, download, ...metadata,
+          ...(shape === undefined || !dimensions ? {} : { caption: `${shape}, ${formatMediaDimensions(dimensions.width, dimensions.height)}` }) }
       } catch (error) {
         URL.revokeObjectURL(src)
         throw error
@@ -1357,7 +1359,10 @@ export function createPreviewLoader(deps: {
               const display = associatedPreview ?? artifact
               try {
                 const picture = await recordedOutputPreview(exec.ref, display.digest, downloadName, display.mediaType, 'image', signal)
-                return associatedPreview ? { ...picture, download } : picture
+                if (!associatedPreview) return picture
+                const { width, height, ...poster } = picture
+                const pendingFacts = deps.fileFacts?.(artifact.digest, exec.ref, 'preview').catch(() => undefined)
+                return { ...poster, download, ...(pendingFacts && { pendingFacts }) }
               } catch (error) {
                 if (signal?.aborted || !recorded.current()) throw error
                 return { kind: 'image', status: 'failed', statusMessage: 'Preview unavailable', download }
@@ -1915,7 +1920,16 @@ export function createPreviewLoader(deps: {
           if (src?.startsWith('blob:') && p.kind !== 'model3d') {
             Object.assign(p, { sourceLease: playbackLease(src, authority) })
           }
+          const pendingFacts = p.pendingFacts
+          if (pendingFacts) delete p.pendingFacts
           put(source.key, p)
+          // A poster can paint before file inspection finishes. Refresh only its own cache entry.
+          void pendingFacts?.then(facts => {
+            const size = mediaDimensions(facts)
+            if (!size || cache.get(source.key) !== p || !current(source)) return
+            cache.set(source.key, { ...p, ...size })
+            deps.onDecoded()
+          }, () => { /* Optional metadata cannot invalidate a picture. */ })
           if (authority && cache.has(source.key)) {
             const key = source.key
             const revoke = () => evict(key)
