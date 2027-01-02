@@ -943,7 +943,7 @@ export function VideoPreview(props: {
   createEffect(() => {
     const known = inspection()
     const file = (props.media as VideoNodePreview).videoSource
-    const direct = playbackSource() ? file?.originalUrl : props.media.src
+    const direct = playbackSource() ? file?.originalUrl : props.media.download?.previewOnly ? undefined : props.media.src
     const size = mediaDimensions(known) ?? (direct && src() === direct ? mediaDimensions(rendered()) : undefined)
     if (size) props.onDimensions?.(size)
     props.onFacts?.([

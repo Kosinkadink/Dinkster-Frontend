@@ -917,7 +917,8 @@ export function ViewerBody(props: ViewerResults & {
   })
   const originalSize = (image: ExecutedImage) => {
     const inspection = inspections().get(image.key)
-    if (inspection) return mediaDimensions(inspection)
+    // A video list shares one viewer key, so its previous item's size cannot fill a gap.
+    if (inspection) return mediaDimensions(inspection) ?? (inspection.count === 1 ? sizes().get(image.key) : undefined)
     if (image.media && image.media.kind !== 'video') return mediaDimensions(image.media)
     return sizes().get(image.key)
   }
