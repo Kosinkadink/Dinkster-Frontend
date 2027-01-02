@@ -1,5 +1,6 @@
 import {
   asNodeId,
+  buildGraphConnectivity,
   canonicalJson,
   occurrenceWalker,
   createSignal,
@@ -20,6 +21,7 @@ import {
   type DocumentSession,
   type JoinReplacementRule,
   type PreparedDocumentDispatch,
+  type SchemaResolver,
   type StoredProblemFix,
   type StoredSaveTargetFix,
 } from "@dinkster/core";
@@ -170,7 +172,7 @@ export const problemFixKey = (fix: StoredProblemFix): string =>
  * and definitions in the wired part. Unrelated parts keep their values. */
 export function rootInsertionScope({
   currentDocument, document, forward,
-}: Extract<PreparedDocumentDispatch, { ok: true }>) {
+}: Extract<PreparedDocumentDispatch, { ok: true }>, resolve: SchemaResolver | undefined) {
   const root = document.root;
   const before = currentDocument.graphs[root]!;
   const after = document.graphs[root]!;
@@ -190,6 +192,15 @@ export function rootInsertionScope({
     else if (field === "links" && !before.links[id]) {
       const link = after.links[id];
       if (!link) return;
+      // Another consumer of a fixed, already connected output changes neither
+      // the producer's connectivity nor any type binding in its existing part.
+      const { from, to } = link;
+      if ("port" in from && "node" in to && !before.nodes[to.node]) {
+        const source = before.nodes[from.node];
+        if (source && buildGraphConnectivity(before)(from.node).isOutputConnected(from.port, "port") &&
+            resolve?.(source.type)?.body.some(row => row.kind === "output" && row.id === from.port &&
+              row.type.kind === "concrete" && row.typeFromFirst === undefined)) continue;
+      }
       for (const end of [link.from, link.to]) {
         if ("node" in end) {
           if (before.nodes[end.node]) existing.add(end.node);

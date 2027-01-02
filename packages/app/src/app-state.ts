@@ -9460,7 +9460,7 @@ export class AppState {
       if (!outcome.ok) reportFailure(outcome.diagnostics);
       return this.acceptPendingRedoBranch(tab, invocation, outcome);
     }
-    const scope = rootInsertionScope(prepared);
+    const scope = rootInsertionScope(prepared, this.registryForTab(tab)?.resolve);
     const existing = scope?.before.size === 0 ? [] : this.scanTabProblemFixes(tab, store.doc, {}, scope?.before);
     const fixes = this.scanTabProblemFixes(tab, prepared.document, {}, scope?.after).filter(
       (fix) =>
