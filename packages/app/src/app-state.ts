@@ -81,7 +81,7 @@ import { portableWorkflow, RunMachines, workerFor, type MachinePlan } from "./ru
 import { ExecutionSettings } from "./execution-settings.js"
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, type AppCommand } from "./settings.js"
 import { createActionHost, type ButtonPlace } from "./button-presses.js"
-import { isolatedRootAdditions, ProblemFixes, problemFixKey } from "./problem-fixes.js"
+import { rootInsertionScope, ProblemFixes, problemFixKey } from "./problem-fixes.js"
 import { AdjustmentNotices } from "./adjustment-notices.js"
 import { ExecutionResults } from "./execution-results.js"
 import { ModelDownloads } from "./app-model-downloads.js"
@@ -5332,7 +5332,7 @@ export class AppState {
       readonly resolve?: SchemaResolver;
       readonly keptOnly?: boolean;
     } = {},
-    added?: ReadonlySet<string>,
+    rootNodes?: ReadonlySet<string>,
   ): readonly StoredProblemFix[] {
     const registry = this.registryForTab(tab);
     if (
@@ -5355,8 +5355,8 @@ export class AppState {
         owners.set(owner.graphId, ids);
       }
     }
-    const places = added === undefined ? this.tabNodePlaces(tab, document, owners)
-      : Array.from(added, (nodeId): ButtonPlace => ({
+    const places = rootNodes === undefined ? this.tabNodePlaces(tab, document, owners)
+      : Array.from(rootNodes, (nodeId): ButtonPlace => ({
           tab, graphId: document.root, nodeId, button: "", instancePath: [],
         }));
     const fixes = new Map<string, StoredProblemFix>();
@@ -9450,9 +9450,9 @@ export class AppState {
       if (!outcome.ok) reportFailure(outcome.diagnostics);
       return this.acceptPendingRedoBranch(tab, invocation, outcome);
     }
-    const added = isolatedRootAdditions(prepared);
-    const existing = added === undefined ? this.scanTabProblemFixes(tab) : [];
-    const fixes = this.scanTabProblemFixes(tab, prepared.document, {}, added).filter(
+    const scope = rootInsertionScope(prepared);
+    const existing = scope?.before.size === 0 ? [] : this.scanTabProblemFixes(tab, store.doc, {}, scope?.before);
+    const fixes = this.scanTabProblemFixes(tab, prepared.document, {}, scope?.after).filter(
       (fix) =>
         (fix.kind === "number"
           ? numbers

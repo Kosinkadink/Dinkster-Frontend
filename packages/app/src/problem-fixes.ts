@@ -14,6 +14,7 @@ import {
   ruleProblemRefs,
   subgraphDefIdOf,
   t,
+  workflowPartsWith,
   type CompanionSourceMap,
   type Diagnostic,
   type DocumentSession,
@@ -165,16 +166,16 @@ export const problemFixKey = (fix: StoredProblemFix): string =>
     fix.kind === "rule" ? fix.rule : fix.valueKey,
   ]);
 
-/** Only a disconnected addition can skip checking both sides of the edit.
- * Inspect the staged writes: a paste or placement can also connect old nodes,
- * import definitions, or carry companion edits. */
-export function isolatedRootAdditions({
+/** A root insertion can affect both ends of a wire. Include the entire wired
+ * part, falling back to occurrence checks and frame layout if it uses a subgraph. */
+export function rootInsertionScope({
   currentDocument, document, forward,
-}: Extract<PreparedDocumentDispatch, { ok: true }>): Set<string> | undefined {
+}: Extract<PreparedDocumentDispatch, { ok: true }>) {
   const root = document.root;
   const before = currentDocument.graphs[root]!;
   const after = document.graphs[root]!;
   const added = new Set<string>();
+  const existing = new Set<string>();
   for (const { path } of forward) {
     const [area, graph, field, id] = path;
     if (area === "view") continue;
@@ -190,11 +191,24 @@ export function isolatedRootAdditions({
       const link = after.links[id];
       if (!link) return;
       for (const end of [link.from, link.to]) {
-        if ("node" in end ? before.nodes[end.node] : before.reroutes[end.reroute]) return;
+        if ("node" in end) {
+          if (before.nodes[end.node]) existing.add(end.node);
+        } else if (before.reroutes[end.reroute]) return;
       }
     } else return;
   }
-  return added;
+  if (existing.size) {
+    const parts = workflowPartsWith(document, (graph, node) => graph.id === root && existing.has(node.id));
+    for (const part of parts) for (const graph of part.graphs) {
+      if (graph.id !== root) return;
+      for (const node of graph.nodes) {
+        if (subgraphDefIdOf(node.type) !== undefined) return;
+        if (before.nodes[node.id]) existing.add(node.id);
+        added.add(node.id);
+      }
+    }
+  }
+  return { before: existing, after: added };
 }
 
 /** Fix all never opens another interaction or starts a lookup. */
