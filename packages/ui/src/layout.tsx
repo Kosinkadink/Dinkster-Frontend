@@ -635,7 +635,7 @@ export function ProductSection(props: {
 
 export function ProductList(props: {
   label: string
-  variant?: 'plain' | 'grouped' | 'cards'
+  variant?: 'plain' | 'grouped' | 'cards' | 'timeline'
   children: JSX.Element
 }) {
   return (
@@ -662,6 +662,7 @@ export function ProductListRow(props: {
   ref?: (element: HTMLButtonElement) => void
   tabIndex?: number
   pressed?: boolean
+  current?: boolean
   children?: JSX.Element
   testId?: string
   dataAttributes?: Readonly<Record<`data-${string}`, string | undefined>>
@@ -681,7 +682,7 @@ export function ProductListRow(props: {
     <Show when={props.trailing}>{(trailing) => <span class="dinkster-row-trailing">{trailing()}</span>}</Show>
   </>
   return (
-    <li {...props.dataAttributes} class="dinkster-row" data-testid={props.testId} data-expanded={props.expanded} data-quiet-fold={props.quietFold ? '' : undefined}>
+    <li {...props.dataAttributes} class="dinkster-row" data-testid={props.testId} data-expanded={props.expanded} aria-current={props.current ? 'step' : undefined} data-quiet-fold={props.quietFold ? '' : undefined}>
       <div class="dinkster-row-heading">
         <Show when={props.onToggle || props.onActivate} fallback={<div class="dinkster-row-main">{copy()}</div>}>
           <button

@@ -416,6 +416,7 @@ export function ProductProjectRows(props: {
 /** The selected project's name, when it was opened, and its actions. */
 export function ProductProjectHeader(props: {
   title: string
+  icon?: ComponentProps<typeof ProductIcon>['icon']
   subtitle?: string | undefined
   /** A late answer that belongs at the end of the subtitle, after a dot. */
   detail?: string | undefined
@@ -428,7 +429,7 @@ export function ProductProjectHeader(props: {
     <header class="dinkster-project-header">
       {back?.()}
       <div class="dinkster-project-header-copy">
-        <h2 class="dinkster-title">{props.title}</h2>
+        <h2 class="dinkster-title"><Show when={props.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>{props.title}</h2>
         <Show when={props.subtitle}>
           <p class="dinkster-description">
             <span>{props.subtitle}</span>
@@ -667,6 +668,7 @@ export function ProductProjectFacts(props: {
  */
 export function ProductProjectSection(props: {
   title: string
+  icon?: ComponentProps<typeof ProductIcon>['icon']
   aside?: JSX.Element
   asideAfterTitle?: boolean
   children?: JSX.Element
@@ -676,6 +678,7 @@ export function ProductProjectSection(props: {
     <section class="dinkster-project-section" aria-labelledby={id}>
       <header class="dinkster-project-section-header" data-aside={props.asideAfterTitle ? 'after-title' : undefined}>
         <h3 id={id} class="dinkster-project-section-title">
+          <Show when={props.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
           {props.title}
         </h3>
         {props.aside}
