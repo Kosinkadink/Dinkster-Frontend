@@ -1552,7 +1552,7 @@ export class CanvasRenderer {
     const local = new Set<keyof OverlayState>([
       'selection', 'dragOffsets', 'groupDragOffset', 'receivingGroups', 'resizePreview',
       'marquee', 'ghostLink', 'ghostLinks', 'groupResizeGhost', 'placementGhost', 'hoveredLine',
-      'bodyDropNode', 'dropRow', 'hoveredNode', 'hoveredPin', 'hoveredWidget',
+      'bodyDropNode', 'dropRow', 'hoveredNode', 'hoveredPin', 'hoveredWidget', 'hoveredBox',
       'hoveredButton', 'pressedButton', 'hoveredMember', 'hoveredGrip', 'memberDrag',
       'hoveredBadge', 'hoveredMinimize', 'textBoxLines', 'pictureHeight', 'textBoxEdge',
       'hoveredPreviewCaption', 'previewEdge',
@@ -1569,16 +1569,6 @@ export class CanvasRenderer {
       if (before === after) continue
       // Keyboard rings and toolbox hover paint above retained node imagery.
       if (key === 'focusedTarget' || key === 'hoveredToolboxButton') continue
-      // Box hover paints inside the node without changing any attached wire.
-      if (key === 'hoveredBox') {
-        for (const box of [previous.hoveredBox, overlay.hoveredBox]) {
-          if (!box) continue
-          const node = this.scene.nodes.find(n => n.id === box.nodeId)
-          if (node) this.invalidateGraphBounds(this.staticNodePaintBounds(node))
-          else nodes.add(box.nodeId)
-        }
-        continue
-      }
       if (key === 'hoveredLine' &&
           previous.hoveredLine !== undefined && overlay.hoveredLine !== undefined &&
           previous.hoveredLine.nodeId === overlay.hoveredLine.nodeId &&
@@ -1603,14 +1593,14 @@ export class CanvasRenderer {
         this.invalidate()
         return
       }
-      if (transient.has(key)) {
-        continue
-      } else {
-        for (const state of [previous, overlay]) {
-          const value = state[key]
-          if (typeof value === 'string') nodes.add(value)
-          else if (value && 'nodeId' in value) nodes.add(value.nodeId)
-        }
+      if (transient.has(key)) continue
+      for (const value of [before, after]) {
+        const id = typeof value === 'string' ? value : value && 'nodeId' in value ? value.nodeId : undefined
+        if (id === undefined) continue
+        // Box hover paints inside the node without changing any attached wire.
+        const boxNode = key === 'hoveredBox' && this.scene.nodes.find(n => n.id === id)
+        if (boxNode) this.invalidateGraphBounds(this.staticNodePaintBounds(boxNode))
+        else nodes.add(id)
       }
     }
     this.invalidateNodeTiles(nodes)
