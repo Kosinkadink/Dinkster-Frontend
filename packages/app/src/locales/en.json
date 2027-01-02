@@ -16,7 +16,7 @@
   "startup.starting": "Starting Dinkster...",
   "shell.account.startFailed": "Could not start sign-in. Check your connection and try again.",
   "shell.account.desktopStartFailed": "Desktop could not start sign-in. Check that an installation is running in Home, then try again.",
-  "shell.account.launchFailed": "Could not open the browser. Retry to start a new sign-in request.",
+  "shell.account.pendingElsewhere": "Sign-in is already in progress. Check your browser and other Desktop windows. If no page opened, choose Cancel sign-in from the account menu and try again.",
   "shell.account.unavailable": "Sign-in is unavailable on this Home.",
   "shell.account.otherBrowser": "Finish or cancel sign-in in the browser where you started it.",
   "shell.engine.loadingNodes": "Loading nodes...",
