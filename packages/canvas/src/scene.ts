@@ -524,8 +524,8 @@ export interface SceneNode {
   readonly textPreview?: true
   /** An expression result reserves one text row even before its value is known. */
   readonly textResultRow?: true
-  /** The open node's preview is folded to its caption row. */
-  readonly previewFolded?: true
+  /** False records an explicit open choice, distinct from an automatic default. */
+  readonly previewFolded?: boolean
   /** A minimized node's preview was opened by its caption; minimized previews start folded. */
   readonly minimizedPreviewOpen?: true
   /** Optional user-selected identity color projected from node view state. */
@@ -2579,8 +2579,9 @@ function buildSceneWithPrimitives(
       ...(schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)
         ? { textResultRow: true as const }
         : {}),
-      ...((view?.previewFolded ?? (incidental || layout.rows.some((row) => row.kind === 'widget' && IN_NODE_EDITORS[row.viewId]?.picture !== undefined)))
-        ? { previewFolded: true as const } : {}),
+      ...(view?.previewFolded !== undefined ? { previewFolded: view.previewFolded }
+        : incidental || layout.rows.some((row) => row.kind === 'widget' && IN_NODE_EDITORS[row.viewId]?.picture !== undefined)
+          ? { previewFolded: true } : {}),
       ...(view?.collapsed === true && view.minimizedPreviewOpen === true ? { minimizedPreviewOpen: true as const } : {}),
       ...(view?.color !== undefined ? { color: view.color } : {}),
       isSubgraph: subgraphDefIdOf(node.type) !== undefined,

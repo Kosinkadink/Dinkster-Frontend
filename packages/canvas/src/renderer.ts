@@ -2630,16 +2630,20 @@ export class CanvasRenderer {
         // The text result takes the place of the caption row a node that
         // can preview reserves before its first picture.
         const previous = outputText.unknown === true ? previousLayouts.get(node.id)?.textOutput : undefined
+        // Keep an existing result steady during recalculation, but don't open an empty box on placement.
+        const startFolded = outputText.unknown === true && node.previewFolded === undefined &&
+          (previous === undefined || previous.folded === true)
         const lineCount = previous === undefined || previous.folded === true
           ? CanvasRenderer.outputTextLineCount(node.layout, outputText.text, canvas, baseTokens)
           : Math.ceil((previous.height - baseTokens.previewCaptionHeight) / baseTokens.rowHeight)
         return {
           ...node,
+          ...(startFolded ? { previewFolded: true } : {}),
           layout: withTextOutputRegion(
             node.layout,
             baseTokens,
             lineCount,
-            folded,
+            folded || startFolded,
           ),
         }
       }

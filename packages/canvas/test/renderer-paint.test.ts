@@ -3676,6 +3676,21 @@ describe('node chrome paint on the live renderer', () => {
     renderer.dispose()
   })
 
+  it('starts unknown results at caption height unless the user opened them', () => {
+    const scene = fixtureScene('withMismatch')
+    const node = nodeOf(scene, 'img')
+    const unknown = { [node.id]: { text: '', unknown: true as const } }
+    const initial = CanvasRenderer.sceneWithBodyRegions(scene, undefined, defaultTokens, {}, unknown)
+    expect(nodeOf(initial, node.id)).toMatchObject({ previewFolded: true,
+      layout: { textOutput: { folded: true, height: defaultTokens.previewCaptionHeight } } })
+    const opened = CanvasRenderer.sceneWithBodyRegions({ ...scene, nodes: [{ ...node, previewFolded: false }] },
+      undefined, defaultTokens, {}, unknown, initial)
+    expect(nodeOf(opened, node.id).layout.textOutput!.height).toBeGreaterThan(defaultTokens.previewCaptionHeight)
+    const result = CanvasRenderer.sceneWithBodyRegions(scene, undefined, defaultTokens, {},
+      { [node.id]: { text: 'one\ntwo' } }, initial)
+    expect(nodeOf(result, node.id).layout.textOutput!.height).toBeGreaterThan(defaultTokens.previewCaptionHeight)
+  })
+
   it("counts a text result's own lines in its caption, not the rows it wraps to", () => {
     const scene = fixtureScene('withMismatch')
     const node = nodeOf(scene, 'img')
