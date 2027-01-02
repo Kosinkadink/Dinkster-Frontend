@@ -286,8 +286,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
         : undefined
       const summary = compact === undefined ? undefined : {
         ...compact,
-        ...(args.editorSummary?.text === undefined ? {} : { text: args.editorSummary.text }),
         ...(numeric ? { text: formatWidgetDisplayValue(args.companion.value, row.spec) } : {}),
+        ...(args.editorSummary?.text === undefined ? {} : { text: args.editorSummary.text }),
         ...(!row.unfolded && args.editorSummary?.thumbnails !== undefined ? { thumbnails: args.editorSummary.thumbnails } : {}),
       }
       const field = assetIcon === undefined ? widgetFieldBounds(width, rowHeight, numeric, words === undefined && row.controllerMode !== undefined, tokens.rowGeometry)

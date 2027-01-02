@@ -105,7 +105,7 @@ export function AudioTrimSpace(props: Omit<MediaSpaceProps, 'source'> & {
         <AudioTransport media={props.media!} decodeWaveform={!props.media?.audio} onDuration={setDuration} range={committed()}
           timeline={(waveform, time, seek) => <Portal mount={picture}>
             <CanvasTrimStrip source={source} waveform={{ content: waveform, fullLabel: message('audioPreview.full') }} navigation={props.navigation}
-              label={message('audioPreview.position')} total={total()} start={shown()?.start ?? 0} end={shown()?.end ?? 0}
+              label={message('audioPreview.waveform')} total={total()} start={shown()?.start ?? 0} end={shown()?.end ?? 0}
               disabled={!shown()} startKnown={!!shown()} endKnown={!!shown()}
               startFixed={props.fixed(startKey())} endFixed={props.fixed(lengthKey())}
               startHint={props.wireHint?.(startKey())} endHint={props.wireHint?.(lengthKey())} refuse={props.refuse}

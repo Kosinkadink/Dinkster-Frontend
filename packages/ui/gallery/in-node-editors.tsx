@@ -410,7 +410,7 @@ function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declar
         {picture(<><Still kind="image-a" /><CanvasMediaPlayback playing={playing()} label={playing() ? 'Pause' : 'Play'} time={format(playhead())}
           onClick={() => setPlaying(!playing())} /></>)}
         <CanvasEditorControls measured={props.measured}>
-        <CanvasTrimStrip start={window().start} end={window().end} total={total} playhead={playhead()} label="Trim picture" format={format}
+        <CanvasTrimStrip start={window().start} end={window().end} total={total} playhead={playhead()} label="Video" format={format}
           thumbnails={Array.from({ length: long && !frames ? 10 : 5 }, () => '/templates/valley.jpg')}
           minimumSpan={second / fps} secondSpan={second} startFixed={state()['wired'] === 'start'} endFixed={state()['wired'] === 'duration'}
           startColor={state()['wired'] === 'start' ? defaultTokens.typeColors['FLOAT'] : undefined}

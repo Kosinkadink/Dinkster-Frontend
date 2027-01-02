@@ -37,7 +37,7 @@ export interface MediaSpaceProps {
   readonly wireHint?: (part: string) => string | undefined
   readonly refuse?: (hint: string) => void
   readonly commit: (values: Readonly<Record<string, number>>) => void | Promise<unknown>
-  readonly preview?: ((values: Readonly<Record<string, number>> | undefined) => void) | undefined
+  readonly preview?: ((values: Readonly<Record<string, number>> | undefined, label?: { part: string; text: string }) => void) | undefined
   readonly measured?: ((height: number) => void) | undefined
 }
 
@@ -307,7 +307,17 @@ export function TrimSpace(props: MediaSpaceProps & {
     return { ...(!props.fixed(startPart()) ? { [startPart()]: savedStart } : {}),
       ...(!props.fixed(lengthPart()) ? { [lengthPart()]: full ? 0 : moved.start + rounded === moved.end ? rounded : length } : {}) }
   })
-  createEffect(() => preview?.(draftValues()))
+  createEffect(() => {
+    const draft = draftValues(), part = lengthPart()
+    if (!trimming() || (draft?.[part] ?? props.field(part)) !== 0) return preview?.(draft)
+    // The saved zero follows the end. Only the current picture can resolve it, not a previous file's last_duration.
+    const known = props.source && (props.source.duration !== undefined || frames() && props.source.count !== undefined) && end() !== undefined
+    const length = to() - from()
+    const text = !known ? message('inNodeTrim.toEnd') : frames()
+      ? message('inNodeTrim.toEndCount', { count: Math.round(length) })
+      : message('inNodeTrim.toEndSeconds', { seconds: Number(length.toFixed(6)) })
+    preview?.(draft, { part, text })
+  })
   onCleanup(() => preview?.(undefined))
   const seek = (value: number) => { if (frames() && !props.singleRange) video.transport.seek(value); else video.transport.seekTime(value / scale()) }
   let scrubbed = 0
@@ -369,7 +379,7 @@ export function TrimSpace(props: MediaSpaceProps & {
         startColor={props.wireColor?.(startPart())} endColor={props.wireColor?.(lengthPart())}
         minimumSpan={frames() ? 1 : 1 / (fps() ?? 100)} secondSpan={frames() ? fps() ?? 1 : 1}
         onSeek={!fixed() && !failed() ? scrub : undefined} onSeekEnd={() => seek(scrubbed)}
-        disabled={fixed()} label={message('trimWidget.open')} format={format}
+        disabled={fixed()} label={message(props.videoEdits ? 'trimWidget.source' : 'trimWidget.open')} format={format}
         onMove={(from, to, preview, handle) => {
           const step = frames() ? 1 : 0.01
           const places = frames() ? 0 : 2

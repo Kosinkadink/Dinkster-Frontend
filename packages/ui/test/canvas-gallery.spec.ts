@@ -59,8 +59,8 @@ test('the ruler zooms at the pointer and pans without seeking or editing', async
 test('both grips remain reachable for one frame in a 25-minute video', async ({ page }) => {
   await openPage(page, 'in-node-editors')
   const card = page.getByTestId('in-node-editor-trim-long-frame').locator('..')
-  const start = card.getByRole('slider', { name: 'Trim picture: start' })
-  const end = card.getByRole('slider', { name: 'Trim picture: end' })
+  const start = card.getByRole('slider', { name: 'Video: start' })
+  const end = card.getByRole('slider', { name: 'Video: end' })
   const options = card.getByRole('button', { name: 'Timeline zoom' })
   await expect(card.getByText('Keeps 1 frame', { exact: true })).toBeVisible()
   for (const preset of ['Full video', 'Fit selection']) {

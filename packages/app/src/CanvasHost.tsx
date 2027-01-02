@@ -698,6 +698,7 @@ export function CanvasHost(props: {
       {
         readonly nodeId: string;
         readonly values: Readonly<Record<string, Json>>;
+        readonly label?: { inputId: string; text: string };
       }
     >
   >(new Map());
@@ -2837,6 +2838,7 @@ export function CanvasHost(props: {
               { value },
             ]),
           ),
+          ...(draft.label && { [draft.label.inputId]: { text: draft.label.text } }),
         };
       }
       for (const [, state] of shownAssetImports()) {
@@ -16200,8 +16202,11 @@ export function CanvasHost(props: {
               },
               preview: (
                 values: Readonly<Record<string, number>> | undefined,
+                label?: { part: string; text: string },
               ) => {
                 const live = item();
+                const inputId = label && live?.field.parts?.writes[label.part];
+                const caption = inputId && label ? { inputId, text: label.text } : undefined;
                 const shown =
                   values && live && !live.field.readOnly && !live.field.disabled
                     ? Object.fromEntries(
@@ -16215,15 +16220,16 @@ export function CanvasHost(props: {
                     : undefined;
                 setEditorDrafts((previous) => {
                   if (
-                    shown === undefined
+                    shown === undefined && !caption
                       ? !previous.has(key)
-                      : jsonSameValue(previous.get(key)?.values, shown)
+                      : jsonSameValue(previous.get(key)?.values, shown ?? {}) &&
+                        jsonSameValue(previous.get(key)?.label, caption)
                   )
                     return previous;
                   const next = new Map(previous);
-                  if (shown === undefined) next.delete(key);
+                  if (shown === undefined && !caption) next.delete(key);
                   else
-                    next.set(key, { nodeId: at.target.nodeId, values: shown });
+                    next.set(key, { nodeId: at.target.nodeId, values: shown ?? {}, ...(caption && { label: caption }) });
                   return next;
                 });
               },
