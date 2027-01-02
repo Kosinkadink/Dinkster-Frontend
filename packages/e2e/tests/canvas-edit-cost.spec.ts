@@ -8,10 +8,10 @@ test.use({ viewport: { width: 1740, height: 1080 } })
 // is median input-to-paint and median worst frame gap over the next 650 ms.
 const reference = {
   chromium: { hover: [22, 17], place: [57, 33], paste: [66, 57], wire: [67, 37],
-    connect: [57, 33], 'undo connect': [47, 54],
+    connect: [57, 33], 'reverse connect': [57, 33], 'undo connect': [47, 54],
     'undo place': [47, 54], 'undo paste': [50, 48], 'undo wire': [48, 19] },
   firefox: { hover: [18, 18], place: [107, 46], paste: [80, 43], wire: [122, 22],
-    connect: [107, 46], 'undo connect': [86, 19],
+    connect: [107, 46], 'reverse connect': [107, 46], 'undo connect': [86, 19],
     'undo place': [86, 19], 'undo paste': [69, 20], 'undo wire': [84, 26] },
 } as const
 type Action = keyof typeof reference.chromium
@@ -154,16 +154,30 @@ test('dense frame edits and repeated Run hover bound main-thread work', async ({
     await measure('wire', () => page.mouse.up(), 0, 1)
     await hover(sink, 'n1', 1)
     await measure('undo wire', () => page.keyboard.press('Control+z'))
-    await page.mouse.move(source.x, source.y)
-    await page.mouse.down()
-    await page.mouse.move(...blank, { steps: 6 })
-    await page.mouse.up()
-    await input.fill('Invert Image Colors')
-    await input.press('Enter')
-    await expect(input).toBeHidden()
-    await page.mouse.move(...blank)
-    await measure('connect', () => page.mouse.click(...blank), 1, 1)
-    await measure('undo connect', () => page.keyboard.press('Control+z'))
+    const original = await page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes))
+    for (const [pin, query, action] of [
+      [source, 'Invert Image Colors', 'connect'],
+      [sink, 'Empty Image', 'reverse connect'],
+    ] as const) {
+      await page.mouse.move(pin.x, pin.y)
+      await page.mouse.down()
+      await page.mouse.move(...blank, { steps: 6 })
+      await page.mouse.up()
+      await input.fill(query)
+      await input.press('Enter')
+      await expect(input).toBeHidden()
+      await page.mouse.move(...blank)
+      await measure(action, () => page.mouse.click(...blank), 1, 1)
+      const { added, link } = await page.evaluate(ids => {
+        const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!
+        return { added: Object.values(graph.nodes).find(n => !ids.includes(n.id)), link: Object.values(graph.links)[0] }
+      }, original)
+      expect(added?.type).toBe(action === 'connect' ? 'dinkster.image.image_invert' : 'dinkster.image.empty_image')
+      expect(link).toMatchObject(action === 'connect'
+        ? { from: { node: 'n0', port: 'IMAGE' }, to: { node: added!.id, port: 'image' } }
+        : { from: { node: added!.id, port: 'IMAGE' }, to: { node: 'n1', port: 'images' } })
+      await measure('undo connect', () => page.keyboard.press('Control+z'))
+    }
   }
   if (!bench) return
   if (browserName === 'webkit') throw new Error('No WebKit baseline')
