@@ -110,7 +110,7 @@ describe('canvas tooltip provider', () => {
     description: 'Samples a latent image.', pack: 'sampling-pack',
     body: [
       { kind: 'input', id: 'model', type: { kind: 'concrete', name: 'MODEL' }, optional: false, tooltip: 'Model used for sampling.' },
-      { kind: 'input', id: 'steps', type: { kind: 'concrete', name: 'INT' }, optional: false, tooltip: 'Number of sampling steps.',
+      { kind: 'input', id: 'steps', type: { kind: 'concrete', name: 'INT' }, optional: false, tooltip: 'Number of sampling steps.\n\nAdditional sampling details.',
         widget: { widgetType: 'INT', options: {} } },
     ],
   }
@@ -474,11 +474,13 @@ describe('canvas tooltip provider', () => {
     expect(pin?.lineDetails).toEqual({ 0: 'From other-pack' })
   })
 
-  it('adds numeric constraints and the input doc to detailed widget content', () => {
+  it('keeps the opening explanation after the value and reserves constraints and further paragraphs for Alt', () => {
     const target = { kind: 'widget', hit: { node, row: { inputId: 'steps', valueKey: 'steps', label: 'steps', spec: { options: { min: 1, max: 100, step: 1 } } } } }
-    expect(resolveCanvasTooltip(target, { detailed: true }, context)?.detail).toEqual([
-      'min: 1', 'max: 100', 'step: 1', 'Number of sampling steps.',
-    ])
+    const basic = { title: 'steps', lines: ['Value: 20', 'Number of sampling steps.'] }
+    expect(resolveCanvasTooltip(target, { detailed: false }, context)).toEqual(basic)
+    expect(resolveCanvasTooltip(target, { detailed: true }, context)).toEqual({
+      ...basic, detail: ['min: 1', 'max: 100', 'step: 1', 'Additional sampling details.'],
+    })
   })
 
   it('explains why a numeric value was kept, without adding a note to ordinary values', () => {
