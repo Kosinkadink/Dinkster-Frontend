@@ -11,7 +11,7 @@ import type { ScopeHighlight } from '@dinkster/canvas'
 import type { ViewRead } from './workflow-view-worker.js'
 import { isAvailabilityProblem } from './availability-problems.js'
 import { lastRunListCounts, liveExactnessFor, type LiveRecipe } from './companion-display.js'
-import { pictureDescriptorFacts, videoInputFacts } from './video-frames.js'
+import { pictureDescriptorFacts, videoFactsReader } from './video-frames.js'
 import { videoTiming } from './video-preview.js'
 import { portableWorkflow, workerFor, type MachinePlan } from './run-machines.js'
 import { prepareWorkflow } from './workflow-preparation.js'
@@ -179,12 +179,14 @@ function workerCompileContext(input: ComparisonCompileInput, read?: (query: View
     return comparison
   }
   let walker: OccurrenceWalker | undefined
+  let held: ReturnType<typeof videoFactsReader> | undefined
   // Each use of a subgraph has its own facts, read in the occurrence compile names.
   const inputFacts: NonNullable<CompileInput['inputFacts']> = (at, nodeId, path) => {
     if (!input.heldFacts) return undefined
     if (!document.graphs[at.graphId]) return undefined
     walker ??= occurrenceWalker(document, base)
-    const chosen = videoInputFacts(walker, compileInput.fileFacts, { ...at, nodeId, inputId: path })
+    held ??= videoFactsReader(walker, compileInput.fileFacts)
+    const chosen = held(at, nodeId, path)
     if (chosen && !chosen.pending?.length) return chosen
     const execution = input.execution
     if (!execution || execution.connection !== input.connection ||

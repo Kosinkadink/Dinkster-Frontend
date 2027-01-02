@@ -61,6 +61,17 @@ export function pictureDescriptorFacts(descriptor: unknown): ReturnType<NonNulla
   return { kind: mask ? 'mask' : 'image', frames, width, height, sizes: [`${width} x ${height}`] }
 }
 
+/** One worker evaluation, including its pending reads. A retry constructs a new
+ * reader. Only share top-level answers: recursive reads have a cycle guard. */
+export function videoFactsReader(walker: OccurrenceWalker, read: NonNullable<ElaborateOptions['fileFacts']>) {
+  const answers = new Map<string, ReturnType<typeof videoInputFacts>>()
+  return (at: OccurrencePlace, nodeId: string, inputId: string) => {
+    const key = JSON.stringify([at.graphId, at.instancePath, nodeId, inputId])
+    if (!answers.has(key)) answers.set(key, videoInputFacts(walker, read, { ...at, nodeId, inputId }))
+    return answers.get(key)
+  }
+}
+
 /** Read the file's held facts after the edits on its path, without decoding pictures. */
 export function videoInputFacts(walker: OccurrenceWalker, read: NonNullable<ElaborateOptions['fileFacts']>,
   at: OccurrencePlace & { readonly nodeId: string; readonly inputId: string },

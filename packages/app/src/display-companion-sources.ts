@@ -6,7 +6,7 @@ import {
   type NodeSchema, type OccurrencePlace, type WorkflowDocument,
 } from '@dinkster/core'
 import { sameExcept, sameExecutionDocument, type ViewRead } from './workflow-view-worker.js'
-import { videoInputFacts } from './video-frames.js'
+import { videoFactsReader } from './video-frames.js'
 import { mediaBeforeRun, type MediaBeforeRun } from './media-before-run.js'
 import { anyKindPreviewInput } from './value-preview.js'
 
@@ -179,7 +179,7 @@ export function displayCompanionSources(input: DisplayCompanionInput, read?: (qu
     ? deriveMirrorEstimates(document, resolveSchema, place, {
         ...(fileFacts === undefined ? {} : {
           fileFacts,
-          inputFacts: (at, nodeId, inputId) => videoInputFacts(walker, fileFacts, { ...at, nodeId, inputId }),
+          inputFacts: videoFactsReader(walker, fileFacts),
         }),
         ...(input.hasExecution && read !== undefined ? {
           producerValue: (nodeId, outputId, path) => read({

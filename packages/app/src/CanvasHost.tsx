@@ -21,7 +21,7 @@ import { copyText, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, createPr
 import { secretNamesRead } from "./secret-names.js"
 import { failureMessage } from "./request-failure.js"
 import { activeLocale, coreCommandRegistry, createTransactionBuilder, executeCommand, defaultValuesOf, initialValuesOf, formatByteProgress, typeProblemWords, cardinalityOf, normalizedComboOptions, initialGroupMembership, remapGroupMembership, buildRerouteIndex, portRefKey, initialDynamicStateOf, ruleProblemRefs, documentResolver, documentNodeResolver, elaborateInterface, primitiveForField, primitiveOf, valueKeyOf, elabOutputsOf, effectiveWidgetDefault, elabInputsOf, lookupAnswerFits, lookupSitesOf, formatReadOnlyWidgetValue, flattenShellRefusalDiagnostic, asPortId, asNodeId, subgraphDefIdOf, graphAtInstancePath, diag, occurrenceDynamicView, occurrencesForView, autoConnectTarget, canonicalJson, semanticDesignTokens, occurrenceKey, jsonSameValue, canonicalTypeIdOf, nodeSearchFields, searchVisibilityOf, isComboWidgetInput, sameEndpoint, serializeSelection, serializeSurfaceSelections, exposedParameters, exposedKey, exposedPreviews, exposedPreviewKey, type AssetRef, type CommandInvocation, type CommandOutcome, type ControllerMode, type AutomaticState, type Diagnostic, type ExternalIncomingStub, type Json, type JsonObject, type MenuActionItem, type MenuTarget, type ResolvedMenuGroup, type NodeSchema, type NodeData, type CompanionSourceMap, type ViewBookmark, type WorkflowDocument, type TypeExpr, widgetLooksOf, widgetRepresentationChoices } from "@dinkster/core"
-import { isolatedRootAdditions } from "./problem-fixes.js"
+import { rootInsertionScope } from "./problem-fixes.js"
 import { ArrowDownToLine, CopyPlus, Film, Image as ImageIcon, Plus, Workflow } from "lucide-solid"
 import Snowflake from "lucide-solid/icons/snowflake"
 import TriangleAlert from "lucide-solid/icons/triangle-alert"
@@ -3491,10 +3491,10 @@ export function CanvasHost(props: {
         const stage = () => {
           const prepared = tab.store.prepareDispatch?.(invocation);
           if (!prepared?.ok) return;
-          // A disconnected root insertion cannot grow a frame. A drop on
+          // A root insertion unrelated to a frame cannot grow it. A drop on
           // the shell still needs its measured bounds to clear the wall.
           if (destination?.frameId === undefined && destination?.outside === undefined &&
-              isolatedRootAdditions(prepared) !== undefined) return;
+              rootInsertionScope(prepared) !== undefined) return;
           const reg = props.app.registryForTab(tab);
           const resolve = documentResolver(
             prepared.document,

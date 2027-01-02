@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { asNodeId, asPortId, asPromptId, buildGraphConnectivity, countWork, elaborateInterface, elabInputsOf, loadDocument, occurrenceWalker, parseDinksterNodes, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asNodeId, asPortId, asPromptId, buildGraphConnectivity, countWork, elaborateInterface, elabInputsOf, loadDocument, occurrenceWalker, parseDinksterNodes, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
 import { applyMediaEdits, localVideoWindow, mediaBeforeRun, pickFrames, registerMediaPassThrough, type MediaEdit } from '../src/media-before-run.js'
 import { pictureDescriptorFacts, videoFramesEdit, videoInputFacts } from '../src/video-frames.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { workflowScenes, type WorkflowSceneKeeps } from '../src/workflow-scenes.js'
+import { fullScopeClosure } from '../src/selection-execution-scopes.js'
 
 // One graph shown as the workflow's root.
 const walkerOf = (graph: GraphDef, resolve: (type: string) => NodeSchema | undefined) =>
@@ -184,6 +185,12 @@ describe('media before a run', () => {
       graphs: { g0: { ...graph, nodes: { ...graph.nodes, image: { ...graph.nodes['image']!, values: {} } },
         links: Object.fromEntries(Object.entries(graph.links).map(([id, link]) => [`wire-${id}`, { ...link, id: `wire-${id}` }])) } },
       view: { graphs: {} } }).document!
+    // Width, height, frames and fps must not each re-elaborate the producer chain.
+    const closure = countWork(() => fullScopeClosure({ document: keptDocument, schemas, virtualSchemas: new Map(),
+      typeDisplayNames: undefined, typeAcceptance: undefined, revision: 1, connection: asConnectionId('test'),
+      schemaHash: 'test', graphFeatures: undefined, locale: 'en', heldFacts: true }))
+    expect(closure.result).not.toBeNull()
+    expect(closure.counts.interfaceRequests).toBeLessThanOrEqual(12)
     let prior: WorkflowSceneKeeps['prior'] = new Map()
     const keptValues = (document: WorkflowDocument) => countWork(() => {
       const keeps = { prior, next: new Map(prior) }
