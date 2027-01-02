@@ -379,7 +379,7 @@ export function TrimSpace(props: MediaSpaceProps & {
         startColor={props.wireColor?.(startPart())} endColor={props.wireColor?.(lengthPart())}
         minimumSpan={frames() ? 1 : 1 / (fps() ?? 100)} secondSpan={frames() ? fps() ?? 1 : 1}
         onSeek={!fixed() && !failed() ? scrub : undefined} onSeekEnd={() => seek(scrubbed)}
-        disabled={fixed()} label={message('trimWidget.open')} format={format}
+        disabled={fixed()} label={message(props.videoEdits ? 'trimWidget.source' : 'trimWidget.open')} format={format}
         onMove={(from, to, preview, handle) => {
           const step = frames() ? 1 : 0.01
           const places = frames() ? 0 : 2

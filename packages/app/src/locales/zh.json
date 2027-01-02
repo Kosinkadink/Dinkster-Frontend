@@ -351,7 +351,7 @@
   "problemBox.importSubgraphRowGone": "此子图输入指向已不存在的行，已保持未连接状态。",
   "problemBox.importSubgraphRows": "部分子图行与已安装节点不匹配，请检查子图连接。",
   "cropWidget.open": "裁剪画面",
-  "trimWidget.open": "截取画面",
+  "trimWidget.open": "视频",
   "trimWidget.source": "源视频",
   "shapeWidget.open": "形状画面",
   "regionsWidget.open": "框选画面",
