@@ -123,6 +123,39 @@ async function openPalette(page: Page): Promise<void> {
 
 test.beforeEach(async ({ page }) => installPaletteFixture(page))
 
+test('a dropped union wire keeps both type colors and its accessible name', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{ type: 'MediaSource', displayName: 'Media source', category: 'Media', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'media', type: { kind: 'union', names: ['VIDEO', 'IMAGE'] } }] }])
+    await app.dispatchTo(app.activeTab()!, { command: 'node.add', params: {
+      graphId: 'g0', type: 'MediaSource', position: { x: 80, y: 80 }, values: {},
+    } })
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(1)
+  const start = await page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes[0]!
+    const rect = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    return { x: rect.left + node.x + node.layout.width, y: rect.top + node.y + node.layout.pins[0]!.y }
+  })
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.down()
+  await page.mouse.move(start.x + 180, start.y + 120, { steps: 5 })
+  await page.mouse.up()
+  const chip = page.getByRole('group', { name: 'Input: video or image (VIDEO | IMAGE)', exact: true })
+  const dot = chip.locator('.dinkster-search-chip-dot')
+  await expect(dot).toHaveAttribute('aria-hidden', 'true')
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate((theme) => { document.documentElement.dataset.theme = theme }, theme)
+    const colors = theme === 'dark' ? ['hsl(195 45% 62%)', '#64B5F6'] : ['hsl(195 45% 36%)', '#4F8EC1']
+    await expect.poll(() => dot.locator('path').evaluateAll(paths => paths.map(path => path.getAttribute('fill')))).toEqual(colors)
+    if (proofDir) await chip.screenshot({ path: join(proofDir, `search-${theme}.png`) })
+  }
+  await chip.getByRole('button', { name: 'Remove connection constraint' }).click()
+  await expect(chip).toHaveCount(0)
+})
+
 test('model defaults fill untouched fields once and preserve a searched preset', async ({ page }) => {
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app

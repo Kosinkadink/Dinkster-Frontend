@@ -111,6 +111,7 @@ export const pinSlices = (
   type: TypeExpr,
   direction: 'in' | 'out' = 'out',
 ): readonly PinSlice[] => {
+  while (type.kind === 'list' || type.kind === 'asset') type = type.element
   const names = type.kind === 'union'
     ? type.names
     : type.kind === 'variable' && type.allowedTypes !== undefined && type.allowedTypes.length > 0

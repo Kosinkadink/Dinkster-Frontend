@@ -213,6 +213,7 @@ export function CanvasHost(props: {
   let canvasEl!: HTMLCanvasElement;
   let minimapEl!: HTMLCanvasElement;
   let canvasRenderer: CanvasRenderer | undefined;
+  const [paletteTokens, setPaletteTokens] = createSolidSignal(defaultTokens);
   const tabs = useSignal(props.app.tabs);
   const globalActiveTabId = useSignal(props.app.activeTabId);
   // When hosted inside a split group, this editor shows the group's active
@@ -2717,6 +2718,7 @@ export function CanvasHost(props: {
         canvasColorsForTheme(theme),
         canvasTypePaintForTheme(theme),
       );
+      setPaletteTokens(renderer.getTokens());
       repaintMinimap?.();
     };
     updateTheme();
@@ -17312,6 +17314,7 @@ export function CanvasHost(props: {
         {(p) => (
           <NodePalette
             anchor={p()}
+            tokens={paletteTokens()}
             replacement={
               replacement() === undefined
                 ? undefined

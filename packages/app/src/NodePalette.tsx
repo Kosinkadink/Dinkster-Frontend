@@ -6,7 +6,7 @@ import PanelTop from 'lucide-solid/icons/panel-top'
 import Wrench from 'lucide-solid/icons/wrench'
 import CircleHelp from 'lucide-solid/icons/circle-question-mark'
 import {
-  defaultTokens, presentedType, typeColor, typeExprCanonicalLabel, typeIdDisplayLabel,
+  defaultTokens, pinSlices, presentedType, typeColor, typeExprCanonicalLabel, typeIdDisplayLabel,
   type LinkDropContext, type LinkDoubleClickContext,
 } from '@dinkster/canvas'
 import {
@@ -154,6 +154,7 @@ export const typeLabelOf = (type: TypeExpr, names?: TypeDisplayNames): string =>
 /** The host owns corpus and placement; all browsing state lasts only for this open. */
 export function NodePalette(props: {
   anchor: PaletteAnchor
+  tokens?: typeof defaultTokens
   entries: () => PaletteEntry[]
   recentTypes: () => readonly string[]
   widgetRegistry: WidgetRegistry
@@ -175,6 +176,12 @@ export function NodePalette(props: {
   onClose: () => void
 }) {
   const message = useAppMessage()
+  const tokens = () => props.tokens ?? defaultTokens
+  const wirePaint = (type: TypeExpr, direction: 'in' | 'out') => ({
+    color: presentedType(tokens(), type).color,
+    slices: pinSlices(tokens(), type, direction),
+    shape: cardinalityOf(type) === 'list' ? 'diamond' as const : 'circle' as const,
+  })
   const searchTypeName = (type: string) => productSearchTypeName(type, (kind, type) => message(`palette.type.${kind}`, { type }))
   const [query, setQuery] = createSignal('')
   const [kind, setKind] = createSignal('all')
@@ -407,7 +414,7 @@ export function NodePalette(props: {
       items={options().map((type) => ({
           label: message(direction === 'takes' ? 'palette.filter.inputType' : 'palette.filter.outputType', { type: searchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames)) }),
           accessibleDescription: type,
-          labelContent: <ProductSearchTypeLabel label={searchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames))} direction={direction} color={typeColor(defaultTokens, type)} shape={typeShape(type)} owner={owners().get(type)} pinAtEnd />,
+          labelContent: <ProductSearchTypeLabel label={searchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames))} direction={direction} color={typeColor(tokens(), type)} shape={typeShape(type)} owner={owners().get(type)} pinAtEnd />,
           checked: selected(type),
           onSelect: () => change(type),
         }))} />
@@ -484,8 +491,7 @@ export function NodePalette(props: {
           label: wireDescription({ fromType: props.anchor.linkDrop.anchorType, ...props.anchor.linkDrop }, props.typeDisplayNames),
           name: message(props.anchor.linkDrop.seeking === 'in' ? 'palette.filter.inputType' : 'palette.filter.outputType', { type: `${wireDescription({ fromType: props.anchor.linkDrop.anchorType, ...props.anchor.linkDrop }, props.typeDisplayNames)}${containsRecord(props.anchor.linkDrop.anchorType) || isRecordId(typeExprCanonicalLabel(props.anchor.linkDrop.anchorType)) ? '' : ` (${typeExprCanonicalLabel(props.anchor.linkDrop.anchorType)})`}` }),
           direction: props.anchor.linkDrop.seeking === 'in' ? 'takes' as const : 'gives' as const,
-          color: presentedType(defaultTokens, props.anchor.linkDrop.anchorType).color,
-          shape: cardinalityOf(props.anchor.linkDrop.anchorType) === 'list' ? 'diamond' as const : 'circle' as const,
+          ...wirePaint(props.anchor.linkDrop.anchorType, props.anchor.linkDrop.seeking === 'in' ? 'out' : 'in'),
           removeLabel: message('palette.filter.removeConnection'), onRemove: props.onRemoveLinkDrop,
           }]),
           ...requirements().map((item) => {
@@ -496,7 +502,11 @@ export function NodePalette(props: {
                 ? typeProblemWords(typeExprFromTypeId(item.type), 'name', props.typeDisplayNames)
                 : searchTypeName(typeIdDisplayLabel(item.type, props.typeDisplayNames))
             const name = message(item.direction === 'takes' ? 'palette.filter.inputType' : 'palette.filter.outputType', { type: `${label}${isRecordId(item.type) || label === item.type ? '' : ` (${item.type})`}` })
-            return { label, name, direction: item.direction, color: typeColor(defaultTokens, item.type), shape: typeShape(item.type),
+            const endpoint = item.direction === 'takes' ? props.anchor.splice?.fromType : props.anchor.splice?.toType
+            const paint = endpoint !== undefined && typeExprCanonicalLabel(endpoint) === item.type
+              ? wirePaint(endpoint, item.direction === 'takes' ? 'out' : 'in')
+              : { color: typeColor(tokens(), item.type), shape: typeShape(item.type) }
+            return { label, name, direction: item.direction, ...paint,
               removeLabel: message('palette.filter.removeType', { type: name }),
               onRemove: () => { setRequirements((items) => items.filter((candidate) => candidate !== item)); setCurrent(undefined) } }
           }),
