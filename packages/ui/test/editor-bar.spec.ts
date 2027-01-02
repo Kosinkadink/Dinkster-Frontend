@@ -231,6 +231,7 @@ test('the logo sits over the left bar and the panel switches sit at the right en
           nodes.map((node) => node.getAttribute('aria-label')),
         ),
     ).toEqual([
+      'Updates',
       'Collaboration',
       'Customize layout',
       'Left panel',

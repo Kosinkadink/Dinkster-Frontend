@@ -4,6 +4,7 @@ import {
   ArrowRight,
   BookOpen,
   Blocks,
+  CircleArrowUp,
   Images,
   Library,
   PanelBottom,
@@ -212,6 +213,7 @@ export function EditorBarGallery() {
           }
           actions={(narrow) => (
             <>
+              <ProductWindowAction label="Updates" icon={CircleArrowUp} showIcon onClick={() => setActivity('Updates opened')} />
               <Show when={running()}>
                 <ProductRunActivity
                   running={1}

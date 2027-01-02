@@ -11,6 +11,8 @@ import type { PanelDescriptor } from './panels.js'
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import FolderOpen from 'lucide-solid/icons/folder-open'
+import Package from 'lucide-solid/icons/package'
+import CircleArrowUp from 'lucide-solid/icons/circle-arrow-up'
 import { activeLocale, type MessageParams } from '@dinkster/core'
 import type { DinksterConnection, PackSettings } from '@dinkster/client'
 import type { AppCommand, CommandRegistry, KeybindingRegistry, SettingDefinition, SettingsRegistry } from './settings.js'
@@ -23,7 +25,7 @@ import { productFieldIds } from './ProductForm.js'
 import { ProductNumberInput } from '@dinkster/ui'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
 import { MachineTrustSettings } from './MachineTrustSettings.js'
-import { copyText, createPageLoad, PageLoadError, ProductPageLoad, ProductButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
+import { copyText, createPageLoad, PageLoadError, ProductPageLoad, ProductButton, ProductIcon, ProductPanelMessage, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
 import { dataRead, dataChanged } from './data-invalidation.js'
 import { AgentPermissionsPanel } from './AgentPermissionsPanel.js'
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
@@ -83,6 +85,7 @@ function PackSettingsPage(props: {
         </ProductSettingsSection>
       }
       return <div class="dinkster-stack">
+        <Show when={packs().length === 0}><ProductPanelMessage tone="empty" message={message('settingsDialog.pack.none')} /></Show>
         <Show when={firstParty().length > 0}><DinksterPackGroup count={firstParty().length} open={others().length === 0}>
           <For each={firstParty()}>{section}</For>
         </DinksterPackGroup></Show>
@@ -353,6 +356,7 @@ export function SettingsDialog(props: {
   readonly packSettings?: {
     readonly client: PackSettingsClient
     readonly packs: () => readonly { readonly id: string; readonly displayName: string }[]
+    readonly label?: string
   } | undefined
   readonly machines?: {
     readonly connection: Pick<DinksterConnection, 'principalGeneration'> & { readonly api: { readonly identity: Pick<DinksterConnection['api']['identity'], 'machines' | 'trustMachine' | 'stopMachineTrust'> } }
@@ -588,14 +592,19 @@ export function SettingsDialog(props: {
           <Show when={group() === 'general' && section === 'workspace' && props.settings.list().some((d) => layoutIds.has(d.id))}><div class="dinkster-setting-row"><div class="dinkster-setting-copy"><label for="settings-reset-layout">{message('settingsPage.panelLayout')}</label></div><div class="dinkster-setting-control"><ProductButton icon={RotateCcw} id="settings-reset-layout" onClick={() => { for (const d of props.settings.list()) if (layoutIds.has(d.id)) props.settings.reset(d.id) }}>{message('settingsPage.resetLayout')}</ProductButton></div></div></Show>
         </ProductSettingsSection>}</For>
         <Show when={group() === 'general' && props.onOpenUpdates}><ProductSettingsSection title={message('updatesHub.title')}>
-          <ProductButton onClick={() => props.onOpenUpdates?.()}>{message('updatesHub.open')}</ProductButton>
+          <ProductButton icon={CircleArrowUp} onClick={() => props.onOpenUpdates?.()}>{message('updatesHub.open')}</ProductButton>
         </ProductSettingsSection></Show>
         <Show when={group() === 'shortcuts'}><For each={shortcutGroups()}>{(area) => <ProductSettingsSection title={sectionLabel('shortcuts', area.id)}><For each={area.commands}>{(command) => keybindingRow(command)}</For></ProductSettingsSection>}</For></Show>
         <Show when={group() === 'storage'}>
           <Show when={props.onOpenStorage}><p class="dinkster-settings-note">{message('storageSettings.mounts')} <ProductButton density="panel" icon={FolderOpen} onClick={() => props.onOpenStorage?.()}>{message('storageSettings.openStorage')}</ProductButton></p></Show>
           <Show when={props.storageConnection} keyed>{(connection) => <LibraryStorageSettings connection={connection} onCopyId={copyId} />}</Show>
         </Show>
-        <Show when={group() === 'packs' && props.packSettings}>{(packSettings) => <PackSettingsPage client={packSettings().client} packs={packSettings().packs} onCopyId={copyId} />}</Show>
+        <Show when={group() === 'packs' && props.packSettings}>{(packSettings) => <>
+          <ProductSettingsSection title={<><ProductIcon icon={Package} />{message('settingsPage.group.packs')}</>}>
+            <p class="dinkster-settings-note">{message('settingsDialog.pack.scope', { engine: packSettings().label ?? message('settingsPage.group.engine') })}</p>
+          </ProductSettingsSection>
+          <PackSettingsPage client={packSettings().client} packs={packSettings().packs} onCopyId={copyId} />
+        </>}</Show>
         <Show when={group() === 'engine'}><EngineSettingsPage backends={props.backends ?? []} onCopyId={copyId} /></Show>
         <Show when={group() === 'machines' ? props.machines?.connection : undefined} keyed>{(connection) => <MachineTrustSettings connection={connection}
           accountMachinesUrl={props.accountMachinesUrl}

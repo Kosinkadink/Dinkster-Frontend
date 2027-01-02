@@ -272,6 +272,7 @@ export function ProductWindowAction(
     label: string
     labelContent?: JSX.Element
     icon: LucideIcon
+    showIcon?: boolean
     shortcut?: string
     intent?: ProductRole
     pending?: boolean
@@ -281,12 +282,13 @@ export function ProductWindowAction(
     'label',
     'labelContent',
     'icon',
+    'showIcon',
     'shortcut',
     'intent',
     'pending',
   ])
   return (
-    <span class="dinkster-window-action">
+    <span class="dinkster-window-action" data-show-icon={local.showIcon ? '' : undefined}>
       <ProductButton
         {...button}
         intent={local.intent ?? 'neutral'}

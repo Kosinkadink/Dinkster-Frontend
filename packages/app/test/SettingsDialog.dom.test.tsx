@@ -970,6 +970,23 @@ describe('SettingsDialog search', () => {
     unmount()
   })
 
+  it('explains when the current engine has no declared pack settings', async () => {
+    const settings = isolatedSettings()
+    const root = document.createElement('div')
+    document.body.append(root)
+    const client = { principalGeneration: coreSignal(0), api: { packs: {
+      settings: async (): Promise<PackSettings> => { throw new Error('No pack settings were advertised') },
+      updateSettings: async (): Promise<PackSettings> => { throw new Error('No pack settings were advertised') },
+    } } }
+    const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()}
+      keybindings={new KeybindingRegistry(settings)} packSettings={{ client, packs: () => [] }} />, root)
+    try {
+      root.querySelector<HTMLAnchorElement>('a[href="#packs"]')!.click()
+      await vi.waitFor(() => expect(root.textContent).toContain('No loaded packs provide settings.'))
+      expect(root.textContent).toContain('Pack settings do not install or update packs.')
+    } finally { unmount() }
+  })
+
   it('discovers pack categories and saves complete declared settings objects', async () => {
     const packSettings: PackSettings = {
       packId: 'render.pack', displayName: 'Render Pack',

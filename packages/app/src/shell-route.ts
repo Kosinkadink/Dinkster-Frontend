@@ -578,10 +578,12 @@ export function urlForView(
     url.searchParams.set(PROJECT_URL_PARAM, view.projectId);
     if (view.workflowId)
       url.searchParams.set("dinksterWorkflow", view.workflowId);
-  } else if (view.place) url.searchParams.set(view.place, "");
-  else if (view.installationRoot)
-    url.searchParams.set(INSTALLATION_PARAM, view.installationRoot);
-  else if (view.newProject) url.searchParams.set(NEW_PROJECT_PARAM, "");
+  } else {
+    if (view.place) url.searchParams.set(view.place, "");
+    if (view.installationRoot)
+      url.searchParams.set(INSTALLATION_PARAM, view.installationRoot);
+    else if (view.newProject) url.searchParams.set(NEW_PROJECT_PARAM, "");
+  }
   return url;
 }
 

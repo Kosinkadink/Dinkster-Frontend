@@ -53,6 +53,7 @@ export function UpdatesNavigation(props: {
     >
       <ProductWindowAction
         icon={CircleArrowUp}
+        showIcon
         label={label()}
         data-testid="updates-navigation"
         onClick={() => props.onOpen()}

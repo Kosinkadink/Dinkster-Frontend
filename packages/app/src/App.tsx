@@ -896,7 +896,6 @@ export function App(props: {
     settingsTick();
     return app.settings.get<boolean>("canvas.textSpellcheck");
   };
-  const defaultRegistry = useSignal(app.registry);
   const searchShortcut = (): string | undefined => {
     settingsTick();
     return app.keybindings.combo("search.open");
@@ -2500,9 +2499,10 @@ export function App(props: {
         };
       })()}
       packSettings={{
-        client: app.connection,
+        get client() { return activeBackend().connection },
+        get label() { return activeBackend().supervisor.get()?.open?.name ?? activeBackend().label },
         packs: () =>
-          [...(defaultRegistry()?.packs ?? [])]
+          [...(activeBackend().registry.get()?.packs ?? [])]
             .filter(([, info]) => info.settings === true)
             .map(([id, info]) => ({ id, displayName: info.displayName })),
       }}
@@ -3481,9 +3481,13 @@ export function App(props: {
   };
   const openUpdates = (): void => {
     if (!props.projectOpening) app.flushPersistTabs(true);
-    if (props.shell) props.shell.showProjects({ place: "updates" });
+    const backend = activeBackend();
+    const status = backend.supervisor.get();
+    const installationRoot = backend.baseUrl === "" && status?.role === "home" ? status.open?.root : undefined;
+    if (props.shell) props.shell.showProjects({ place: "updates", ...(installationRoot ? { installationRoot } : {}) });
     else window.location.assign(urlForView(new URL(window.location.href), {
       kind: "projects", newProject: false, place: "updates",
+      ...(installationRoot ? { installationRoot } : {}),
     }).toString());
   };
   // The account lives in the left bar. While that bar is hidden the Dinkster menu

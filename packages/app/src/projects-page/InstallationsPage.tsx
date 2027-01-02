@@ -2,6 +2,8 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, on, Show, 
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import Square from 'lucide-solid/icons/square'
 import ExternalLink from 'lucide-solid/icons/external-link'
+import HistoryIcon from 'lucide-solid/icons/history'
+import Server from 'lucide-solid/icons/server'
 import {
   createPageLoad,
   PageLoadError,
@@ -10,6 +12,7 @@ import {
   ProductWaitClock,
   ProductErrorBanner,
   ProductInlineProblem,
+  ProductIcon,
   ProductList,
   ProductListRow,
   ProductMenu,
@@ -83,7 +86,7 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
     const count = usage.value()?.projects
     return count == null ? undefined : message('installations.usedBy', { count })
   }
-  return <ProductProjectHeader title={props.name} subtitle={props.status} detail={detail()}
+  return <ProductProjectHeader title={props.name} icon={Server} subtitle={props.status} detail={detail()}
     actions={props.actions} problem={<Show when={usage.error()}>{(error) => <ProductInlineProblem message={error().message} retryPresentation="text"
       onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? refresh : undefined} retryPending={usage.pending()} />}</Show>} />
 }
@@ -144,19 +147,19 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
   }
 
   return <>
-    <Show when={!page.value()?.history.length}>{props.action}</Show>
+    <Show when={!page.value()}>{props.action}</Show>
     <ProductPageLoad page={page} read={read()} loadingLabel={message('installations.history.loading')}>
-    {() => <Show when={page.value()?.history.length}>
-      <ProductProjectSection title={message('installations.history.title')} aside={props.action} asideAfterTitle>
+    {() => <ProductProjectSection title={message('installations.history.title')} icon={HistoryIcon} aside={props.action} asideAfterTitle>
+      <Show when={page.value()?.history.length} fallback={<ProductPanelMessage tone="empty" message={message('installations.history.empty')} />}>
         <ProductPanel fill="quiet">
-          <ProductList variant="plain" label={message('installations.history.title')}>
+          <ProductList variant="timeline" label={message('installations.history.title')}>
             <For each={[...timeline().keys()].reverse()}>{(entry) => {
               const [expanded, setExpanded] = createSignal(false)
               const current = () => entry.kind !== 'import' && entry.generation === page.value()?.current
               const changes = () => timeline().get(entry)!.changed
               const label = () => entry.reason === 'update' && !entry.buildKind && changes().length && changes()[0]?.key !== 'dinkster'
                 ? message('installations.history.softwareUpdated') : title(entry)
-              return <ProductListRow title={label()} expanded={expanded()} onToggle={setExpanded}
+              return <ProductListRow title={label()} expanded={expanded()} onToggle={setExpanded} current={current()}
                 description={<>
                   <Show when={changes()[0]}>{(row) => <>{pieceName(row().key)} {versions(row())}
                     {changes().length > 1 ? ` ${message('installations.history.more', { count: changes().length - 1 })}` : ''}{' \u00b7 '}</>}</Show>
@@ -173,8 +176,8 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
             }}</For>
           </ProductList>
         </ProductPanel>
-      </ProductProjectSection>
-    </Show>}
+      </Show>
+    </ProductProjectSection>}
     </ProductPageLoad>
   </>
 }
@@ -185,7 +188,7 @@ function InstallationSoftware(props: {
   disabled: boolean
   onUpdate: (review: UpdateReview) => void
   onRestore: (entry: number, time: string) => void
-  overview?: { name: string; history: boolean; toggle: () => void; status?: string | undefined }
+  overview?: { name: string; history: boolean; toggle: () => void; current: boolean; status?: string | undefined }
   openFolder?: boolean
   children?: JSX.Element
 }) {
@@ -246,7 +249,9 @@ function InstallationSoftware(props: {
   </Show>
   const History = () => <SelectedInstallationHistory root={props.root} revision={props.revision} disabled={props.disabled}
     action={<ReviewAction />} onRestore={props.onRestore} />
-  if (props.overview) return <ProductListRow dataAttributes={{ 'data-environment': '' }} title={props.overview.name} description={<>
+  if (props.overview) return <ProductListRow dataAttributes={{ 'data-environment': '', 'data-installation-root': props.root }} title={props.overview.name}
+    leading={<ProductIcon icon={Server} />} trailing={props.overview.current ? message('installations.current') : undefined} description={<>
+      <ProductPath value={props.root} /><br />
       {facts()?.build?.channel ? `${message(`setup.channel.${facts()!.build!.channel}`)} \u00b7 ` : ''}
       {props.overview.status ?? (page.pending() || update.pending() ? <>{message('setup.checking')}<ProductWaitClock /></> : page.error() || update.error() ? message('installations.update.failed')
         : facts()?.build?.source !== 'published' ? facts()?.build?.label ?? message('installations.noSelectedBuild')
@@ -258,7 +263,7 @@ function InstallationSoftware(props: {
           <ProductRetryButton disabled={props.disabled} onClick={() => page.load(read())} />
         </Show>}
       </Show>
-      <ProductButton density="panel" aria-expanded={props.overview.history} onClick={props.overview.toggle}>{message('installations.history.title')}</ProductButton>
+      <ProductButton density="panel" icon={HistoryIcon} aria-expanded={props.overview.history} onClick={props.overview.toggle}>{message('installations.history.title')}</ProductButton>
       <ReviewAction />
     </div>} status={<Show when={props.overview.history}><SelectedInstallationHistory root={props.root} revision={props.revision}
       disabled={props.disabled} onRestore={props.onRestore} /></Show>} />
@@ -307,8 +312,8 @@ function InstallationSoftware(props: {
 
 type InstallationSource = Pick<ProjectsSource, 'installations' | 'readIdentity' | 'readRevision'>
 
-export function InstallationUpdates(props: { source: InstallationSource; refreshRevision: number; onInventory?: (names: readonly string[]) => void }) {
-  return <InstallationsView source={props.source} updatesRevision={props.refreshRevision} onInventory={props.onInventory} />
+export function InstallationUpdates(props: { source: InstallationSource; refreshRevision: number; installationRoot?: string | undefined; onInventory?: (names: readonly string[]) => void }) {
+  return <InstallationsView source={props.source} updatesRevision={props.refreshRevision} installationRoot={props.installationRoot} onInventory={props.onInventory} />
 }
 
 export function InstallationsView(props: {
@@ -447,7 +452,8 @@ export function InstallationsView(props: {
       const id = inventory?.installationIds?.get(row.root) ?? row.root
       if (!rows.has(id) || row.root === inventory?.open?.root) rows.set(id, row)
     }
-    return [...rows.entries()]
+    const root = props.installationRoot ?? inventory?.open?.root
+    return [...rows.entries()].sort(([, first], [, second]) => Number(second.root === root) - Number(first.root === root))
   })
   createEffect(() => props.onInventory?.(installations().map(([, row]) => row.name)))
   const JobErrors = () => <>
@@ -461,7 +467,8 @@ export function InstallationsView(props: {
   </>
   return <>
     <Show when={props.updatesRevision === undefined} fallback={
-      <ProductProjectSection title={message('projects.place.installations')}>
+      <ProductProjectSection title={message('projects.place.installations')} icon={Server}>
+        <p class="dinkster-description">{message('installations.updatesScope')}</p>
         <JobsReadFailure />
         <JobErrors />
         <ProductPageLoad page={page} read={read()} loadingLabel={message('installations.loading')}>
@@ -471,6 +478,7 @@ export function InstallationsView(props: {
                 <For each={installations()}>{([id, row]) => <InstallationSoftware root={row.root}
                   revision={(revisions().get(row.root) ?? 0) + readRevision()() + (props.updatesRevision ?? 0)}
                   disabled={!actionsAvailable()} overview={{ name: row.name, history: history() === id,
+                    current: row.root === (props.installationRoot ?? page.value()?.open?.root),
                     toggle: () => setHistory(history() === id ? undefined : id),
                     status: setupJobActive(jobFor(row.root)) ? rowDetail(row) : undefined }}
                   onUpdate={(review) => setUpdating({ root: row.root, name: row.name, review })}

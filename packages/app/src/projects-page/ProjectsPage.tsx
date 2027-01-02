@@ -37,6 +37,7 @@ import X from "lucide-solid/icons/x";
 import ImageIcon from "lucide-solid/icons/image";
 import LayoutGrid from "lucide-solid/icons/layout-grid";
 import Server from "lucide-solid/icons/server";
+import CircleArrowUp from "lucide-solid/icons/circle-arrow-up";
 import Workflow from "lucide-solid/icons/workflow";
 import RotateCw from "lucide-solid/icons/rotate-cw";
 import {
@@ -581,6 +582,7 @@ type Place = "projects" | "installations" | "updates";
 const PLACES = [
   ["projects", LayoutGrid],
   ["installations", Server],
+  ["updates", CircleArrowUp],
 ] as const;
 
 /**
@@ -629,7 +631,8 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
   const [place, setPlace] = createSignal<Place>("projects");
   const openUpdates = () => {
     closeSettings();
-    props.shell.showProjects({ place: "updates" });
+    const root = installationRoot();
+    props.shell.showProjects({ place: "updates", ...(root ? { installationRoot: root } : {}) });
     setPlace("updates");
   };
   const installationRoot = () => {
@@ -767,6 +770,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
                 pressed={place() === id}
                 testId={`projects-place-${id}`}
                 onActivate={() => {
+                  if (id === "updates") return openUpdates();
                   props.shell.showProjects(id === "projects" ? undefined : { place: id });
                   setPlace(id);
                 }}
@@ -848,7 +852,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
             </Match>
             <Match when={place() === "updates"}>
               <UpdatesView installations={(revision, onInventory) => (
-                <InstallationUpdates source={source} refreshRevision={revision()} onInventory={onInventory} />
+                <InstallationUpdates source={source} refreshRevision={revision()} onInventory={onInventory} installationRoot={installationRoot()} />
               )} />
             </Match>
           </Switch>
@@ -1006,8 +1010,8 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
                 : []
             }
             packSettings={
-              engine().state === "ready" && settingsPacks().length > 0
-                ? { client: connection, packs: settingsPacks }
+              engine().state === "ready"
+                ? { client: connection, packs: settingsPacks, label: engine().open?.name ?? message("projects.status.local") }
                 : undefined
             }
           />

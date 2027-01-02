@@ -2521,6 +2521,22 @@ function Gallery() {
                 </ProductList>
               </Section>
               <Section
+                title="Installation history"
+                components="ProductList, ProductListRow, ProductButton"
+              >
+                <ProductList label="Main history" variant="timeline">
+                  <For each={['Updated Video pack', 'Updated engine and editor', 'Set up Main']}>{(title, index) => {
+                    const [expanded, setExpanded] = createSignal(false)
+                    return <ProductListRow title={title} description={index() ? 'December 21, 10:15' : '1.0.1 -> 1.0.2 - Yesterday, 14:20'}
+                      expanded={expanded()} onToggle={setExpanded} current={index() === 0}
+                      trailing={index() === 0 ? 'Current' : undefined}
+                      action={index() ? <ProductButton density="panel" onClick={() => complete('Restore review opened')}>Restore</ProductButton> : undefined}>
+                      <p class="dinkster-metadata">Engine 0.0.25 - Editor 0.1.2 - Video pack 1.0.2</p>
+                    </ProductListRow>
+                  }}</For>
+                </ProductList>
+              </Section>
+              <Section
                 title="Selectable rows"
                 components="ProductList, ProductListRow, ProductButton"
               >

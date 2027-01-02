@@ -180,6 +180,7 @@ test('installation history expands independently of review and restore', async (
   await expect(page.getByText('Retained release', { exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'History', exact: true }).click()
   await expect(page.getByRole('list', { name: 'History' })).toBeVisible()
+  await expect(page.getByRole('list', { name: 'History' }).locator('[aria-current="step"]')).toContainText('Current')
   offers = ['runtime', 'pack:Video', 'pack:Image']
   await page.getByRole('button', { name: 'Check for updates', exact: true }).click()
   await expect(review).toBeVisible()

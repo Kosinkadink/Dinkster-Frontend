@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Download from 'lucide-solid/icons/download'
+import Monitor from 'lucide-solid/icons/monitor'
 import { formatByteSize } from '@dinkster/core'
 import {
   ProductButton,
@@ -10,6 +11,7 @@ import {
   ProductList,
   ProductListRow,
   ProductLoading,
+  ProductIcon,
   ProductNotice,
   ProductProgress,
   ProductSettingsSection,
@@ -102,7 +104,7 @@ export function DesktopUpdateSettings(props: {
   return (
     <>
       <Show when={!bridge}>
-        <ProductSettingsSection title={message('updatesHub.host')}>
+        <ProductSettingsSection title={<><ProductIcon icon={Monitor} />{message('updatesHub.host')}</>}>
           <ProductNotice>{message('updatesHub.browserHost')}</ProductNotice>
         </ProductSettingsSection>
       </Show>
@@ -123,7 +125,8 @@ export function DesktopUpdateSettings(props: {
               {message(warning()!)}
             </ProductErrorBanner>
           </Show>
-          <ProductSettingsSection title={message('updatesHub.computer')}>
+          <ProductSettingsSection title={<><ProductIcon icon={Monitor} />{message('updatesHub.computer')}</>}>
+            <p class="dinkster-settings-note">{message('updatesHub.computerScope')}</p>
             <ProductList variant="plain" label={message('updatesHub.computer')}>
               <ProductListRow
                 title={message('desktopUpdate.installed', {
