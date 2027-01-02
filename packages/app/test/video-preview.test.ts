@@ -26,15 +26,9 @@ describe('video inspection contract', () => {
     const query = { jobId: 'job', nodeId: 'edited', outputId: 'video' }
     const peek = await values.peek(query)
     if (!peek.available) throw new Error(peek.error)
-    const result = { bytes: new ArrayBuffer(0), mime: 'image/png', node: 'edited', output: 'video',
-      video: { query, descriptor: peek.descriptor, renditions } }
-    const candidates = [{ node: 'edited', output: 'video', mediaKind: 'video' }] as const
-    const inspection = await videoInspectionFor(result, values, candidates)
+    const inspection = await videoInspectionFor({ bytes: new ArrayBuffer(0), mime: 'image/png', node: 'edited', output: 'video',
+      video: { query, descriptor: peek.descriptor, renditions } }, values, [{ node: 'edited', output: 'video', mediaKind: 'video' }])
     expect(inspection?.playback?.deferred).toBe(true)
-    const native = await videoInspectionFor({ ...result,
-      playback: { src: 'http://owner/playback', mime: 'video/mp4', nativeSeek: true, dispose() {} },
-    }, values, candidates)
-    expect(native?.playback?.deferred).toBe(false)
     const part = await inspection!.playback!.window!(new AbortController().signal, 120.5)
     expect(part.start).toBe(120)
     expect(calls.map(url => url.searchParams.get('duration_ms'))).toEqual(['500', '250', '125'])

@@ -664,6 +664,33 @@ it('keeps frame-step controls visible but disabled without frame timing or selec
   expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([true, true])
 })
 
+it('opens resolved native results without generating windows and leaves window-only results deferred', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+  const descriptor = { typeId: 'VIDEO', fingerprint: 'result', meta: { effective: { duration: [121, 1] } } }
+  const renditions = [{ kind: 'preview-window', version: 'pts-v1', mime: 'video/mp4', parameters: ['start_ms', 'duration_ms'] }]
+  for (const native of [false, true]) {
+    const generated: string[] = []
+    const values = new DinksterValuesClient({ baseUrl: 'http://owner', clientId: 'client', fetchFn: async input => {
+      const url = new URL(input)
+      if (!url.searchParams.has('rendition')) return Response.json({ available: true, descriptor, renditions })
+      generated.push(url.searchParams.get('rendition')!)
+      throw new Error('No window generation before motion')
+    } })
+    const playback = { src: '/native.mp4', mime: 'video/mp4', nativeSeek: true, dispose() {} }
+    vi.spyOn(values, 'playback').mockResolvedValue(playback)
+    const query = { jobId: 'job', nodeId: 'video', outputId: 'out' }
+    const inspection = await videoInspectionFor({ bytes: new ArrayBuffer(0), mime: 'video/mp4', node: 'video', output: 'out',
+      ...(native && { playback }), video: { query, descriptor, renditions } }, values,
+    [{ node: 'video', output: 'out', mediaKind: 'video' }])
+    expect(inspection?.playback?.deferred).toBe(!native)
+    const { root, dispose } = mount(inspection!)
+    if (native) await vi.waitFor(() => expect(root.querySelector('video')?.getAttribute('src')).toBe('/native.mp4'))
+    else expect(root.querySelector('video')).toBeNull()
+    expect(generated).toEqual([])
+    dispose()
+  }
+})
+
 it('defers poster-backed saved video until Play or seek while retaining autoplay and restored playback', async () => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage() {} } as unknown as CanvasRenderingContext2D)
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
