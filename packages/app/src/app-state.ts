@@ -5293,21 +5293,27 @@ export class AppState {
   private *tabNodePlaces(
     tab: Tab,
     document: WorkflowDocument,
+    owners?: ReadonlyMap<string, ReadonlySet<string>>,
   ): Generator<ButtonPlace> {
     function* visit(
       graphId: string,
       instancePath: readonly string[],
       ancestors: ReadonlySet<string>,
+      promoted = false,
     ): Generator<ButtonPlace> {
       if (ancestors.has(graphId)) return;
       for (const node of Object.values(document.graphs[graphId]?.nodes ?? {})) {
-        yield { tab, graphId, nodeId: node.id, button: "", instancePath };
+        // An occurrence's number belongs either to the definition node or
+        // to an enclosing instance that promotes the field.
+        const candidate = !owners || promoted || owners.get(graphId)?.has(node.id) === true;
+        if (candidate) yield { tab, graphId, nodeId: node.id, button: "", instancePath };
         const child = subgraphDefIdOf(node.type);
         if (child !== undefined)
           yield* visit(
             child,
             [...instancePath, node.id],
             new Set([...ancestors, graphId]),
+            candidate,
           );
       }
     }
@@ -5341,7 +5347,15 @@ export class AppState {
       lookupAnswers: options.lookupAnswers ?? lookupAnswersOf(backend.lookups),
       fileFacts: options.fileFacts ?? backend.fileFacts.read,
     };
-    const places = added === undefined ? this.tabNodePlaces(tab, document)
+    const owners = options.keptOnly ? new Map<string, Set<string>>() : undefined;
+    if (owners) {
+      for (const { owner } of this.keptNumberFixes.get(tab.store)!.values()) {
+        const ids = owners.get(owner.graphId) ?? new Set<string>();
+        ids.add(owner.nodeId);
+        owners.set(owner.graphId, ids);
+      }
+    }
+    const places = added === undefined ? this.tabNodePlaces(tab, document, owners)
       : Array.from(added, (nodeId): ButtonPlace => ({
           tab, graphId: document.root, nodeId, button: "", instancePath: [],
         }));
@@ -5351,7 +5365,7 @@ export class AppState {
     for (const place of places) {
       for (const fix of [
         ...storedNumberFixes(document, place, host),
-        ...storedRuleFixes(document, place, host),
+        ...(options.keptOnly ? [] : storedRuleFixes(document, place, host)),
       ]) {
         const cause = JSON.stringify([
           place.graphId,

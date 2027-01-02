@@ -7,7 +7,7 @@ import { ModelProfileSuggestions } from "./ModelProfileSuggestions.js"
 import { applyNodePreset, compactPresetEditor, presetMenu } from "./node-presets.js"
 import { editorUnfoldedByDefault, memberSpans, previewFoldedOf, type WireStyle } from "@dinkster/canvas"
 import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type BlueprintFailure, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag } from "@dinkster/client"
-import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
+import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
 import { resultBadge } from "./data-lens.js"
 import { createNodePrices } from "./node-prices.js"
 import { executionAtIterations } from "./region-iteration.js"
@@ -20,7 +20,8 @@ import { isCurveValue, isProjectDefaultTarget, isSaveTarget, saveTargetDraft, ty
 import { copyText, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, createProductMenuPresence, retainedPageValue, retainPageValue, ProductConfirmationDialog, ProductImage, ProductLoading, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductTooltip, type CanvasCropBox } from "@dinkster/ui"
 import { secretNamesRead } from "./secret-names.js"
 import { failureMessage } from "./request-failure.js"
-import { activeLocale, coreCommandRegistry, createTransactionBuilder, executeCommand, defaultValuesOf, initialValuesOf, formatByteProgress, typeProblemWords, cardinalityOf, normalizedComboOptions, initialGroupMembership, remapGroupMembership, buildRerouteIndex, portRefKey, initialDynamicStateOf, ruleProblemRefs, documentResolver, documentNodeResolver, elaborateInterface, primitiveForField, primitiveOf, valueKeyOf, elabOutputsOf, effectiveWidgetDefault, elabInputsOf, lookupAnswerFits, lookupSitesOf, formatReadOnlyWidgetValue, flattenShellRefusalDiagnostic, scopeClosure, parseOccurrenceKey, asPortId, asNodeId, subgraphDefIdOf, graphAtInstancePath, diag, occurrenceDynamicView, occurrencesForView, autoConnectTarget, canonicalJson, semanticDesignTokens, occurrenceKey, jsonSameValue, canonicalTypeIdOf, nodeSearchFields, searchVisibilityOf, isComboWidgetInput, sameEndpoint, serializeSelection, serializeSurfaceSelections, exposedParameters, exposedKey, exposedPreviews, exposedPreviewKey, type AssetRef, type CommandInvocation, type CommandOutcome, type ControllerMode, type AutomaticState, type Diagnostic, type ExternalIncomingStub, type ExecutionScope, type Json, type JsonObject, type MenuActionItem, type MenuTarget, type ResolvedMenuGroup, type NodeSchema, type NodeData, type CompanionSourceMap, type ViewBookmark, type WorkflowDocument, type TypeExpr, widgetLooksOf, widgetRepresentationChoices } from "@dinkster/core"
+import { activeLocale, coreCommandRegistry, createTransactionBuilder, executeCommand, defaultValuesOf, initialValuesOf, formatByteProgress, typeProblemWords, cardinalityOf, normalizedComboOptions, initialGroupMembership, remapGroupMembership, buildRerouteIndex, portRefKey, initialDynamicStateOf, ruleProblemRefs, documentResolver, documentNodeResolver, elaborateInterface, primitiveForField, primitiveOf, valueKeyOf, elabOutputsOf, effectiveWidgetDefault, elabInputsOf, lookupAnswerFits, lookupSitesOf, formatReadOnlyWidgetValue, flattenShellRefusalDiagnostic, asPortId, asNodeId, subgraphDefIdOf, graphAtInstancePath, diag, occurrenceDynamicView, occurrencesForView, autoConnectTarget, canonicalJson, semanticDesignTokens, occurrenceKey, jsonSameValue, canonicalTypeIdOf, nodeSearchFields, searchVisibilityOf, isComboWidgetInput, sameEndpoint, serializeSelection, serializeSurfaceSelections, exposedParameters, exposedKey, exposedPreviews, exposedPreviewKey, type AssetRef, type CommandInvocation, type CommandOutcome, type ControllerMode, type AutomaticState, type Diagnostic, type ExternalIncomingStub, type Json, type JsonObject, type MenuActionItem, type MenuTarget, type ResolvedMenuGroup, type NodeSchema, type NodeData, type CompanionSourceMap, type ViewBookmark, type WorkflowDocument, type TypeExpr, widgetLooksOf, widgetRepresentationChoices } from "@dinkster/core"
+import { isolatedRootAdditions } from "./problem-fixes.js"
 import { ArrowDownToLine, CopyPlus, Film, Image as ImageIcon, Plus, Workflow } from "lucide-solid"
 import Snowflake from "lucide-solid/icons/snowflake"
 import TriangleAlert from "lucide-solid/icons/triangle-alert"
@@ -3490,6 +3491,10 @@ export function CanvasHost(props: {
         const stage = () => {
           const prepared = tab.store.prepareDispatch?.(invocation);
           if (!prepared?.ok) return;
+          // A disconnected root insertion cannot grow a frame. A drop on
+          // the shell still needs its measured bounds to clear the wall.
+          if (destination?.frameId === undefined && destination?.outside === undefined &&
+              isolatedRootAdditions(prepared) !== undefined) return;
           const reg = props.app.registryForTab(tab);
           const resolve = documentResolver(
             prepared.document,
@@ -4536,19 +4541,18 @@ export function CanvasHost(props: {
         ? (toolbarGroupNodeIds() ?? [...controller.getSelection()]).filter((id) => def.nodes[id])
         : [];
       const scopes =
-        hit && !hit.button.disabled && hit.button.reason === undefined && tab
+        hit && !hit.button.disabled && hit.button.reason === undefined && tab &&
+        !isFrozenTab(tab) && currentGraphId(tab) === tab.store.doc.root
           ? props.app.compilePreviews.previewSelectionExecutionScopes(tab, selected)
           : undefined;
-      const scope =
-        hit?.button.id === "core.queueUpToHere"
-          ? scopes?.upTo
-          : hit?.button.id === "core.queueBetween"
-            ? scopes?.between
-            : hit?.button.id === "core.queueFromHere"
-              ? scopes?.fromOnwards
-              : undefined;
       renderer.setScopeHighlight(
-        scope ? selectionScopeHighlight(scope) : undefined,
+        hit?.button.id === "core.queueUpToHere"
+          ? scopes?.upToHighlight
+          : hit?.button.id === "core.queueBetween"
+            ? scopes?.betweenHighlight
+            : hit?.button.id === "core.queueFromHere"
+              ? scopes?.fromOnwardsHighlight
+              : undefined,
       );
     }
     // One demand per backend's lookup client: the nodes on screen ask, the
@@ -11684,37 +11688,6 @@ export function CanvasHost(props: {
       const tab = activeTab();
       untrack(() => refreshSceneOverlays(tab));
     });
-
-    /** Build the exact partial-queue preview for one derived execution scope. */
-    function selectionScopeHighlight(
-      scope: ExecutionScope,
-    ): ScopeHighlight | undefined {
-      const reg = registry();
-      const tab = activeTab();
-      if (!tab || isFrozenTab(tab) || !reg) return undefined;
-      const graphId = currentGraphId(tab);
-      if (graphId !== tab.store.doc.root) return undefined;
-      const def = tab.store.doc.graphs[graphId];
-      // The SHARED input builder compileTab uses: target-backend identity,
-      // registry, and capability-negotiated graph features (e.g. $typed)
-      // all come from one place, so the preview closure can never disagree
-      // with the real queue compile on capabilities.
-      const input = props.app.compilePreviews.compileInputForTab(tab, scope);
-      const closure = input && scopeClosure(input);
-      if (!closure) return undefined;
-      // Occurrence keys -> root-graph node ids (a subgraph instance is "in
-      // scope" when ANY of its inner occurrences is).
-      const rootIds = new Set<string>();
-      for (const k of closure.included) {
-        const occ = parseOccurrenceKey(k);
-        rootIds.add(occ.instancePath[0] ?? occ.node);
-      }
-      // Reroutes on in-closure wires of the displayed (root) graph.
-      return {
-        nodes: rootIds,
-        reroutes: closure.structural.get(graphId)?.reroutes ?? new Set(),
-      };
-    }
 
     // Selection toolbox: mode toggles + actions floating above the selected
     // nodes (the Nodes 2.0 above-node control strip). Host-derived like

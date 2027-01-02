@@ -7,6 +7,7 @@ import {
   type CompileArtifact, type Diagnostic, type NodeProgress, type CompileInput, type CompileResult, type ExecutionScope, type Json, type NodeId, type NodeSchema, type Occurrence,
   type PartRecipe, type Provenance, type SchemaResolver, type SelectionExecutionAnalysis, type WorkflowDocument, type WorkflowPart,
 } from '@dinkster/core'
+import type { ScopeHighlight } from '@dinkster/canvas'
 import type { ViewRead } from './workflow-view-worker.js'
 import { isAvailabilityProblem } from './availability-problems.js'
 import { lastRunListCounts, liveExactnessFor, type LiveRecipe } from './companion-display.js'
@@ -25,6 +26,9 @@ export interface SelectionExecutionScopes {
   readonly upTo?: ExecutionScope
   readonly between?: ExecutionScope
   readonly fromOnwards?: ExecutionScope
+  readonly upToHighlight?: ScopeHighlight
+  readonly betweenHighlight?: ScopeHighlight
+  readonly fromOnwardsHighlight?: ScopeHighlight
   readonly upToReason?: string
   readonly betweenReason?: string
   readonly fromOnwardsReason?: string
@@ -495,7 +499,17 @@ export function selectionExecutionScopes(input: SelectionScopesInput, read?: (qu
     if (!candidate) return undefined
     const diagnostics: Diagnostic[] = []
     const closure = scopeClosure({ ...compileInput, scope: candidate, inputFacts }, diagnostics)
-    if (closure) return { scope: candidate, cyclic: closureContainsCycle(closure.included) }
+    if (closure) {
+      // Hover paints the same closure that enabled the button. Only the outer
+      // instance and root reroutes are visible on the selection's surface.
+      const nodes = new Set<string>()
+      for (const key of closure.included) {
+        const occurrence = parseOccurrenceKey(key)
+        nodes.add(occurrence.instancePath[0] ?? occurrence.node)
+      }
+      const highlight = { nodes, reroutes: closure.structural.get(document.root)?.reroutes ?? new Set<string>() }
+      return { scope: candidate, cyclic: closureContainsCycle(closure.included), highlight }
+    }
     const diagnostic = diagnostics.find((entry) => entry.severity === 'error')
     if (diagnostic?.code === 'compile.scope.missingTarget' || diagnostic?.code === 'compile.scope.inactiveAncestor') return undefined
     const message = diagnostic && compilerProblemMessage(diagnostic, document, { resolve })
@@ -523,9 +537,9 @@ export function selectionExecutionScopes(input: SelectionScopesInput, read?: (qu
       : inspectedBetween?.reason ?? (!inspectedBetween ? t('canvas.hover.scope.noTargets')
         : inspectedBetween.cyclic ? t('canvas.hover.scope.rangeCycle') : undefined)
   return { analysis,
-    ...(upToReason === undefined && inspectedUpTo ? { upTo: inspectedUpTo.scope } : {}),
-    ...(betweenReason === undefined && inspectedBetween ? { between: inspectedBetween.scope } : {}),
-    ...(fromOnwardsReason === undefined && inspectedFromOnwards ? { fromOnwards: inspectedFromOnwards.scope } : {}),
+    ...(upToReason === undefined && inspectedUpTo ? { upTo: inspectedUpTo.scope, upToHighlight: inspectedUpTo.highlight } : {}),
+    ...(betweenReason === undefined && inspectedBetween ? { between: inspectedBetween.scope, betweenHighlight: inspectedBetween.highlight } : {}),
+    ...(fromOnwardsReason === undefined && inspectedFromOnwards ? { fromOnwards: inspectedFromOnwards.scope, fromOnwardsHighlight: inspectedFromOnwards.highlight } : {}),
     ...(upToReason ? { upToReason } : {}), ...(betweenReason ? { betweenReason } : {}),
     ...(fromOnwardsReason ? { fromOnwardsReason } : {}),
   }

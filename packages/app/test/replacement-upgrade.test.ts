@@ -1862,6 +1862,8 @@ describe('native open-time replacement', () => {
     expect(app.adjustments.undoAdjustments(nestedTab.id)).toBe(true)
     expect(nestedTab.store.doc.graphs).toEqual(nested.graphs)
     expect(app.scanTabNumberFixes(nestedTab)).toEqual([])
+    expect(app.scanTabProblemFixes(nestedTab, nestedTab.store.doc, { keptOnly: true })
+      .filter(fix => fix.part.nodeId === 'inner').map(fix => fix.part.instancePath)).toEqual([['first'], ['second']])
     await app.openDocument({ ...nested, lineage: 'inherited-numbers', graphs: {
       ...nested.graphs, g0: { ...nested.graphs.g0, nodes: {
         first: { id: 'first', type: '#g1', values: {} },
@@ -1878,6 +1880,8 @@ describe('native open-time replacement', () => {
     expect(app.adjustments.undoAdjustments(inheritedTab.id)).toBe(true)
     expect(inheritedTab.store.doc.graphs.g1!.nodes.inner!.values.amount).toBe(14)
     expect(app.scanTabNumberFixes(inheritedTab)).toEqual([])
+    expect(app.scanTabProblemFixes(inheritedTab, inheritedTab.store.doc, { keptOnly: true })
+      .map(fix => fix.part)).toMatchObject([{ graphId: 'g1', nodeId: 'inner', instancePath: [] }])
 
     backend.registry.set(buildDinksterRegistry(backend.id, { ...numericPayload, nodes: { Current: {
       displayName: 'Numbers', category: 'test', body: [
