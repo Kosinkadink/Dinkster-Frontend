@@ -516,6 +516,8 @@ test("color chooser edits accepted RGB values without changing invalid, disabled
   await trigger.click();
   await hue.focus();
   await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Pick from screen" })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(dialog).toHaveCount(0);
   await expect(refused).toBeFocused();
   await refused.click();

@@ -65,6 +65,48 @@ async function open(page: Page, key: string): Promise<void> {
   await expect(field(page)).toBeFocused()
 }
 
+test('screen RGB keeps the custom field opacity and integer storage, with one undo per edit', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { EyeDropper: class {
+      async open() { return { sRGBHex: 'rgba(26, 192, 72, 0)' } }
+    } })
+  })
+  await openPaint(page)
+  for (const [key, expected, original] of [['tint', '#1ac04880', '#ff000080'], ['code', 0x1ac048, 66051]] as const) {
+    await open(page, key)
+    await expect(page.getByRole('button', { name: 'Pick from image' })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Pick from screen' }).click()
+    await expect(field(page)).toHaveValue(key === 'code' ? '#1ac048' : '#1ac04880')
+    expect(await value(page, key)).toBe(original)
+    await page.keyboard.press('Enter')
+    await expect.poll(() => value(page, key)).toBe(expected)
+    await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
+    await expect.poll(() => value(page, key)).toBe(original)
+  }
+})
+
+test('canvas picking cancels back to the draft and samples the visible graph without clicking through', async ({ page }) => {
+  await page.addInitScript(() => { Object.defineProperty(window, 'isSecureContext', { value: false }) })
+  await openPaint(page)
+  await open(page, 'tint')
+  const pick = page.getByRole('button', { name: 'Pick from canvas' })
+  await pick.click()
+  await page.keyboard.press('Escape')
+  await expect(field(page)).toBeFocused()
+  await expect(field(page)).toHaveValue('#ff000080')
+  await pick.click()
+  const rgb = await page.getByTestId('graph-canvas').evaluate((el: HTMLCanvasElement) => {
+    const rect = el.getBoundingClientRect()
+    const x = Math.floor((180 - rect.left) * el.width / rect.width)
+    const y = Math.floor((320 - rect.top) * el.height / rect.height)
+    return Array.from(el.getContext('2d')!.getImageData(x, y, 1, 1).data.slice(0, 3), n => n.toString(16).padStart(2, '0')).join('')
+  })
+  await page.mouse.click(180, 320)
+  await expect(field(page)).toHaveValue(`#${rgb}80`)
+  await page.keyboard.press('Escape')
+  expect(await value(page, 'tint')).toBe('#ff000080')
+})
+
 test('the picker stays screen-sized and joined to its facts across node widths and zooms', async ({ page }) => {
   await openPaint(page)
   let width: number | undefined

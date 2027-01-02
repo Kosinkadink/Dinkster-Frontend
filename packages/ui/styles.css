@@ -1884,6 +1884,13 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-list-page { display: block; box-sizing: border-box; width: 100%; height: calc(var(--dinkster-input-canvas-height) + 2 * var(--dinkster-border-width)); padding: 0 calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2 + var(--dinkster-border-width)); border: 0; background: transparent; color: var(--dinkster-text-muted); font: inherit; text-align: left; cursor: pointer; }
 /* A color picker: its handles stay inside each control, and the keyboard's place is outlined. */
 .dinkster-canvas-color-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--dinkster-space-8); padding: var(--dinkster-space-8); }
+.dinkster-color-sampler { display: grid; gap: var(--dinkster-space-4); }
+.product-color-popover .dinkster-color-sampler { margin-bottom: var(--dinkster-space-8); }
+:is(.widget-in-row-field, .color-editor, .product-color-popover, .dinkster-color-popup):has(.dinkster-color-sampling:popover-open) { visibility: hidden; }
+.dinkster-color-sampling:popover-open { visibility: visible; position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; gap: var(--dinkster-space-12); width: auto; height: auto; box-sizing: border-box; padding: var(--dinkster-space-12); margin: 0; background: transparent; border: 0; outline: 0; color: var(--dinkster-text-primary); cursor: crosshair; }
+.dinkster-color-sampling-hint { display: flex; align-items: center; gap: var(--dinkster-space-12); padding: var(--dinkster-space-8) var(--dinkster-space-12); border: var(--dinkster-border-width) solid var(--dinkster-border-strong); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-raised); box-shadow: var(--dinkster-elevation-high); cursor: default; }
+.dinkster-color-original { margin: auto; overflow: auto; max-width: 100%; background: var(--dinkster-surface-panel); box-shadow: var(--dinkster-elevation-high); }
+.dinkster-color-original canvas { display: block; image-rendering: pixelated; min-width: min(50vw, calc(var(--dinkster-space-32) * 12)); }
 .dinkster-canvas-color-area { position: relative; height: calc(var(--dinkster-space-32) * 4); border-radius: var(--dinkster-radius-small); cursor: crosshair; touch-action: none; }
 .dinkster-canvas-color-strip { position: relative; height: var(--dinkster-space-16); border-radius: var(--dinkster-radius-small); cursor: crosshair; touch-action: none; }
 .dinkster-canvas-color-area > svg, .dinkster-canvas-color-strip > svg { display: block; }

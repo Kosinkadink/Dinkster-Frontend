@@ -378,6 +378,7 @@ export function createCanvasPopups(host: CanvasPopupsHost) {
           // DOM focus, so the capture-phase host must defer to the target handler.
           '.product-select[aria-expanded="true"]',
           ".dinkster-canvas-side-representation-list",
+          ".dinkster-color-sampling",
           '[data-editor-surface="choice-options"]',
           // So does the open mount list in a save target's box: it closes before the box.
           '.dinkster-canvas-target-choice[aria-expanded="true"]',

@@ -20,7 +20,9 @@
 
 import { For, Match, Show, Switch, batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, onCleanup, onMount, untrack, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
-import { CanvasColorSquare, productGeometry } from '@dinkster/ui'
+import { CanvasColorSquare, ColorSampler, productGeometry } from '@dinkster/ui'
+import { colorFieldHasOpacity, integerColorHex, integerColorView } from '@dinkster/widgets'
+import { createColorImageSource } from './editors/color-image-source.js'
 import { createStore, reconcile } from 'solid-js/store'
 import {
   appLayout,
@@ -61,6 +63,7 @@ import {
   numberAttr,
   parameterValueCommand,
   parameterValueEditable,
+  pathsToDefinition,
   previewRuntimeMapping,
   type ParamRow,
   type PreviewRow,
@@ -209,6 +212,9 @@ function AppViewStringInput(props: {
 }
 
 function AppViewColorPicker(props: {
+  readonly app: AppState
+  readonly tab: Tab
+  readonly row: Extract<ParamRow, { kind: 'live' }>
   readonly value: string
   readonly draftScopeId: string
   readonly label: string
@@ -216,7 +222,8 @@ function AppViewColorPicker(props: {
 }) {
   const message = useAppMessage()
   const popupId = `app-view-color-popup-${createUniqueId()}`
-  const displayed = (): string => /^#[0-9a-f]{6}$/i.test(props.value) ? props.value : '#ffffff'
+  const valid = (value: string) => /^#[0-9a-f]{6}$/i.test(value) || (colorFieldHasOpacity(props.row.spec!.options) && /^#[0-9a-f]{8}$/i.test(value))
+  const displayed = (): string => valid(props.value) ? props.value : '#ffffff'
   const [open, setOpen] = createSolidSignal(false)
   const [draft, setDraft] = createSolidSignal(props.value)
   const [position, setPosition] = createSolidSignal({ left: 0, top: 0 })
@@ -261,7 +268,7 @@ function AppViewColorPicker(props: {
     queueMicrotask(() => field?.focus())
   }
   const commit = async (value: string): Promise<void> => {
-    if (!live || pending() || !/^#[0-9a-f]{6}$/i.test(value)) return
+    if (!live || pending() || !valid(value)) return
     const current = ++generation
     setDraft(value)
     setPending(true)
@@ -276,6 +283,16 @@ function AppViewColorPicker(props: {
     } finally {
       if (live && current === generation) setPending(false)
     }
+  }
+  const Sampler = () => {
+    const tab = props.tab
+    const { graphId, nodeId } = props.row.entry
+    const paths = pathsToDefinition(tab.store.doc, graphId)
+    const image = createColorImageSource(props.app, tab, paths.length === 1 ? { graphId, nodeId, instancePath: paths[0]! } : undefined)
+    return <ColorSampler disabled={pending()} imageSource={image()} onSample={rgb => {
+      setDraft(rgb + (valid(draft()) ? draft() : displayed()).slice(7))
+      setRefusal(undefined)
+    }} />
   }
   const escape = (event: KeyboardEvent): void => {
     if (event.key !== 'Escape') return
@@ -318,7 +335,8 @@ function AppViewColorPicker(props: {
             <div class="product-color-grid" aria-label={message('appView.color.presets')}>
               <For each={presets}>{(color) => <ProductButton type="button" disabled={pending()} aria-label={message('appView.color.select', { color })} onClick={() => void commit(color)}><CanvasColorSquare color={color} size={32} /></ProductButton>}</For>
             </div>
-            <ProductButton icon={Check} type="button" variant="primary" disabled={pending() || !/^#[0-9a-f]{6}$/i.test(draft())} onClick={() => void commit(draft())}>{message('appView.color.apply')}</ProductButton>
+            <Sampler />
+            <ProductButton icon={Check} type="button" variant="primary" disabled={pending() || !valid(draft())} onClick={() => void commit(draft())}>{message('appView.color.apply')}</ProductButton>
             <Show when={refusal()}>{(text) => <ProductNotice tone="error">{text()}</ProductNotice>}</Show>
           </div>
         </Portal>
@@ -355,6 +373,8 @@ export function ExposedParameterRow(props: {
 }
 
 export function ExposedParameterInput(props: {
+  readonly app: AppState
+  readonly tab: Tab
   readonly row: Extract<ParamRow, { kind: 'live' }>
   readonly labelId: string
   readonly draftScopeId: string
@@ -382,6 +402,7 @@ export function ExposedParameterInput(props: {
   const stringValue = () => typeof props.row.value === 'string' ? props.row.value : ''
   const numberValue = () => typeof props.row.value === 'number' || isCanonicalUnsafeInteger(props.row.value) ? props.row.value : ''
   const integer = () => widgetValueOf(spec()) === 'integer'
+  const integerColor = () => integer() && integerColorView.isCompatible?.(spec())
   return <Switch fallback={<AppViewStringInput value={stringValue()} multiline={spec().options['multiline'] === true}
     placeholder={typeof spec().options['placeholder'] === 'string' ? spec().options['placeholder'] as string : undefined}
     ariaLabelledBy={props.labelId} onCommit={props.onCommit} onRevert={() => props.onError(undefined)} onDraftActive={props.onDraftActive} />}>
@@ -393,6 +414,10 @@ export function ExposedParameterInput(props: {
           props.onError(parsed.error)
           return false
         }} onRevert={() => props.onError(undefined)} onDraftActive={props.onDraftActive} />
+    </Match>
+    <Match when={widgetValueOf(spec()) === 'color' || integerColor()}>
+      <AppViewColorPicker app={props.app} tab={props.tab} row={props.row} value={integerColor() ? integerColorHex(props.row.value) ?? '' : stringValue()}
+        draftScopeId={props.draftScopeId} label={props.row.label} onCommit={(value, current) => props.onCommit(integerColor() ? Number.parseInt(value.slice(1), 16) : value, current)} />
     </Match>
     <Match when={isNumberWidget(spec())}>
       <ProductNumberInput ref={(element) => element.classList.add('app-view-control')} testId="app-view-number"
@@ -410,9 +435,6 @@ export function ExposedParameterInput(props: {
       <ProductCheckbox class="app-view-control" testId="app-view-boolean"
         ariaLabel={message('appView.control.toggle', { label: props.row.label })} checked={props.row.value === true}
         disabled={booleanPending()} onChange={(checked) => void commitBoolean(checked)} />
-    </Match>
-    <Match when={widgetValueOf(spec()) === 'color'}>
-      <AppViewColorPicker value={stringValue()} draftScopeId={props.draftScopeId} label={props.row.label} onCommit={props.onCommit} />
     </Match>
     <Match when={isComboParameter(props.row)}>{props.combo}</Match>
     <Match when={widgetValueOf(spec()) === 'choices'}>{props.multiCombo}</Match>
@@ -1882,7 +1904,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         }) }
       }} />
     const InlineControl = () => {
-      return <ExposedParameterInput row={liveRow()} labelId={accessibleLabelId} draftScopeId={draftScopeId}
+      return <ExposedParameterInput app={props.app} tab={activeTab()!} row={liveRow()} labelId={accessibleLabelId} draftScopeId={draftScopeId}
         onCommit={(value, current) => commit(liveRow(), value, current)}
         onError={(error) => setError(liveRow().entry, error)} onDraftActive={inlineDraftActive}
         combo={<ComboControl row={liveRow()} problemId={optionProblem() === undefined ? undefined : optionProblemId} />}

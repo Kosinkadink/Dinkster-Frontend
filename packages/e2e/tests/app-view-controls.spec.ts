@@ -14,7 +14,8 @@ async function controls(page: Page, width: number) {
     const specs: Record<string, WidgetSpec> = {
       Count: { widgetType: 'INT', options: { min: 1, max: 100 }, default: 19 },
       Enabled: { widgetType: 'BOOLEAN', options: {}, default: true },
-      Colour: { widgetType: 'COLOR', options: {}, default: '#32e6c5' },
+      Colour: { widgetType: 'COLOR', options: { alpha: true }, default: '#32e6c58a' },
+      RGB: { widgetType: 'INT', options: { display: 'color', min: 0, max: 16777215 }, default: 0x102030 },
       Tags: { widgetType: 'LIST', options: {}, element: { widgetType: 'STRING', options: {} }, default: ['lake', 'morning'] },
       Integers: { widgetType: 'LIST', options: {}, element: { widgetType: 'INT', options: {} }, default: [7, 19] },
       Floats: { widgetType: 'LIST', options: {}, element: { widgetType: 'FLOAT', options: { multiple: 0.25, precision: 2 } }, default: [1.25, -3.5] },
@@ -36,7 +37,7 @@ async function controls(page: Page, width: number) {
     app.setTabEditorKind(app.activeTab()!.id, 'app')
   })
   if (width === 390) await page.getByRole('button', { name: 'Close Inspector panels', exact: true }).click()
-  await expect(page.getByTestId('app-view-row')).toHaveCount(12)
+  await expect(page.getByTestId('app-view-row')).toHaveCount(14)
   return (label: string) => page.getByTestId('app-view-row').filter({ has: page.getByTestId('app-view-label').filter({ hasText: label }) })
 }
 
@@ -74,6 +75,20 @@ test('checkbox, label and node name share one line aligned with the other fields
     await expect.poll(() => stored(page, 'Enabled')).toBe(false)
     await expect(row('connected Enabled').getByRole('checkbox')).toBeDisabled()
     await expect(row('connected Enabled').getByRole('checkbox')).toBeChecked()
+  }
+})
+
+test('App View picks into a draft before applying opacity and integer colours', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { EyeDropper: class { async open() { return { sRGBHex: '#a1436c' } } } })
+  })
+  const row = await controls(page, 390)
+  for (const [name, expected] of [['Colour', '#a1436c8a'], ['RGB', 0xa1436c]] as const) {
+    await row(`editable ${name}`).getByTestId('app-view-color').click()
+    await page.getByRole('button', { name: 'Pick from screen' }).click()
+    await expect(page.getByRole('textbox', { name: 'Hex color' })).toHaveValue(name === 'RGB' ? '#a1436c' : '#a1436c8a')
+    await page.getByRole('button', { name: 'Apply color' }).click()
+    await expect.poll(() => stored(page, name)).toBe(expected)
   }
 })
 
