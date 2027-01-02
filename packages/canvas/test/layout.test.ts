@@ -1677,12 +1677,16 @@ describe('sections', () => {
       }], { collapsedByDefault: true }),
       { kind: 'note', id: 'result', text: 'Ready' },
     ])
-    const l = layoutNode(schema, nodeData, defaultTokens, measure, widgetMeasure, {
-      connectedPorts: new Set(['out:format.data', 'tap:format.unused']),
+    const layout = (ports: string[], collapsed = true) => layoutNode(schema, nodeData, defaultTokens, measure, widgetMeasure, {
+      connectedPorts: new Set(['in:format.codec', 'tap:format.unused', ...ports]), sectionOverrides: { more: collapsed },
     })
+    expect(layout([]).rows[1]).toMatchObject({ summary: 'Encoded' })
+    expect(layout(['out:format.data', 'out:format.unused']).rows[1]).toMatchObject({ summary: '2 connected' })
+    expect(layout(['out:format.data'], false).rows[1]).not.toHaveProperty('summary')
+    const l = layout(['out:format.data'])
     expect(l.rows).toMatchObject([
       { kind: 'widget' },
-      { kind: 'section', collapsed: true, summary: 'Encoded' },
+      { kind: 'section', collapsed: true, summary: '1 connected' },
       { input: { portId: 'format.codec' } },
       { output: { portId: 'format.data' } },
       { kind: 'note', text: 'Ready', prominent: true },
