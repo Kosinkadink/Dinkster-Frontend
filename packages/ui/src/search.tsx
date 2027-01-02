@@ -407,17 +407,13 @@ export function ProductSearch(props: {
       }
     })
   })
-  /**
-   * Stay level with the results while the preview fits. Height can move it
-   * up or shrink its drawing, but an offscreen current row has no preview.
-   */
+  /** Keep the preview level with the panel even as filters wrap or results scroll. */
   const placeFloating = () => {
     const panel = floating
     if (panel === undefined || list === undefined) return
     const key = current()
     const row = key === undefined ? null : list.querySelector<HTMLElement>(`#${CSS.escape(optionId(key))}`)
     const box = root.getBoundingClientRect()
-    const results = list.querySelector<HTMLElement>('.dinkster-search-group') ?? list
     const gap = parseFloat(getComputedStyle(panel).left) - box.width
     const room = document.documentElement.clientWidth - FLOATING_EDGE_GAP - (box.right + gap)
     panel.style.width = `${Math.min(FLOATING_WIDEST, Math.max(FLOATING_NARROWEST, room))}px`
@@ -429,11 +425,7 @@ export function ProductSearch(props: {
       const words = panel.getBoundingClientRect().height - drawing.getBoundingClientRect().height
       drawing.style.maxHeight = `${Math.max(1, Math.floor(height - words))}px`
     }
-    const top = Math.max(topEdge, Math.min(
-      Math.max(list.getBoundingClientRect().top, results.getBoundingClientRect().top),
-      document.documentElement.clientHeight - FLOATING_EDGE_GAP - panel.getBoundingClientRect().height,
-    ))
-    panel.style.top = `${top - box.top}px`
+    panel.style.top = `${topEdge - box.top}px`
   }
   createEffect(() => {
     current()

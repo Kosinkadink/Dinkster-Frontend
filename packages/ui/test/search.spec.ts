@@ -97,8 +97,7 @@ test('the preview floats beside the list on a node or blueprint row and is gone 
   const list = (await search.getByRole('listbox').boundingBox())!
   const panel = (await preview.boundingBox())!
   expect(panel.x).toBeGreaterThanOrEqual(list.x + list.width)
-  const results = (await search.locator('.dinkster-search-group').first().boundingBox())!
-  expect(Math.abs(panel.y - results.y)).toBeLessThanOrEqual(1)
+  expect(Math.abs(panel.y - Math.max(8, (await search.boundingBox())!.y))).toBeLessThanOrEqual(1)
 
   await search.getByRole('option', { name: /Upscale image 2x\s*Blueprint/ }).hover()
   await expect(preview.getByRole('heading')).toHaveText('Upscale image 2x')
@@ -111,7 +110,7 @@ test('the preview floats beside the list on a node or blueprint row and is gone 
   await expect(preview.getByRole('heading')).toHaveText('Gradient Image')
 })
 
-test('floating node previews stay whole and return to the results after a shorter row', async ({ page }) => {
+test('floating node previews stay whole and align with the search panel across row changes', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 })
   await page.goto('/#search')
   const search = example(page, 'search-typed')
@@ -133,17 +132,11 @@ test('floating node previews stay whole and return to the results after a shorte
   expect(await preview.getByRole('heading').evaluate((element) => getComputedStyle(element).fontSize)).toBe(textSize)
   await field(search).fill('Image Batch to List')
   await expect(preview.getByRole('heading')).toHaveText('Image Batch to List')
-  await expect.poll(async () => {
-    const results = (await search.locator('.dinkster-search-group').first().boundingBox())!
-    const panel = (await preview.boundingBox())!
-    return Math.abs(panel.y - Math.max(8, Math.min(results.y, 292 - panel.height)))
-  }).toBeLessThanOrEqual(1)
+  const topOffset = async () => Math.abs((await preview.boundingBox())!.y - Math.max(8, (await search.boundingBox())!.y))
+  await expect.poll(topOffset).toBeLessThanOrEqual(1)
   await page.setViewportSize({ width: 1600, height: 900 })
   await search.evaluate((element) => element.scrollIntoView({ block: 'start' }))
-  await expect.poll(async () => {
-    const results = (await search.locator('.dinkster-search-group').first().boundingBox())!
-    return Math.abs((await preview.boundingBox())!.y - results.y)
-  }).toBeLessThanOrEqual(1)
+  await expect.poll(topOffset).toBeLessThanOrEqual(1)
   await expect(field(search)).toBeFocused()
   expect(await preview.evaluate((element) => getComputedStyle(element).pointerEvents)).toBe('none')
 })
