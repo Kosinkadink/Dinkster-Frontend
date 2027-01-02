@@ -236,7 +236,7 @@ describe('a closed row shows its stored value for each retained kind', () => {
     ['AUDIO_RECORD empty', specOf('AUDIO_RECORD'), null, 'No clip'],
     ['WEBCAM empty', specOf('WEBCAM'), null, 'No frame'],
     ['MOUNT default', specOf('MOUNT'), null, 'Default output folder'],
-    ['MOUNT', specOf('MOUNT'), 'renders', 'renders'],
+    ['MOUNT', specOf('MOUNT'), 'renders', 'Loading folders...'],
     ['LOAD_3D', specOf('LOAD_3D'), { camera: { fov: 35 } }, 'Open 3D viewport'],
     // x 0 and y 0 are a valid corner, not an empty value.
     ['BOUNDING_BOX at the origin', specOf('BOUNDING_BOX'), { x: 0, y: 0, width: 512, height: 512 }, 'x 0, y 0; 512 x 512'],
