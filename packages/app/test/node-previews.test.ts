@@ -1318,6 +1318,41 @@ describe('peekSource negative cache', () => {
     }
   })
 
+  it('waits for execution to finish before inspecting a folded video and settles genuine poster failures', async () => {
+    const l = loader()
+    const bitmap = { width: 128, height: 72 }
+    vi.stubGlobal('createImageBitmap', async () => bitmap)
+    const requests: string[] = []
+    const client = new DinksterValuesClient({ baseUrl: 'http://backend', clientId: 'client', fetchFn: async url => {
+      const query = new URL(url).searchParams
+      if (!query.has('rendition')) return Response.json({ available: true, descriptor: { typeId: 'VIDEO', fingerprint: 'fp' },
+        renditions: [{ kind: 'poster', mime: 'image/png' }] })
+      requests.push(query.get('nodeId')!)
+      if (query.get('nodeId') === 'broken') return Response.json({ reason: 'rendition_unavailable' }, { status: 404 })
+      return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+        headers: { 'Content-Type': 'image/png', 'X-Dinkster-Fingerprint': 'fp', 'X-Dinkster-Rendition': 'poster' },
+      })
+    } })
+    const read = (node: string, status: 'running' | 'completed') => {
+      const source = l.peekSource(client, { ...exec({}), status }, [{ node, output: 'video', mediaKind: 'video' }], node, 0, true)
+      return source && l.resolve(source)
+    }
+    try {
+      const mixed = { ...exec({ outputs: { make: { video: { typeId: 'VIDEO' }, still: { typeId: 'IMAGE' } } } }), status: 'running' as const }
+      expect(l.peekSource(client, mixed, [{ node: 'make', output: 'video' }, { node: 'make', output: 'still' }], 'make', 0, true)?.typeId).toBe('IMAGE')
+      read('make', 'running')
+      await flush()
+      expect(requests).toEqual([])
+      read('make', 'completed')
+      read('broken', 'completed')
+      await flush()
+      expect(read('make', 'completed')?.image).toBe(bitmap)
+      expect(read('broken', 'completed')?.status).toBe('unavailable')
+      await flush()
+      expect(requests.sort()).toEqual(['broken', 'make'])
+    } finally { l.dispose(); vi.unstubAllGlobals() }
+  })
+
   it('keeps audio and video reads settled when a large video comparison enters view', async () => {
     const reads: string[] = []
     const client = new DinksterValuesClient({ baseUrl: 'http://backend', clientId: 'client', fetchFn: async url => {

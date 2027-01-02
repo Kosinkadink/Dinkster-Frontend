@@ -1521,18 +1521,28 @@ export function createPreviewLoader(deps: {
       return edited ?? original
     },
 
-    peekSource(values, exec, candidates, sceneNodeId, batchIndex = 0, folded = false) {
+    peekSource(values, exec, outputs, sceneNodeId, batchIndex = 0, folded = false) {
+      const candidates: PeekCandidate[] = []
+      let initialOutputType: string | undefined
+      let posterOnly = false
+      for (const candidate of outputs) {
+        const descriptor = exec.nodes?.[candidate.node]?.outputs?.[candidate.output] ?? exec.outputs?.[candidate.node]?.[candidate.output]
+        const type = typeof descriptor === 'object' && descriptor !== null && 'typeId' in descriptor && typeof descriptor.typeId === 'string'
+          ? descriptor.typeId : undefined
+        if (folded && (candidate.mediaKind === 'video' || (type !== undefined && mediaKindOfType(typeExprFromTypeId(type)) === 'video'))) {
+          // Execution pauses frame inspection. Leave other outputs available
+          // and request video posters on the terminal update.
+          if (exec.status === 'running') continue
+          posterOnly = true
+        }
+        initialOutputType ??= type
+        candidates.push(candidate)
+      }
+      if (!candidates.length) return undefined
       const originals = exec.artifacts.filter((artifact) => artifact.mediaType.startsWith('video/') &&
         candidates.some((candidate) => candidate.node === artifact.nodeId))
       const recorded = executionScope(exec.ref, originals.map(file => file.digest))
       const baseKey = `peek:${JSON.stringify([exec.key, sceneNodeId, candidates.map((c) => [c.node, c.output, c.model3d]), originals])}${recorded.scope}`
-      const types = candidates.map((candidate) => {
-        const descriptor = exec.nodes?.[candidate.node]?.outputs?.[candidate.output] ?? exec.outputs?.[candidate.node]?.[candidate.output]
-        return typeof descriptor === 'object' && descriptor !== null && 'typeId' in descriptor && typeof descriptor.typeId === 'string'
-          ? descriptor.typeId : undefined
-      })
-      const posterOnly = folded && (candidates.some((candidate) => candidate.mediaKind === 'video') ||
-        types.some((type) => type !== undefined && mediaKindOfType(typeExprFromTypeId(type)) === 'video'))
       const key = `${baseKey}:batch:${batchIndex}${posterOnly ? ':poster' : ''}`
       const downloadFor = (nodeId: string): NodePreview['download'] => {
         const files = originals.filter((artifact) => artifact.nodeId === nodeId)
@@ -1553,7 +1563,7 @@ export function createPreviewLoader(deps: {
       const failureKey = exec.status === 'running' ? `${key}:live` : key
       if (peekMisses.has(failureKey) && !declaredIntent && !imageBatches.has(baseKey) && !imageRefusals.has(baseKey)) return undefined
       const batch = imageBatches.get(baseKey)
-      const initialType = batch?.imageAt(Math.max(0, Math.min(batchIndex, batch.count - 1))).descriptor?.typeId ?? types.find((type) => type !== undefined)
+      const initialType = batch?.imageAt(Math.max(0, Math.min(batchIndex, batch.count - 1))).descriptor?.typeId ?? initialOutputType
       return {
         key,
         failureKey,
