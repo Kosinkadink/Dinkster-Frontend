@@ -166,8 +166,8 @@ export const problemFixKey = (fix: StoredProblemFix): string =>
     fix.kind === "rule" ? fix.rule : fix.valueKey,
   ]);
 
-/** A root insertion can affect both ends of a wire. Include the entire wired
- * part, falling back to occurrence checks and frame layout if it uses a subgraph. */
+/** A root insertion can affect both ends of a wire, including occurrences
+ * and definitions in the wired part. Unrelated parts keep their values. */
 export function rootInsertionScope({
   currentDocument, document, forward,
 }: Extract<PreparedDocumentDispatch, { ok: true }>) {
@@ -197,18 +197,27 @@ export function rootInsertionScope({
       }
     } else return;
   }
+  const prior = new Map<string, Set<string>>();
+  const next = new Map<string, Set<string>>([[root, added]]);
   if (existing.size) {
+    prior.set(root, existing);
     const parts = workflowPartsWith(document, (graph, node) => graph.id === root && existing.has(node.id));
     for (const part of parts) for (const graph of part.graphs) {
-      if (graph.id !== root) return;
+      if (graph.id !== root) {
+        // A referenced definition belongs to the part in its entirety. The
+        // insertion only changes the root, so its node IDs are the same.
+        const ids = new Set<string>(graph.nodes.map(node => node.id));
+        prior.set(graph.id, ids);
+        next.set(graph.id, ids);
+        continue;
+      }
       for (const node of graph.nodes) {
-        if (subgraphDefIdOf(node.type) !== undefined) return;
         if (before.nodes[node.id]) existing.add(node.id);
         added.add(node.id);
       }
     }
   }
-  return { before: existing, after: added };
+  return { before: prior, after: next };
 }
 
 /** Fix all never opens another interaction or starts a lookup. */

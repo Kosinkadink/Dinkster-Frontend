@@ -5332,7 +5332,7 @@ export class AppState {
       readonly resolve?: SchemaResolver;
       readonly keptOnly?: boolean;
     } = {},
-    rootNodes?: ReadonlySet<string>,
+    scope?: ReadonlyMap<string, ReadonlySet<string>>,
   ): readonly StoredProblemFix[] {
     const registry = this.registryForTab(tab);
     if (
@@ -5355,7 +5355,8 @@ export class AppState {
         owners.set(owner.graphId, ids);
       }
     }
-    const places = rootNodes === undefined ? this.tabNodePlaces(tab, document, owners)
+    const rootNodes = scope?.size === 1 ? scope.get(document.root) : undefined;
+    const places = rootNodes === undefined ? this.tabNodePlaces(tab, document, scope ?? owners)
       : Array.from(rootNodes, (nodeId): ButtonPlace => ({
           tab, graphId: document.root, nodeId, button: "", instancePath: [],
         }));
