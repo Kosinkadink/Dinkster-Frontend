@@ -72,6 +72,36 @@ it('reuses a picture across a wide reversal but releases it at rest or during a 
   } finally { vi.useRealTimers() }
 })
 
+it.each(['rectangle', 'edges'])('keeps the free crop axis editable with a wired %s input', mode => {
+  const element = root(), commit = vi.fn(), refuse = vi.fn()
+  const values: Record<string, number> = { x: 10, y: 20, width: 300, height: 200, left: 10, top: 20, right: 490, bottom: 180, multiple_of: 1 }
+  const wired = mode === 'rectangle' ? 'x' : 'left'
+  dispose = render(() => <CropSpace source={source} field={part => values[part]} choice={() => mode}
+    fixed={part => part === wired} wireHint={part => part === wired ? wired : undefined} refuse={refuse} commit={commit} />, element)
+  drag(element, '[data-edge="w"]', [10, 50], [100, 50])
+  expect(refuse).toHaveBeenCalledWith(wired)
+  drag(element, '[data-edge="move"]', [100, 100], [200, 100])
+  expect(commit).not.toHaveBeenCalled()
+  drag(element, '[data-edge="nw"]', [10, 25], [110, 75])
+  expect(commit).toHaveBeenCalledWith(mode === 'rectangle' ? { y: 60, height: 160 } : { top: 60, bottom: 180 })
+})
+
+it('moves a relative start without overwriting a wired follow-end duration', async () => {
+  const element = root(), commit = vi.fn()
+  const [duration, resize] = createSignal(6)
+  const [offset, save] = createSignal(-2)
+  dispose = render(() => <TrimSpace source={{ ...source, duration: duration() }} choice={() => 'time'}
+    field={part => part === 'start_time' ? offset() : 0} fixed={part => part === 'duration'}
+    wireHint={part => part === 'duration' ? 'duration' : undefined}
+    commit={values => { commit(values); save(values.start_time!) }} />, element)
+  drag(element, '[data-handle="start"]', [667, 0], [833, 0])
+  expect(commit).toHaveBeenCalledWith({ start_time: -1 })
+  await Promise.resolve()
+  resize(10)
+  expect(element.querySelector('[data-handle="start"]')?.getAttribute('aria-valuenow')).toBe('9')
+  expect(element.querySelector('[data-handle="end"]')?.getAttribute('aria-valuenow')).toBe('10')
+})
+
 it('shows only the empty picture message when a crop has no source, even with stored dimensions', () => {
   for (const stored of [{}, { last_width: 320 }, { last_height: 192 }, { last_width: 320, last_height: 192 }]) {
     const element = root()

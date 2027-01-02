@@ -34,6 +34,8 @@ export interface MediaSpaceProps {
   readonly choice: (id: string) => string | undefined
   readonly fixed: (part: string) => boolean
   readonly wireColor?: (part: string) => string | undefined
+  readonly wireHint?: (part: string) => string | undefined
+  readonly refuse?: (hint: string) => void
   readonly commit: (values: Readonly<Record<string, number>>) => void | Promise<unknown>
   readonly preview?: ((values: Readonly<Record<string, number>> | undefined) => void) | undefined
   readonly measured?: ((height: number) => void) | undefined
@@ -102,7 +104,23 @@ function createCropControls(props: MediaSpaceProps) {
       unit: props.field('unit') === 'percent' ? 'percent' : 'pixels',
       numbers: numbers as [number, number, number, number], multipleOf }
   }
-  const fixed = () => !props.source || !known() || parts().some(props.fixed)
+  const fixed = () => !props.source || !known() || parts().some(part => props.fixed(part) && !props.wireHint?.(part))
+  const controls = createMemo(() => {
+    const [left, top, right, bottom] = parts().map(part => props.wireHint?.(part))
+    const rectangle = parts() === RECTANGLE
+    const step = props.field('unit') === 'percent' ? 0.001 : undefined
+    return {
+      stepX: step ?? 1 / size().width, stepY: step ?? 1 / size().height,
+      w: left ?? (rectangle ? right : undefined), e: right,
+      n: top ?? (rectangle ? bottom : undefined), s: bottom,
+      x: rectangle ? left : left ?? right, y: rectangle ? top : top ?? bottom,
+      label: (edge: string) => edge === 'move' ? message('inNodeCrop.move') : message('inNodeCrop.resize', { edge: [
+        edge.includes('n') ? message('arrange.top') : edge.includes('s') ? message('arrange.bottom') : '',
+        edge.includes('w') ? message('arrange.left') : edge.includes('e') ? message('arrange.right') : '',
+      ].join(' ').trim() }),
+    }
+  })
+  let original: CanvasCropBox | undefined
   const draftValues = createMemo(() => {
     const moved = draft() ?? released()
     if (!moved || fixed()) return undefined
@@ -112,7 +130,18 @@ function createCropControls(props: MediaSpaceProps) {
       ? [moved.x * across, moved.y * down, moved.width * across, moved.height * down]
       : [moved.x * across, moved.y * down, (1 - moved.x - moved.width) * across, (1 - moved.y - moved.height) * down]
     const step = percent ? 0.1 : 1
-    return Object.fromEntries(parts().map((part, index) => [part, Number((roundHalfUp(values[index]! / step) * step).toFixed(1))]))
+    const result: Record<string, number> = {}
+    const wired = parts().some(props.fixed)
+    parts().forEach((part, index) => {
+      if (wired && original) {
+        if (props.fixed(part)) return
+        const sameX = original.x === moved.x && Math.abs(original.width - moved.width) < Number.EPSILON
+        const sameY = original.y === moved.y && Math.abs(original.height - moved.height) < Number.EPSILON
+        if (index % 2 === 0 ? sameX : sameY) return
+      }
+      result[part] = Number((roundHalfUp(values[index]! / step) * step).toFixed(1))
+    })
+    return result
   })
   const kept = createMemo(() => {
     const current = edit(), dimensions = size()
@@ -152,9 +181,10 @@ function createCropControls(props: MediaSpaceProps) {
   }
   const overlay = () => <Show when={draft() ?? released() ?? normalized()}>{(box) =>
     <CanvasCropOverlay box={box()} label={message('cropWidget.open')} disabled={fixed()}
-      onMove={setDraft} onEnd={(cancelled) => {
+      controls={controls()} refuse={props.refuse}
+      onMove={(next, before) => { original = before; setDraft(next === before ? undefined : next) }} onEnd={(cancelled) => {
         const moved = draft(), values = draftValues()
-        if (!moved || !values || cancelled || fixed()) { setDraft(undefined); return }
+        if (!moved || !values || cancelled || fixed() || !Object.keys(values).length) { setDraft(undefined); return }
         setReleased(moved)
         setDraft(undefined)
         const accepted = props.commit(values)
@@ -214,12 +244,14 @@ export function TrimSpace(props: MediaSpaceProps & {
     : props.source?.duration ?? number(props.field('last_duration'))
   const startPart = () => frames() ? 'start_frame' : 'start_time'
   const lengthPart = () => frames() ? 'frame_count' : 'duration'
+  const offset = () => number(props.field(startPart()))
   const start = () => {
-    const value = number(props.field(startPart()))
+    const value = offset()
     const length = number(props.field(lengthPart())), count = total()
+    if (value !== undefined && value < 0) return count === undefined ? undefined : Math.max(0, count + value)
     const gap = frames() ? 1 : 1 / (fps() ?? 100)
     const span = length === undefined || length === 0 ? gap : Math.max(gap, Math.min(count ?? Infinity, length))
-    return value === undefined ? undefined : Math.max(0, Math.min((count ?? Infinity) - span, value < 0 ? (count ?? 0) + value : value))
+    return value === undefined ? undefined : Math.max(0, Math.min((count ?? Infinity) - span, value))
   }
   const end = () => {
     const length = number(props.field(lengthPart())), from = start(), count = total()
@@ -269,7 +301,8 @@ export function TrimSpace(props: MediaSpaceProps & {
     const length = moved.end - moved.start
     // Suppress subtraction noise only if the saved duration reconstructs the exact end.
     const rounded = Number(length.toFixed(9))
-    return { ...(!props.fixed(startPart()) ? { [startPart()]: moved.start } : {}),
+    const savedStart = (offset() ?? 0) < 0 ? moved.start === start() ? offset()! : Number((moved.start - total()!).toFixed(9)) : moved.start
+    return { ...(!props.fixed(startPart()) ? { [startPart()]: savedStart } : {}),
       ...(!props.fixed(lengthPart()) ? { [lengthPart()]: full ? 0 : moved.start + rounded === moved.end ? rounded : length } : {}) }
   })
   createEffect(() => preview?.(draftValues()))
@@ -328,6 +361,8 @@ export function TrimSpace(props: MediaSpaceProps & {
           setThumbnailWindow(window)
         }}
         startFixed={props.fixed(startPart())} endFixed={props.fixed(lengthPart())}
+        followEnd={props.fixed(lengthPart()) && props.field(lengthPart()) === 0}
+        startHint={props.wireHint?.(startPart())} endHint={props.wireHint?.(lengthPart())} refuse={props.refuse}
         startKnown={start() !== undefined} endKnown={end() !== undefined}
         startColor={props.wireColor?.(startPart())} endColor={props.wireColor?.(lengthPart())}
         minimumSpan={frames() ? 1 : 1 / (fps() ?? 100)} secondSpan={frames() ? fps() ?? 1 : 1}
@@ -352,6 +387,9 @@ export function TrimSpace(props: MediaSpaceProps & {
           const settle = () => { if (released() === moved) setReleased(undefined) }
           void Promise.resolve(accepted).then(settle, settle)
         }} /></Show>
+      <Show when={trimming() && (offset() ?? 0) < 0 && start() !== undefined}>
+        <CanvasMediaSummary incoming={message('inNodeTrim.relative', { offset: format(-(draftValues()?.[startPart()] ?? offset()!)), position: format(from()) })} kept="" />
+      </Show>
       <Show when={trimming()}><CanvasMediaSummary incoming={total() === undefined || frames() && props.source?.inspection?.frameCountKind !== 'exact'
         ? '' : message('inNodeTrim.incoming', { value: format(total()!) })} kept={note().kept} compact={note().compact} /></Show>
       {crop()?.summary()}

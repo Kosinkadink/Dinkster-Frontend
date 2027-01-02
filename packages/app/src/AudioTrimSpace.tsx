@@ -108,6 +108,7 @@ export function AudioTrimSpace(props: Omit<MediaSpaceProps, 'source'> & {
               label={message('audioPreview.position')} total={total()} start={shown()?.start ?? 0} end={shown()?.end ?? 0}
               disabled={!shown()} startKnown={!!shown()} endKnown={!!shown()}
               startFixed={props.fixed(startKey())} endFixed={props.fixed(lengthKey())}
+              startHint={props.wireHint?.(startKey())} endHint={props.wireHint?.(lengthKey())} refuse={props.refuse}
               startColor={props.wireColor?.(startKey())} endColor={props.wireColor?.(lengthKey())}
               minimumSpan={frames() ? 1 : 0.01} secondSpan={scale() || 1}
               format={format} playhead={playable() ? scrub() ?? time() * scale() : undefined} onSeek={playable() ? setScrub : undefined}
