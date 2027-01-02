@@ -22,14 +22,23 @@ function denseDocument() {
     const id = `g${g}`, nodes: Record<string, unknown> = {}, positions: Record<string, unknown> = {}
     for (let i = 0; i < (g ? 12 : 120); i++) {
       const key = `n${i}`, frame = !g && i >= 105
-      const type = frame ? `#g${i - 104}` : !g && i === 1 ? 'dinkster.image.preview_image' : 'dinkster.image.empty_image'
+      const type = frame ? `#g${i - 104}` : !g && i === 7 ? '#closed'
+        : !g && (i === 1 || (i >= 3 && i <= 6)) ? 'dinkster.image.preview_image' : 'dinkster.image.empty_image'
       nodes[key] = { id: key, type, values: !g && i === 2 ? { width: 0 } : {} }
       positions[key] = { position: { x: 150 + (i % 4) * 470, y: 240 + Math.floor(i / 4) * 560 },
         ...(frame ? { frame: { open: true, width: 900, height: 800 } } : {}) }
     }
-    graphs[id] = { id, name: id, nodes, links: {}, nets: {}, reroutes: {}, nextOrdinal: 120, ...(g ? { boundary: { body: [] } } : {}) }
+    // The source fans out to five consumers, including a closed subgraph.
+    // The open frames elsewhere in this document cannot grow when it gains a wire.
+    const links = g ? {} : Object.fromEntries([3, 4, 5, 6, 7].map(i => [`feed${i}`, {
+      id: `feed${i}`, from: { node: 'n0', port: 'IMAGE' }, to: { node: `n${i}`, port: 'images' },
+    }]))
+    graphs[id] = { id, name: id, nodes, links, nets: {}, reroutes: {}, nextOrdinal: 120, ...(g ? { boundary: { body: [] } } : {}) }
     views[id] = { nodes: positions }
   }
+  graphs.closed = { id: 'closed', name: 'Closed', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+    nodes: { view: { id: 'view', type: 'dinkster.image.preview_image', values: {} } },
+    boundary: { body: [{ kind: 'input', id: 'images', binds: { kind: 'port', node: 'view', port: 'images' } }] } }
   return { format: 'dinkster-workflow', formatVersion: 1, lineage: 'dense-edits', root: 'g0', graphs, view: { graphs: views } }
 }
 
@@ -68,7 +77,7 @@ test('dense frame edits and repeated Run hover bound main-thread work', async ({
   })
   expect(nodes).toBeGreaterThanOrEqual(300)
   const samples = new Map<Action, number[][]>()
-  async function measure(name: Action, action: () => Promise<void>, nodeDelta = 0, links = 0, highlight?: string) {
+  async function measure(name: Action | 'delete' | 'restore', action: () => Promise<void>, nodeDelta = 0, links = 0, highlight?: string) {
     const probe = await page.evaluateHandle(({ expected, links, highlight, follow }) => {
       const bridge = window.__dinksterTest!, renderer = bridge.renderer!
       let start = 0
@@ -102,17 +111,20 @@ test('dense frame edits and repeated Run hover bound main-thread work', async ({
         return [paint - start, gap]
       })
       return { done }
-    }, { expected: nodes + nodeDelta, links, highlight, follow: bench ? 650 : 50 })
+    }, { expected: nodes + nodeDelta, links: 5 + links, highlight, follow: bench ? 650 : 50 })
     await action()
     const { counts, result } = await probe.evaluate(p => p.done)
     await probe.dispose()
     if (bench) console.log(name, JSON.stringify(counts), result)
-    const rows = samples.get(name) ?? []
-    rows.push(result)
-    samples.set(name, rows)
+    if (name !== 'delete' && name !== 'restore') {
+      const rows = samples.get(name) ?? []
+      rows.push(result)
+      samples.set(name, rows)
+    }
     expect.soft(counts.scenes, name).toBe(0)
     expect.soft(counts.nodeLayouts, name).toBe(0)
-    expect.soft(counts.interfaceRequests, name).toBeLessThanOrEqual(highlight ? 0 : 20)
+    // Output insertion checks the five existing consumers and their definition too.
+    expect.soft(counts.interfaceRequests, name).toBeLessThanOrEqual(highlight ? 0 : name === 'connect' ? 50 : 20)
     expect.soft(counts.typeSolves, name).toBe(0)
     await settleWorkflow(page)
   }
@@ -170,7 +182,9 @@ test('dense frame edits and repeated Run hover bound main-thread work', async ({
       await measure(action, () => page.mouse.click(...blank), 1, 1)
       const { added, link } = await page.evaluate(ids => {
         const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!
-        return { added: Object.values(graph.nodes).find(n => !ids.includes(n.id)), link: Object.values(graph.links)[0] }
+        const added = Object.values(graph.nodes).find(n => !ids.includes(n.id))
+        const link = Object.values(graph.links).find(l => ('node' in l.from && l.from.node === added?.id) || ('node' in l.to && l.to.node === added?.id))
+        return { added, link }
       }, original)
       expect(added?.type).toBe(action === 'connect' ? 'dinkster.image.image_invert' : 'dinkster.image.empty_image')
       expect(link).toMatchObject(action === 'connect'
@@ -179,7 +193,12 @@ test('dense frame edits and repeated Run hover bound main-thread work', async ({
       await measure('undo connect', () => page.keyboard.press('Control+z'))
     }
   }
-  if (!bench) return
+  if (!bench) {
+    await page.mouse.click(...source.header)
+    await measure('delete', () => page.keyboard.press('Delete'), -1, -5)
+    await measure('restore', () => page.keyboard.press('Control+z'))
+    return
+  }
   if (browserName === 'webkit') throw new Error('No WebKit baseline')
   for (const [name, rows] of samples) {
     const baseline = reference[browserName][name]
