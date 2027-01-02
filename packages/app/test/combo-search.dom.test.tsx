@@ -4,6 +4,7 @@ import { createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AppState, Tab } from '../src/app-state.js'
+import { AppProductStringsProvider } from '../src/product-strings.js'
 import { COMBO_RENDER_CAP, comboMenuEntries, filterComboOptions } from '../src/combo-search.js'
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
 import { provideRowListLookups, type RowListLookupState } from '../src/editors/InRowListEditor.js'
@@ -49,7 +50,7 @@ const mountEditor = (ed: WidgetEditorState, appOverrides: Partial<AppState> = {}
     ...appOverrides,
   } as unknown as AppState
   const unmount = render(() => (
-    <Show when={open()}>
+    <AppProductStringsProvider><Show when={open()}>
       <WidgetEditor
         app={app}
         ed={ed}
@@ -57,7 +58,7 @@ const mountEditor = (ed: WidgetEditorState, appOverrides: Partial<AppState> = {}
         bindClickAway={(handler) => { clickAway = handler }}
         onClose={() => { onClose(); setOpen(false) }}
       />
-    </Show>
+    </Show></AppProductStringsProvider>
   ), root)
   return { root, outside, dispatchEditTo, onClose, unmount, clickAway: () => clickAway?.() }
 }
@@ -144,7 +145,7 @@ describe('combo search', () => {
       ...editorState({ widgetType, options: { options: ['one', 'two'] } }, initial),
       get rect() { return rect() },
       inRow: { look: 'flat-title', nodeTop: 0, nodeBottom: 100, storedAtOpen: initial },
-    }, { registryForTab: () => undefined })
+    }, { registryForTab: () => undefined, executionForTab: () => undefined })
     await vi.advanceTimersByTimeAsync(100)
     const field = mounted.root.querySelector<HTMLElement>('[data-testid="widget-editor"]')!
     expect([field.style.left, field.style.top]).toEqual(['19px', '19px'])
