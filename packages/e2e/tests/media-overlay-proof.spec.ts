@@ -45,6 +45,7 @@ const outputs = [
 ] as const
 
 async function mockBackend(page: Page): Promise<void> {
+  await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 404, body: 'isolated proof' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'proof' }, devices: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
@@ -101,6 +102,7 @@ async function serveValue(route: Route, sound?: { waveform?: Buffer; failure?: b
         typeId: output === 'list' ? 'VIDEO' : spec.type,
         fingerprint: `proof-${output}`,
         ...(output === 'audio' ? { meta: { duration: 1, sample_rate: 8000, channels: 1, ...(sound?.batch ? { batch: 4 } : {}) } } : {}),
+        ...(output === 'list' ? { meta: { effective: { width: 96, height: 64 } } } : {}),
       }
   await route.fulfill({ json: {
     available: true,
@@ -701,6 +703,8 @@ test('refused video renditions show plain wording with or without a poster while
   await expect(emptyMessage).toBeVisible()
   await list.getByRole('button', { name: 'Next video', exact: true }).click()
   await expect.poll(() => list.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
+  await expect(list.locator('video')).toHaveJSProperty('videoWidth', 96)
+  await expect(list.locator('video')).toHaveJSProperty('videoHeight', 64)
   await expect(list.getByTestId('media-heading-facts')).toContainText('96\u00d764')
   await expect(emptyMessage).toHaveCount(0)
   await list.hover()
@@ -967,6 +971,11 @@ for (const previewAvailable of [true, false]) {
 test(`saved files retain original downloads with ${previewAvailable ? 'available' : 'failed'} associated images`, async ({ page }, testInfo) => {
   const originalRequests: string[] = []
   await page.route('**/api/assets/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/metadata')) {
+      const digest = decodeURIComponent(url.pathname.split('/')[3]!)
+      return route.fulfill({ json: { digest, metadata: { facts: { width: 1920, height: 1080 } } } })
+    }
     if (route.request().url().includes('b'.repeat(64))) {
       await route.fulfill(previewAvailable
         ? { contentType: 'image/png', body: png }
@@ -986,6 +995,12 @@ test(`saved files retain original downloads with ${previewAvailable ? 'available
       ? preview?.image !== undefined && (preview.width ?? 0) > 0
       : preview?.status === 'failed' && preview.statusMessage === 'Preview unavailable'
   }, previewAvailable)).toBe(true)
+  if (previewAvailable) {
+    expect(await page.evaluate(() => {
+      const preview = window.__dinksterTest!.renderer!.getNodePreviews()['saved']
+      return { width: preview?.width, height: preview?.height }
+    })).toEqual({ width: 1920, height: 1080 })
+  }
   expect(originalRequests).toEqual([])
   const download = page.getByTestId('node-output-pager').getByRole('button', { name: 'More', exact: true })
   await expect(download).toHaveCount(1)
