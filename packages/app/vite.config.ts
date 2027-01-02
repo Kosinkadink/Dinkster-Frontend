@@ -39,6 +39,7 @@ export default defineConfig(({ command, mode }) => {
       __DINKSTER_COMPARE_INTERFACES__:
         process.env["DINKSTER_COMPARE_INTERFACES"] === "1",
       __DINKSTER_BUILD__: JSON.stringify(buildId),
+      "import.meta.env.DINKSTER_HOME_PROXY": command === "serve",
     },
     ...(mode === "test"
       ? {
