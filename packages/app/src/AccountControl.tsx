@@ -1,17 +1,27 @@
 import { Show, createEffect, createMemo, createSignal, onCleanup, type Accessor } from 'solid-js'
-import type { AccountStatus, DinksterConnection } from '@dinkster/client'
+import { RequestFailure, type AccountStatus, type DinksterConnection } from '@dinkster/client'
 import { CircleAlert, ExternalLink, LogIn, X } from 'lucide-solid'
-import { copyText, ProductAccountMenu, ProductButton, ProductCopyButton, ProductDialog, ProductIcon, ProductLoading, ProductPanel, ProductSignInControl } from '@dinkster/ui'
-import { useAppMessage } from './locale.js'
+import { copyText, ProductAccountMenu, ProductButton, ProductCopyButton, ProductDialog, ProductIcon, ProductLoading, ProductPanel, ProductRetryButton, ProductSignInControl } from '@dinkster/ui'
+import { useAppMessage, type AppMessageKey } from './locale.js'
+import { browserLocalHost } from './shell-route.js'
+import type { AppFailure } from './request-failure.js'
 import { desktopBridge } from './desktop-bridge.js'
 import KeyRound from 'lucide-solid/icons/key-round'
 
 type AccountConnection = { readonly api: { readonly identity: Pick<DinksterConnection['api']['identity'], 'account' | 'startAccountSignIn' | 'cancelAccountSignIn' | 'signOutAccount' | 'accountSignInCode'> } }
 
 /** What the "Sign in" dialog of a machine sign-in shows; undefined while it is closed. */
-export type MachineSignInState = 'starting' | 'failed' | 'waiting' | 'denied' | 'expired'
+export type MachineSignInState = 'starting' | 'failed' | 'waiting' | 'pendingElsewhere' | 'denied' | 'expired'
 
 const ACCOUNT_POLL_MS = 2000
+
+export function signInBlocked(status: AccountStatus | undefined): AppMessageKey | undefined {
+  if (!status?.available || status.signInUnavailableReason === 'account-unavailable') return 'shell.account.unavailable'
+  // A proxy can look local to the engine, but its loopback link would open on the viewer's computer.
+  if (status.signInUnavailableReason === 'account-sign-in-requires-engine-machine' || !browserLocalHost(location.hostname))
+    return 'shell.account.signInRequiresEngineMachine'
+  if (!status.canStartSignIn) return 'shell.account.unavailable'
+}
 
 /** The engine's native account session, shared by every control that shows it. */
 export interface AccountSession {
@@ -22,10 +32,12 @@ export interface AccountSession {
   readonly canOpenSignInPage: Accessor<boolean>
   /** The "Sign in" dialog of a machine sign-in this window started. */
   readonly machineSignIn: Accessor<MachineSignInState | undefined>
+  readonly startError: Accessor<AppFailure>
   /** The code the browser page may ask for, read only after the person asks for it. */
   readonly signInCode: Accessor<{ readonly code?: string; readonly failed?: true } | undefined>
   readonly nativeSignIn: Accessor<boolean>
   signIn(): void
+  dismissSignIn(): void
   cancelSignIn(): void
   signOut(): void
   openSignInPage(): void
@@ -37,6 +49,7 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
   const [reopen, setReopen] = createSignal<() => void>()
   const [dialogOpen, setDialogOpen] = createSignal(false)
   const [startState, setStartState] = createSignal<'starting' | 'failed'>()
+  const [startError, setStartError] = createSignal<AppFailure>({ key: 'shell.account.startFailed', retryable: true })
   const [signInCode, setSignInCode] = createSignal<{ readonly code?: string; readonly failed?: true }>()
   let generation = 0
   let refreshing: object | undefined
@@ -61,7 +74,14 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
       if (current === generation) accept(value)
     }, (error: unknown) => {
       if (current !== generation) return
-      if (startState() === 'starting') setStartState('failed')
+      if (startState() === 'starting') {
+        if (error instanceof RequestFailure) {
+          if (error.code === 'account-sign-in-requires-engine-machine') setStartError({ key: 'shell.account.signInRequiresEngineMachine', retryable: false })
+          else if (error.code === 'account-unavailable') setStartError({ key: 'shell.account.unavailable', retryable: false })
+          else if (error.code === 'account-sign-in-owner-required') setStartError({ key: 'shell.account.otherBrowser', retryable: false })
+        }
+        setStartState('failed')
+      }
       report(error)
     }).finally(() => {
       if (current === generation) {
@@ -122,7 +142,7 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
     if (startState()) return startState()
     const current = status()
     if (!dialogOpen() || current === undefined) return undefined
-    if (current.signIn === 'pending' && current.machineSignIn !== undefined) return 'waiting'
+    if (current.signIn === 'pending') return current.machineSignIn ? 'waiting' : 'pendingElsewhere'
     if (current.signIn !== 'failed') return undefined
     return current.signInError === 'account-sign-in-denied' ? 'denied'
       : current.signInError === 'account-sign-in-expired' ? 'expired' : undefined
@@ -138,12 +158,15 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
     pending,
     canOpenSignInPage: () => reopen() !== undefined,
     machineSignIn,
+    startError,
     signInCode,
     nativeSignIn: () => useNativeSignIn() && desktopBridge()?.openAccountSignIn !== undefined,
     signIn: function signIn() {
-      if (changing) return
+      if (changing || signInBlocked(status()) || status()?.signedIn) return
       const native = useNativeSignIn() ? desktopBridge()?.openAccountSignIn : undefined
       const identity = connection().api.identity
+      let launchFailed = false
+      setStartError({ key: native ? 'shell.account.desktopStartFailed' : 'shell.account.startFailed', retryable: true })
       setStartState('starting')
       request(async () => {
         if (native) {
@@ -155,20 +178,31 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
             if (current !== generation || stopped.signedIn || stopped.signIn !== 'idle') return { ...stopped, reopen: signIn }
           }
           // Even if the OS browser failed to launch, the pending request needs Cancel.
-          await native().catch(report)
+          await native().catch(() => { launchFailed = true })
           return { ...await identity.account(), reopen: signIn }
         }
         const started = await identity.startAccountSignIn()
         return { ...started, reopen: () => { window.open(started.authorizationUrl, '_blank', 'noopener') } }
       }, ({ reopen, ...started }) => {
         accept(started)
+        const blocked = signInBlocked(started)
+        if (blocked) setStartError({ key: blocked, retryable: false })
         setStartState(started.signIn === 'pending' || started.signedIn ? undefined : 'failed')
         if (started.signIn !== 'pending') return
+        // Desktop can refuse before starting if another window has a pending browser request.
+        if (launchFailed && !started.machineSignIn) {
+          setDialogOpen(true)
+          return
+        }
         setReopen(() => reopen)
         setSignInCode(undefined)
         setDialogOpen(started.machineSignIn !== undefined)
         if (!native) reopen()
       })
+    },
+    dismissSignIn() {
+      if (machineSignIn() === 'pendingElsewhere') setDialogOpen(false)
+      else this.cancelSignIn()
     },
     cancelSignIn() {
       setDialogOpen(false)
@@ -201,20 +235,21 @@ const groupedCode = (code: string): string => code.replaceAll('-', '').match(/.{
 /**
  * The "Sign in" dialog while a machine sign-in waits for the browser. The
  * code is shown only after the person says the page asks for it, and goes to
- * the clipboard only through Copy. Closing or Cancel ends the sign-in.
+ * the clipboard only through Copy. Closing leaves an unconfirmed browser request alone.
  */
 export function MachineSignInDialog(props: { readonly session: AccountSession }) {
   const message = useAppMessage()
   return (
     <Show when={props.session.machineSignIn()}>{(state) => (
-      <ProductDialog title={message('shell.account.signInTitle')} testId="machine-sign-in" onDismiss={() => props.session.cancelSignIn()}>
+      <ProductDialog title={message('shell.account.signInTitle')} testId="machine-sign-in" onDismiss={() => props.session.dismissSignIn()}>
         <Show when={state() !== 'starting' && state() !== 'failed'} fallback={
-          <Show when={state() === 'starting'} fallback={<p role="alert">{message('shell.account.startFailed')}</p>}>
+          <Show when={state() === 'starting'} fallback={<p class="machine-sign-in-text" role="alert">{message(props.session.startError().key)}</p>}>
             <ProductLoading label={message('shell.account.signingIn')} />
           </Show>
         }>
         <Show when={state() === 'waiting'} fallback={
-          <ProductPanel fill="quiet"><p class="machine-sign-in-text">{message(state() === 'denied' ? 'shell.account.signInDenied' : 'shell.account.signInExpired')}</p></ProductPanel>
+          <ProductPanel fill="quiet"><p class="machine-sign-in-text">{message(state() === 'pendingElsewhere' ? 'shell.account.pendingElsewhere'
+            : state() === 'denied' ? 'shell.account.signInDenied' : 'shell.account.signInExpired')}</p></ProductPanel>
         }>
           <ProductPanel fill="quiet">
             <Show when={props.session.signInCode()?.code} fallback={<>
@@ -241,9 +276,12 @@ export function MachineSignInDialog(props: { readonly session: AccountSession })
             </div>
           </Show>
           <div class="dinkster-dialog-primary-actions">
-            <ProductButton icon={X} onClick={() => props.session.cancelSignIn()}>{message('common.cancel')}</ProductButton>
-            <Show when={state() !== 'waiting' && state() !== 'starting'}>
-              <ProductButton icon={LogIn} fill="solid" onClick={() => props.session.signIn()}>{message(state() === 'failed' ? 'common.retry' : 'shell.account.signInAgain')}</ProductButton>
+            <ProductButton icon={X} onClick={() => props.session.dismissSignIn()}>{message(state() === 'pendingElsewhere' ? 'common.close' : 'common.cancel')}</ProductButton>
+            <Show when={state() === 'failed' && props.session.startError().retryable}>
+              <ProductRetryButton onClick={() => props.session.signIn()} />
+            </Show>
+            <Show when={state() === 'denied' || state() === 'expired'}>
+              <ProductButton icon={LogIn} fill="solid" onClick={() => props.session.signIn()}>{message('shell.account.signInAgain')}</ProductButton>
             </Show>
           </div>
         </footer>
@@ -259,6 +297,10 @@ export function MachineSignInDialog(props: { readonly session: AccountSession })
 export function AccountControl(props: { readonly session: AccountSession; readonly rail?: boolean }) {
   const message = useAppMessage()
   const status = () => props.session.status()
+  const unavailableReason = () => {
+    const blocked = signInBlocked(status())
+    return blocked ? message(blocked) : ''
+  }
   return (
     <Show when={status()?.available}>
       <Show
@@ -266,9 +308,7 @@ export function AccountControl(props: { readonly session: AccountSession; readon
         fallback={
           <ProductSignInControl
             pending={props.session.pending()}
-            unavailableReason={status()?.signInUnavailableReason === 'account-sign-in-requires-engine-machine'
-              ? message('shell.account.signInRequiresEngineMachine')
-              : ''}
+            unavailableReason={unavailableReason()}
             rail={props.rail ?? false}
             onSignIn={() => props.session.signIn()}
             onCancel={() => props.session.cancelSignIn()}

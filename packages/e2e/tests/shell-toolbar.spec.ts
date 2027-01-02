@@ -284,11 +284,17 @@ nativeTest('a machine sign-in shows its code only on request and ends when the d
   })
   await page.goto('/')
   const rail = page.getByRole('navigation', { name: 'Primary navigation' })
-  await expect(rail.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
+  const accountMenu = rail.getByRole('button', { name: 'Account menu', exact: true })
+  await expect(accountMenu).toBeVisible()
   await page.evaluate(() => navigator.clipboard.writeText('unchanged'))
   const dialog = page.getByRole('dialog', { name: 'Sign in', exact: true })
   const start = async () => {
-    await rail.getByRole('button', { name: 'Sign in', exact: true }).click()
+    const before = calls.length
+    await accountMenu.click()
+    const signInAction = page.getByRole('menuitem', { name: 'Sign in', exact: true })
+    await expect(signInAction).toBeVisible()
+    expect(calls).toHaveLength(before)
+    await signInAction.click()
     await expect(dialog).toContainText('Finish signing in on the Dinkster page that opened in your browser.')
   }
 

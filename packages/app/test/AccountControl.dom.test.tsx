@@ -3,7 +3,7 @@
 import { BroadcastChannel } from 'node:worker_threads'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AccountStatus } from '@dinkster/client'
+import { RequestFailure, type AccountStatus } from '@dinkster/client'
 import { AccountControl, createAccountSession, MachineSignInDialog } from '../src/AccountControl.js'
 
 const signedOut: AccountStatus = {
@@ -11,7 +11,7 @@ const signedOut: AccountStatus = {
   signedIn: false, profile: null, signIn: 'idle',
 }
 
-function mount(initial: AccountStatus, baseUrl = 'http://engine.test', machine = false) {
+function mount(initial: AccountStatus, baseUrl = 'http://engine.test', machine = false, rail = false) {
   let current = initial
   const connection = {
     accountStatus: vi.fn(async () => current),
@@ -29,7 +29,7 @@ function mount(initial: AccountStatus, baseUrl = 'http://engine.test', machine =
   const dispose = render(() => {
     const client = { api: { identity: { ...connection, account: connection.accountStatus } } }
     const session = createAccountSession(() => client, baseUrl)
-    return <><AccountControl session={session} /><MachineSignInDialog session={session} /></>
+    return <><AccountControl session={session} rail={rail} /><MachineSignInDialog session={session} /></>
   }, root)
   return {
     root, connection, dispose,
@@ -77,6 +77,52 @@ describe('account control', () => {
     await settle()
     expect(view.connection.signOutAccount).toHaveBeenCalledOnce()
     expect(view.root.querySelector('button[aria-label="Sign in"]')).not.toBeNull()
+    view.dispose()
+  })
+
+  it('does not start Desktop sign-in until the rail menu action is selected', async () => {
+    vi.useFakeTimers()
+    const view = mount(signedOut, '', true, true)
+    const native = vi.fn(async () => view.become({ ...signedOut, signIn: 'pending', machineSignIn: { computerName: 'desktop' } }))
+    vi.stubGlobal('dinksterDesktop', { locale: vi.fn(), info: vi.fn(), openAccountSignIn: native })
+    await settle()
+    view.root.querySelector<HTMLButtonElement>('button[aria-label="Account menu"]')!.click()
+    await settle()
+    expect(native).not.toHaveBeenCalled()
+    expect(document.querySelector('dialog')).toBeNull()
+    const action = document.querySelector<HTMLButtonElement>('[role="menuitem"]')!
+    expect(action.textContent).toBe('Sign in')
+    action.click()
+    await settle()
+    expect(native).toHaveBeenCalledOnce()
+    expect(view.connection.startAccountSignIn).not.toHaveBeenCalled()
+    expect(document.querySelector('dialog')?.textContent).toContain('Finish signing in to Dinkster')
+    view.dispose()
+  })
+
+  it('does not offer a loopback link through a remote Home proxy that reports local access', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('location', new URL('https://home.example.test/'))
+    const view = mount(signedOut, '', false, true)
+    await settle()
+    view.root.querySelector<HTMLButtonElement>('button[aria-label="Account menu"]')!.click()
+    await settle()
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain('Sign in from the computer that runs Dinkster.')
+    expect(document.querySelector('[role="menuitem"]')).toBeNull()
+    expect(view.connection.startAccountSignIn).not.toHaveBeenCalled()
+    view.dispose()
+  })
+
+  it('explains a late owner refusal without retrying or exposing the response', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const view = mount(signedOut)
+    await settle()
+    view.connection.startAccountSignIn.mockRejectedValueOnce(new RequestFailure('POST', '', 403, 'private', undefined, 'account-sign-in-owner-required'))
+    view.root.querySelector<HTMLButtonElement>('button[aria-label="Sign in"]')!.click()
+    await settle()
+    expect(document.querySelector('dialog')?.textContent).toContain('in the browser where you started it')
+    expect(document.querySelector('dialog')?.textContent).not.toMatch(/private|Retry/)
     view.dispose()
   })
 
@@ -157,6 +203,33 @@ describe('account control', () => {
     await settle()
     expect(view.root.querySelector('button[aria-label="Signing in"]')).not.toBeNull()
     expect(document.querySelector('[data-testid="machine-sign-in"]')).toBeNull()
+    view.dispose()
+  })
+
+  it('does not cancel another window\'s pending sign-in on Desktop refusal and dismissal', async () => {
+    vi.useFakeTimers()
+    const view = mount(signedOut)
+    const native = vi.fn(async () => {
+      view.become({ ...signedOut, signIn: 'pending' })
+      throw new Error('Already pending')
+    })
+    vi.stubGlobal('dinksterDesktop', { locale: vi.fn(), info: vi.fn(), openAccountSignIn: native })
+    await settle()
+    view.root.querySelector<HTMLButtonElement>('button[aria-label="Sign in"]')!.click()
+    await settle()
+    expect(document.querySelector('dialog')?.textContent).toContain('Sign-in is already in progress')
+    expect(document.querySelector('dialog')?.textContent).not.toContain('Retry')
+    document.querySelector<HTMLButtonElement>('dialog footer button')!.click()
+    await settle()
+    expect(native).toHaveBeenCalledOnce()
+    expect(view.connection.cancelAccountSignIn).not.toHaveBeenCalled()
+    expect(view.connection.startAccountSignIn).not.toHaveBeenCalled()
+    expect(document.querySelector('dialog')).toBeNull()
+    view.root.querySelector<HTMLButtonElement>('button[aria-label="Signing in"]')!.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click()
+    await settle()
+    expect(view.connection.cancelAccountSignIn).toHaveBeenCalledOnce()
     view.dispose()
   })
 

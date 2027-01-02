@@ -620,7 +620,7 @@ export function openPath(
   };
 }
 
-function browserLocalHost(hostname: string): boolean {
+export function browserLocalHost(hostname: string): boolean {
   const host = hostname.replace(/\.$/, "");
   return (
     host === "localhost" ||
