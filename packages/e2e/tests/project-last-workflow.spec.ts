@@ -36,15 +36,18 @@ function document(lineage: string, name: string) {
 async function openProject(page: Page, name: string) {
   await page.getByRole("option").filter({ hasText: name }).click();
   await page.getByTestId("projects-open").click();
-  // The editor shows once the workspace's shared worker and one shared worker
-  // per restored workflow have opened; each request fails visibly after 15 s.
+  await expectProjectEditor(page, name);
+}
+
+async function expectProjectEditor(page: Page, name: string) {
+  // Reload can show the shell before the workspace and per-document workers
+  // have opened. Wait for the canvas within the worker startup deadline.
+  await expect(page.getByTestId("graph-canvas")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId("app-shell")).toHaveAttribute(
     "data-view",
     "editor",
-    { timeout: 15_000 },
   );
   await expect(page.locator(".dinkster-project-name")).toHaveText(name);
-  await expect(page.getByTestId("graph-canvas")).toBeVisible();
   await expect(page.getByTestId("app-shell-page")).toHaveCount(0);
 }
 
@@ -306,6 +309,7 @@ test("Projects counts only this browser and person recoverable unsaved workflows
   await openProject(page, "Bookshop diorama");
   await expect(page.locator(".tab")).toHaveCount(5);
   await page.reload();
+  await expectProjectEditor(page, "Bookshop diorama");
   await expect(page.locator(".tab")).toHaveCount(5);
   expect(recoveryRequests).toEqual([]);
   await home(page);
