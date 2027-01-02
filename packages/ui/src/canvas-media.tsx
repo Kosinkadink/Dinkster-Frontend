@@ -160,6 +160,7 @@ export function CanvasTrimStrip(props: {
   playhead?: number | undefined
   displayPlayhead?: number | undefined
   thumbnails?: readonly string[] | undefined
+  waveform?: { content: JSX.Element; fullLabel: string }
   onWindow?: (window: CanvasThumbnailWindow) => void
   startFixed?: boolean; endFixed?: boolean
   startColor?: string | undefined; endColor?: string | undefined
@@ -176,6 +177,8 @@ export function CanvasTrimStrip(props: {
   const [width, setWidth] = createSignal(1000)
   const displayed = () => props.displayPlayhead ?? props.playhead!
   const gap = () => props.minimumSpan ?? 0.001
+  // Audio can select zero samples. The drag increment still has to be positive.
+  const minimumLength = () => props.waveform ? 0 : gap()
   const { view, at, fraction, zoom, pan } = createRulerViewport(() => props.total, gap, () => props.source)
   createEffect(() => {
     if (props.total > 0) props.onWindow?.({ start: at(0) / props.total, span: view().span / props.total })
@@ -213,10 +216,10 @@ export function CanvasTrimStrip(props: {
       const start = clamp(snap(value), 0, props.total - (to - from))
       props.onMove(start, start + to - from, start, 'move')
     } else if (handle === 'end') {
-      const end = clamp(snap(value), from + gap(), props.total)
+      const end = clamp(snap(value), from + minimumLength(), props.total)
       props.onMove(from, end, Math.max(from, end - gap()), 'end')
     } else {
-      const start = clamp(snap(value), 0, to - gap())
+      const start = clamp(snap(value), 0, to - minimumLength())
       props.onMove(start, to, start, 'start')
     }
   }
@@ -349,6 +352,13 @@ export function CanvasTrimStrip(props: {
         })
       }}>
       <rect class="dinkster-trim-track" width={width()} height="30" />
+      <Show when={props.waveform}>{(waveform) =>
+        <svg width={width()} height="30" overflow="hidden" pointer-events="none">
+          <foreignObject x={fraction(0) * width()} width={props.total / view().span * width()} height="30">
+            {waveform().content}
+          </foreignObject>
+        </svg>}
+      </Show>
       <For each={props.thumbnails}>{(src, index) => <image href={src} x={thumbnailWidth() * index()}
         width={thumbnailWidth()} height="30" preserveAspectRatio="xMidYMid meet" />}</For>
       <rect class="dinkster-trim-cut" width={position(props.start)} height="30" />
@@ -411,7 +421,7 @@ export function CanvasTrimStrip(props: {
         <ProductMenu icon={Search} density="panel" align="end" label={strings.trimZoom} title={strings.trimZoom}
           labelContent={multiplier(props.total / view().span)} items={[
             { label: strings.trimFit, onSelect: () => zoom((props.end - props.start) * 1.5, (props.start + props.end) / 2) },
-            { label: strings.trimFull, onSelect: () => zoom(props.total, 0) },
+            { label: props.waveform?.fullLabel ?? strings.trimFull, onSelect: () => zoom(props.total, 0) },
             ...[2, 4, 8, 16].filter(level => level * gap() <= props.total).map(level => ({
               label: multiplier(level), onSelect: () => {
                 const offset = visible(displayed()) ? fraction(displayed()) : 0.5

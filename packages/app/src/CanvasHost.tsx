@@ -112,6 +112,7 @@ import { createImageCompareFrames, type CompareFrame } from "./image-compare-fra
 import { inputImage, previewFileFacts } from "./input-image.js"
 import { assetView, captureValue, createModelIdentity, useAsset } from "./asset-view.js"
 import { CropSpace, TrimSpace, type MediaPictureSource } from "./InNodeMediaSpaces.js"
+import { AudioTrimSpace, createTrimAudioSource } from "./AudioTrimSpace.js"
 import { ShapeSpace } from "./InNodeShapeSpace.js"
 import { RegionsSpace } from "./InNodeRegionsSpace.js"
 import { mediaBeforeRun, applyMediaEdits, deferFoldedMediaOutput, editedMediaUrl, localVideoWindow, pictureFactsMode, videoSampleKey, pointsBeforeRun, type PointsBeforeRun } from "./media-before-run.js"
@@ -15618,6 +15619,15 @@ export function CanvasHost(props: {
           const [pictureSource, setPictureSource] = createSolidSignal<
             MediaPictureSource & { owner: string }
           >();
+          const audioTrim = () => item()?.row.viewId === "core.trim" && item()?.field.spec.options?.["audio"] === true;
+          const trimAudio = createTrimAudioSource(props.app, () => {
+            if (!audioTrim()) return undefined;
+            docTick();
+            executions();
+            const target = valueTarget();
+            const inputId = target?.current.field.parts?.reads["audio"];
+            return target && inputId ? { tab: target.tab, at: { ...target.target, inputId } } : undefined;
+          });
           const pictureOwner = () => {
             const at = valueTarget();
             return (
@@ -16648,6 +16658,16 @@ export function CanvasHost(props: {
                       <Show when={mediaPicture()}>
                         {(at) => (
                           <Switch>
+                            <Match when={audioTrim()}>
+                              <AudioTrimSpace media={trimAudio()}
+                                navigation={hostFocused() && selectedNodeIds().has(item()!.nodeId) && wheelNavigationMode()}
+                                field={at().field} choice={at().choice} fixed={at().fixed} wireColor={at().wireColor}
+                                commit={at().commit} preview={at().preview}
+                                measured={(height) => {
+                                  const current = item();
+                                  if (current) measureEditorControls(current, height);
+                                }} />
+                            </Match>
                             <Match when={item()?.row.viewId === "core.regions"}>
                               <RegionsSpace
                                 source={pictureSource()}
