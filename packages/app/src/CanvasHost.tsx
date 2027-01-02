@@ -4755,7 +4755,18 @@ export function CanvasHost(props: {
       const graph = doc.graphs[graphId];
       if (inputsPanel ? !graph?.boundary : graph?.nodes[nodeId]?.type !== node.node.type) return undefined;
       const view = doc.view.graphs[graphId];
-      return (inputsPanel ? view?.inputsPanel : view?.nodes[nodeId]) ?? {};
+      const stored = inputsPanel ? view?.inputsPanel : view?.nodes[nodeId];
+      let sections: Record<string, { collapsed: boolean }> | undefined;
+      props.app.visitPendingInputs(tab, "view.setSectionCollapsed", (params) => {
+        if (params["graphId"] !== graphId || (params["inputsPanel"] === true) !== inputsPanel ||
+            (!inputsPanel && params["nodeId"] !== nodeId)) return;
+        const id = params["sectionId"], collapsed = params["collapsed"];
+        if (typeof id !== "string") return;
+        sections ??= { ...stored?.sections };
+        if (collapsed === null) delete sections[id];
+        else if (typeof collapsed === "boolean") sections[id] = { collapsed };
+      });
+      return sections ? { ...stored, sections } : stored ?? {};
     }
     let openCanvasContextMenu: (hit: Hit, worldX: number, worldY: number, screenX: number, screenY: number) => void;
     controller = editorPictureHeights = new InteractionController(
