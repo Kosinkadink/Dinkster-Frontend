@@ -120,7 +120,12 @@ export class WorkflowThreadServer {
   private pickNextTask(maxPriority?: number): QueuedTask | undefined {
     let best: QueuedTask | undefined
     for (const task of this.tasks.values()) {
-      if (task.waitingForReads) continue
+      if (task.waitingForReads) {
+        // A background compile cannot yield when the displayed scene's answers
+        // arrive. Keep the worker free for that retry or another visible pane.
+        if (maxPriority === undefined && task.priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) return undefined
+        continue
+      }
       if (maxPriority !== undefined && task.priority > maxPriority) continue
       if (
         best === undefined ||
@@ -167,6 +172,7 @@ export class WorkflowThreadServer {
     if (task === undefined) return
     this.tasks.delete(id)
     if (this.slotTaskIds.get(task.slot) === id) this.slotTaskIds.delete(task.slot)
+    if (task.waitingForReads && task.priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) this.scheduleDrain()
   }
 
   private executeWithReads<Result>(
