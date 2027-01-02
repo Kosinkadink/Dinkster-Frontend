@@ -30,6 +30,7 @@ import { bindRowProblem, placeRow, rowPlacement, visibleCanvas } from './row-pla
 import { chooseRowRepresentation, type WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { widgetCommitError } from '../widget-commit.js'
 import { useAppMessage } from '../locale.js'
+import { editorColorImage } from './color-image-source.js'
 
 /** Where Alt+Down and Alt+Up move the keyboard, in order. */
 type Stop = CanvasColorControl | 'saved' | 'default' | 'text'
@@ -44,6 +45,7 @@ type Stop = CanvasColorControl | 'saved' | 'default' | 'text'
  */
 export const InRowColorImplementation: Component<WidgetEditorImplementationProps> = (props) => {
   const host = props.editor
+  const imageSource = editorColorImage(host)
   const ed = host.ed
   const spec = ed.spec!
   const inRow = ed.inRow!
@@ -156,6 +158,8 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
     'square', 'hue',
     ...(withOpacity ? ['opacity' as const] : []),
     ...(swatches.length > 0 ? ['swatches' as const] : []),
+    'sample',
+    ...(imageSource() ? ['image' as const] : []),
     ...(showsSaved() && !placement().sideHidden ? ['saved' as const] : []),
     ...(defaultCode === undefined || placement().sideHidden ? [] : ['default' as const]),
     'text',
@@ -183,6 +187,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
     }
     if (event.key === 'Enter' && event.target instanceof Element && event.target.closest('.dinkster-canvas-side-representation') !== null) return
     const at = stopOf(event.target) ?? 'text'
+    if (event.key === 'Enter' && (at === 'sample' || at === 'image')) return
     if (event.altKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault()
       const order = stops()
@@ -282,6 +287,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
       onCleanup(() => observer.disconnect())
     }}>
       <CanvasColorPicker
+        imageSource={imageSource()}
         point={point()}
         opacity={withOpacity}
         hex={hsvToHex}

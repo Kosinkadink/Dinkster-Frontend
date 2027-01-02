@@ -222,7 +222,7 @@ export function ProductColorInput(
               onPick={pick}
               disabled={local.disabled === true}
               onKeyDown={(event, control) => {
-                if (event.key === 'Tab' && !event.shiftKey && control === 'hue')
+                if (event.key === 'Tab' && !event.shiftKey && control === 'sample')
                   close(true)
               }}
               controls={(controls) => {

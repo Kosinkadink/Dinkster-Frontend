@@ -102,6 +102,13 @@ export interface ProductStrings {
   readonly colorHue: string
   readonly colorOpacity: string
   readonly colorSwatches: string
+  readonly colorPickScreen: string
+  readonly colorPickCanvas: string
+  readonly colorPickImage: string
+  readonly colorCanvasHint: string
+  readonly colorCanvasMiss: string
+  readonly colorImageHint: string
+  readonly colorImageUnavailable: string
   readonly colorDefaultSwatch: string
   readonly numberDecrease: string
   readonly numberIncrease: string

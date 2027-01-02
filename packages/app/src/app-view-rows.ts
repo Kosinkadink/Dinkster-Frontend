@@ -266,7 +266,7 @@ export interface PreviewRuntimeMapping {
   readonly all: (nodeId: string) => readonly string[]
 }
 
-function pathsToDefinition(doc: WorkflowDocument, targetGraphId: string): readonly (readonly string[])[] {
+export function pathsToDefinition(doc: WorkflowDocument, targetGraphId: string): readonly (readonly string[])[] {
   const paths: string[][] = []
   const visit = (graphId: string, path: readonly string[], ancestors: ReadonlySet<string>): void => {
     if (graphId === targetGraphId) paths.push([...path])

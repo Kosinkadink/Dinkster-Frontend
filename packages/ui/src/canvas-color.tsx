@@ -19,6 +19,8 @@ import {
   type CanvasSideSize,
 } from './canvas-field.js'
 import { formatProductString, useProductStrings } from './strings.js'
+import { parseColorText, pickedColor } from '@dinkster/widgets'
+import { ColorSampler, type ColorImageSource } from './color-sampler.js'
 
 /** A color with opacity: a `#rrggbbaa` code short of fully opaque. */
 const hasOpacity = (code: string): boolean =>
@@ -112,7 +114,7 @@ export interface CanvasColorPoint {
 }
 
 /** The picker's controls the keyboard can reach, in Alt+Down order. */
-export type CanvasColorControl = 'square' | 'hue' | 'opacity' | 'swatches'
+export type CanvasColorControl = 'square' | 'hue' | 'opacity' | 'swatches' | 'sample' | 'image'
 
 /** A ring's outer radius, its one-pixel contrast rim included. */
 const RING = 6
@@ -194,6 +196,7 @@ function useSize(): [
  */
 export function CanvasColorPicker(props: {
   point: CanvasColorPoint
+  imageSource?: ColorImageSource | undefined
   /** The field has opacity, so the picker shows its strip. */
   opacity: boolean
   /** The color at a hue, saturation and value, as a code: the picker draws with the field's own color math. */
@@ -440,6 +443,12 @@ export function CanvasColorPicker(props: {
           </For>
         </div>
       </Show>
+      <ColorSampler disabled={props.disabled} imageSource={props.imageSource}
+        register={(name, element) => {
+          register(name)(element)
+          element.addEventListener('keydown', event => props.onKeyDown?.(event, name))
+        }}
+        onSample={rgb => props.onPick?.(pickedColor({ ...parseColorText(rgb)!, a: props.point.a }, props.point.h))} />
     </div>
   )
 }

@@ -3,6 +3,7 @@ export * from "./panel-navigation.js";
 export * from "./byte-size.js";
 export * from "./media-clock.js";
 export * from "./color-input.js";
+export * from "./color-sampler.js";
 export * from "./clipboard.js";
 export * from "./account.js";
 export * from "./canvas-color.js";
