@@ -1156,6 +1156,7 @@ export type VideoNodePreview = NodePreview & {
   /** Resolve only while a player is mounted; distant canvas nodes need just their poster. */
   readonly videoSource?: {
     readonly deferred?: boolean
+    readonly originalUrl?: string
     readonly edited?: boolean
     readonly local?: { window: LocalVideoWindow; original: NonNullable<VideoNodePreview['videoSource']> }
     windows?(signal: AbortSignal, duration: number, switchTo: (src: string) => void, failed: () => void): ReturnType<typeof videoWindows>
@@ -1186,6 +1187,7 @@ export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike, 
     ...(mime !== 'image/gif' && typeof MediaSource !== 'undefined' && {
       windows: (signal, duration, switchTo, failed) => videoWindows(url, fetchFn, lifetime(signal), duration, switchTo, failed),
     }),
+    ...(mime !== 'image/gif' && { originalUrl: url }),
     load: mime === 'image/gif' ? playback : (signal, _, __, smallPreview = false) => resolveVideoSource(url, mime, { fetchFn, signal: lifetime(signal), smallPreview }),
     fallback: playback,
     poster: async (signal) => (await fetchMediaBlob(assetRenditionUrl(url, 'thumbnail'), { fetchFn, signal: lifetime(signal) })).blob,

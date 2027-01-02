@@ -942,7 +942,9 @@ export function VideoPreview(props: {
   // A fallback or bounded stream may be smaller than the media it represents.
   createEffect(() => {
     const known = inspection()
-    const size = mediaDimensions(known) ?? (!known && !playbackSource() && src() === props.media.src ? mediaDimensions(rendered()) : undefined)
+    const file = (props.media as VideoNodePreview).videoSource
+    const direct = playbackSource() ? file?.originalUrl : props.media.src
+    const size = mediaDimensions(known) ?? (direct && src() === direct ? mediaDimensions(rendered()) : undefined)
     if (size) props.onDimensions?.(size)
     props.onFacts?.([
       size === undefined ? undefined : formatMediaDimensions(size.width, size.height),

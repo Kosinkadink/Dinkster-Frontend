@@ -1651,6 +1651,7 @@ describe('ASSET widget modal integration', () => {
     Object.defineProperties(video, { videoWidth: { value: 96 }, videoHeight: { value: 64 } })
     video.currentTime = 0
     video.dispatchEvent(new Event('loadedmetadata'))
+    expect(root.querySelector('[data-testid="asset-picked-fact"]')?.textContent).toContain('317')
     expect(video.currentTime).toBeCloseTo(0.7)
     root.querySelector<HTMLButtonElement>('[aria-label="Play video"]')!.click()
     expect(video.currentTime).toBeCloseTo(0.7)
