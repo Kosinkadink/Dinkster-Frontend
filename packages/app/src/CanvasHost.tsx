@@ -4,7 +4,7 @@ import { productGeometry } from '@dinkster/ui'
 import { buildGraphConnectivity, currentViewMenuItem, type MenuContext, type NodeViewState } from "@dinkster/core"
 import { planPresetInsertion, repeatPinChoices } from "@dinkster/core"
 import { ModelProfileSuggestions } from "./ModelProfileSuggestions.js"
-import { applyNodePreset, presetMenu } from "./node-presets.js"
+import { applyNodePreset, compactPresetEditor, presetMenu } from "./node-presets.js"
 import { editorUnfoldedByDefault, memberSpans, previewFoldedOf, type WireStyle } from "@dinkster/canvas"
 import { assetRenditionUrl, classifyLibraryChange, fetchMediaBlob, type BlueprintFailure, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PresenceChannel, type PresenceLinkDrag } from "@dinkster/client"
 import { sceneNodeTarget, sceneValueTarget, slotSpecialization, buildScene, groupItemGeometry, GROUP_HEADER_HEIGHT, boundarySceneId, CanvasRenderer, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, createRegistryPainter, widgetValueText, defaultTokens, presentedType, sceneEndId, netNameRect, hitTest, hoveredNodeAt, InteractionController, commandForScene, linkDropDestination, placementDestination, frameInsertionGrowthCommands, frameShellInsertionCommand, boundaryFieldNode, nodesInGroup, partialExecutionButtons, splitPreviewRect, previewCaptionParts, toolboxButton, toolboxSeparator, updateSceneNodePositions, retainFrameSceneInput, memberAt, memberRemovalAt, rowSideEdges, IN_NODE_EDITORS, type Hit, type GhostLink, type PlacementGhost, type LinkDoubleClickContext, type LinkDropContext, type WireDropPin, type CompanionMap, type EditorSummaryMap, type PresenceActor, type StoredValueRow, type LayoutRow, type ReplacementSocket, type Scene, type SceneLinkEnd, type SceneNode, type ScopeHighlight, type ToolboxRow, type WheelNavigationMode, type WidgetMeasure, type NodePreview, type NodeValueContent, type OccurrenceMutationPlanner, type ButtonPaint, type ButtonPaintMap, type NodeBadge, BUTTON_CANCEL_ZONE, outputRowKey, problemBoxPlacement } from "@dinkster/canvas"
@@ -2446,7 +2446,7 @@ export function CanvasHost(props: {
     return result.plan === undefined ? undefined : {
       id, type: result.plan.to, values: result.plan.values,
       ...(result.plan.dynamic === undefined ? {} : { dynamic: result.plan.dynamic }),
-      title: entry.name,
+      ...(compactPresetEditor(entry.schema, rule.from) ? {} : { title: entry.name }),
     };
   };
   const paletteEntries = (): PaletteEntry[] => {
@@ -7708,6 +7708,7 @@ export function CanvasHost(props: {
           : { id: `first-files:${graphId}:${expectedId}` };
       const placement = workflowPlacement(tab.store.doc, entry);
       if (!placement) return;
+      const foldedEditor = compactPresetEditor(schema, entry.preset?.from);
       const addInvocation = {
         command: "node.add",
         params: {
@@ -7717,7 +7718,7 @@ export function CanvasHost(props: {
             ...Object.keys(startValues ?? {}),
             ...Object.keys(presetRule?.cases[preset?.plan?.caseIndex ?? 0]?.inputs ?? {}),
           ] } : {}),
-          ...(entry.preset === undefined ? {} : { title: entry.name }),
+          ...(entry.preset === undefined || foldedEditor ? {} : { title: entry.name }),
           ...(virtualKind !== undefined ? { virtual: true } : {}),
           position,
           values,
@@ -7753,7 +7754,7 @@ export function CanvasHost(props: {
         renderer.setPlacementWire(placedId, wire, ghost);
       try {
         const insertion: CommandInvocation =
-          placement.imports.length === 0 && connect.length === 0
+          placement.imports.length === 0 && connect.length === 0 && !foldedEditor
             ? addInvocation
             : {
                 command: "batch",
@@ -7761,6 +7762,9 @@ export function CanvasHost(props: {
                   invocations: [
                     ...placement.imports,
                     addInvocation, ...connect,
+                    ...(foldedEditor ? [{ command: "view.setEditorUnfolded",
+                      params: { graphId, nodeId: expectedId, valueKey: foldedEditor, unfolded: false },
+                    }] : []),
                   ],
                 } as unknown as Json,
               };

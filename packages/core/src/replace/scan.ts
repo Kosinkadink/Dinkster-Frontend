@@ -42,6 +42,7 @@ import {
 } from '../schema/elaborate.js'
 import {
   inputsOf,
+  isDeprecated,
   outputsOf,
   scopeRowsOf,
   type BodyRow,
@@ -239,7 +240,8 @@ function nodeMatchesCurrentSchema(
 
 /**
  * True when `document` holds at least one node whose type is in `sources` and
- * is not already conforming to the current installed, non-deprecated schema.
+ * needs its rules checked. Hidden compatibility nodes may still have a
+ * valid installed signature even though the pack supplies a successor.
  */
 export function documentNeedsReplacementRules(
   document: WorkflowDocument,
@@ -273,7 +275,7 @@ export function documentNeedsReplacementRules(
         }
         continue
       }
-      if (schema === undefined || schema.deprecated !== undefined || schema.signature === undefined) return true
+      if (schema === undefined || isDeprecated(schema) || schema.searchVisibility === 'hidden' || schema.signature === undefined) return true
       const migrated = node.ext?.[REPLACEMENT_SIGNATURE_EXT_KEY]
       const environmentSignature = document.environment?.nodes[node.type]?.signature
       const signature =

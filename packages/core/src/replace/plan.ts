@@ -2211,6 +2211,16 @@ function planReplacementForCase(
       ? state.node.controllers?.[sourceInput]
       : undefined;
     if (raw === undefined) {
+      // An omitted automatic value follows the source. Seeding the target's
+      // widget default can pin a different value, e.g. zero instead of width.
+      if (
+        mapping.kind === "copy" && spec?.automatic && sourceElaboration &&
+        elabInputsOf(sourceElaboration).some(input =>
+          valueKeyOf(input) === sourceInput && input.spec.automatic !== undefined)
+      ) {
+        const targetValues = address.localId === undefined ? values : helperValues.get(address.localId)!;
+        delete targetValues[targetValueKey(address)];
+      }
       if (ctrl !== undefined) {
         const targetControllers =
           address.localId === undefined
