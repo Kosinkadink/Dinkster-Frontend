@@ -2341,6 +2341,20 @@ describe('registerSchemaRules', () => {
 })
 
 describe('scanReplacements', () => {
+  it('keeps a saved shared choice while its section is disabled, without inventing one', () => {
+    const target = schemaOf('New', [{ kind: 'choice', id: 'section', required: true, default: 'on',
+      shared: [{ kind: 'choice', id: 'fit', required: true, shared: [], options: [{ key: 'small', rows: [] }, { key: 'large', rows: [] }] }],
+      options: [{ key: 'off', rows: [] }, { key: 'on', rows: [{ kind: 'use', id: 'fit' }] }],
+    }])
+    const dynamic = { section: { selected: 'off' }, 'section.fit': { selected: 'large' } }
+    const saved = doc({ g0: graph({ id: 'g0', nodes: { old: node('old', 'Old', {}, { dynamic }) } }) })
+    const replace = (fit: string) => planReplacement(saved, 'g0', 'old', { from: 'Old', cases: [{
+      to: 'New', slotVariants: { section: 'off', 'section.fit': fit },
+    }] }, type => type === 'New' ? target : undefined)
+    expect(replace('large').plan?.dynamic).toEqual(dynamic)
+    expect(replace('small').plan).toBeUndefined()
+  })
+
   it('distinguishes omitted automatic dimensions from an explicit zero on replacement', () => {
     const side = (id: string) => widgetInput(id, 0, { automatic: { formula: '320' } })
     const catalog = new Map(['Old', 'New'].map(type => [type, schemaOf(type, [side('width'), side('height')])]))

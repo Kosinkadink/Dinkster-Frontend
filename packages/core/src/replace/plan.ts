@@ -848,6 +848,12 @@ export const declaredChoiceAt = (
             ),
           );
         if (found !== undefined) return found;
+        // A shared choice can be saved while the selected option omits it.
+        // Keep it available for validating a copy, without activating its pins.
+        const dormant = scopeRowsOf(row.shared).find(
+          (item) => item.kind === "choice" && `${construct}.${item.id}` === path,
+        );
+        if (dormant?.kind === "choice") return dormant;
       } else if (row.kind === "typeChoice") {
         if (construct === path && row.variants !== undefined) return row;
         if (!path.startsWith(`${construct}.`)) continue;
@@ -2005,6 +2011,14 @@ function planReplacementForCase(
     }
     for (const choice of grouped) {
       if (!activeChoices.has(choice.address.port)) {
+        const path = choice.address.port;
+        const declared = choiceAt(localId, path, targetDynamic);
+        if (
+          localId === undefined &&
+          node.dynamic?.[path]?.selected === choice.choice &&
+          declared?.kind === "choice" && !declared.leader &&
+          declared.options.some((option) => option.key === choice.choice)
+        ) continue;
         errors.push(
           diag(
             "error",

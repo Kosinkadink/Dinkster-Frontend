@@ -430,9 +430,11 @@ describe('dropped file loader', () => {
       body: [{ ...schema.body[0]!, id: 'audio', widget: { widgetType: 'ASSET', kind: 'media/audio', options: { accept: ['audio/*', 'video/*'] } } }],
     } as NodeSchema
     const video = {
-      ...schema, type: 'dinkster.video.load_video', displayName: 'Load Video',
+      ...schema, type: 'dinkster.video.load_video_preview', displayName: 'Load Video',
       body: [{ ...schema.body[0]!, id: 'file', widget: { widgetType: 'ASSET', kind: 'media/video', options: { accept: ['video/*'] } } }],
     } as NodeSchema
-    expect(dropLoader([audio, video], 'video/mp4', 'clip.mp4')).toMatchObject({ schema: { type: 'dinkster.video.load_video' }, input: { id: 'file' } })
+    const hidden = { ...video, type: 'pack.hidden_loader', searchVisibility: 'hidden' as const }
+    expect(dropLoader([audio, hidden, video], 'video/mp4', 'clip.mp4')).toMatchObject({ schema: { type: video.type }, input: { id: 'file' } })
+    expect(dropLoader([hidden], 'video/mp4', 'clip.mp4')).toBeUndefined()
   })
 })
