@@ -222,7 +222,7 @@ it.each(["projects", "installations"] as const)(
         expect(document.body.textContent).toContain("Feature branch"),
       );
       if (page === "projects") {
-        button("Remember here")!.click();
+        button("Change saved installation")!.click();
         await vi.waitFor(() =>
           expect(document.body.textContent).toContain("Nightly"),
         );
