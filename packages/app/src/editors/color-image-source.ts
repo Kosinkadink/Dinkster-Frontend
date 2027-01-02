@@ -2,7 +2,6 @@ import { buildGraphConnectivity, elaborateInterface, elabInputsOf, type Occurren
 import type { ColorImageSource } from '@dinkster/ui'
 import { createSignal, onCleanup, onMount } from 'solid-js'
 import type { AppState, Tab } from '../app-state.js'
-import { editorInputSource } from '../in-node-editor-source.js'
 import { decodeRgbImage } from '../rgb-image.js'
 import type { WidgetEditorProps } from '../WidgetEditorController.js'
 
@@ -21,12 +20,11 @@ export function createColorImageSource(app: AppState, tab: Tab, at: OccurrencePl
     if (inputs.length !== 1) return
     const inputId = inputs[0]!.address.port
     const request = new AbortController()
-    const source = editorInputSource(app, tab, { ...at, inputId }, request.signal, () => app.compileTab(tab, artifact.scope))
-    if (source?.kind !== 'producer') return
-    const { query, values } = source
     const principal = app.backendForTab(tab).connection.principalGeneration
     const generation = principal.get()
-    const current = () => app.activeTab() === tab && source.current() && principal.get() === generation
+    let producerCurrent: (() => boolean) | undefined
+    const current = () => !request.signal.aborted && app.activeTab() === tab && principal.get() === generation &&
+      app.executionForTab(tab)?.artifact === artifact && (producerCurrent?.() ?? true)
     const invalidate = () => {
       if (!current()) { request.abort(); setImage(undefined) }
     }
@@ -36,7 +34,14 @@ export function createColorImageSource(app: AppState, tab: Tab, at: OccurrencePl
     onCleanup(app.overlayPins.subscribe(invalidate))
     onCleanup(app.activeTabId.subscribe(invalidate))
     onCleanup(principal.subscribe(invalidate))
-    void values.peek(query, { signal: request.signal }).then(peek => {
+    // The input resolver imports AppState, which registers the editors during startup.
+    void import('../in-node-editor-source.js').then(async ({ editorInputSource }) => {
+      if (!current() || tab.store.doc.graphs[at.graphId] !== graph) return
+      const source = editorInputSource(app, tab, { ...at, inputId }, request.signal, () => app.compileTab(tab, artifact.scope))
+      if (source?.kind !== 'producer') return
+      producerCurrent = source.current
+      const { query, values } = source
+      const peek = await values.peek(query, { signal: request.signal })
       if (!current() || !peek.available || peek.descriptor.typeId !== 'IMAGE') return
       const info = peek.renditions.find(item => item.kind === 'png' && item.mime === 'image/png')
       if (!info) return

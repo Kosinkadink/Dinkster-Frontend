@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { admitUpload, buildDinksterRegistry, DinksterConnection, RequestFailure, uploadAdmission, type UploadLimits } from '@dinkster/client'
 import { asConnectionId, createSignal as createCoreSignal, DINKSTER_SCHEMA_WIRE_VERSION, setLocale, type NodeSchema, type Signal } from '@dinkster/core'
 import type { AppState, Tab } from '../src/app-state.js'
+import { AppProductStringsProvider } from '../src/product-strings.js'
 import { focusOnArrival, ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
 import { createAssetFieldImports } from '../src/asset-field-imports.js'
@@ -161,11 +162,12 @@ function mountWidget(ed: WidgetEditorState) {
       },
     }),
     dispatchEditTo: dispatchTo,
+    executionForTab: () => undefined,
     widgetRegistry: { kind: () => undefined },
     widgetRegistryForTab: () => app.widgetRegistry,
   } as unknown as AppState
   const unmount = render(() => (
-    <Show when={open()}>
+    <AppProductStringsProvider><Show when={open()}>
       <WidgetEditor
         app={app}
         ed={ed}
@@ -173,7 +175,7 @@ function mountWidget(ed: WidgetEditorState) {
         bindClickAway={(handler) => { clickAway = handler }}
         onClose={() => { close(); setOpen(false) }}
       />
-    </Show>
+    </Show></AppProductStringsProvider>
   ), root)
   return { root, close, dispatchTo, queue, setViewport, clickAway: () => clickAway?.(), unmount }
 }
@@ -2045,6 +2047,22 @@ describe('registered interactive widget expanded-editor integration', () => {
         value: 'hello brave world',
       },
     })
+  })
+
+  it('picks RGB into the expanded COLOR draft without replacing its opacity', async () => {
+    vi.stubGlobal('isSecureContext', true)
+    vi.stubGlobal('EyeDropper', class { async open() { return { sRGBHex: '#db7831' } } })
+    const mounted = mountWidget(widgetState('COLOR', { alpha: true }, '#12345689'))
+    try {
+      const pick = Array.from(mounted.root.querySelectorAll('button')).find(button => button.textContent === 'Pick from screen')!
+      pick.click()
+      await Promise.resolve()
+      expect(mounted.root.querySelector<HTMLInputElement>('[data-testid="color-text"]')!.value).toBe('#db783189')
+      expect(mounted.dispatchTo).not.toHaveBeenCalled()
+    } finally {
+      mounted.unmount()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('moves focus from the COLOR field to Cancel and discards the draft on click', async () => {
