@@ -2417,8 +2417,18 @@ export class InteractionController {
       ) : undefined
       // A pending edit can refresh the scene during the next grip drag.
       const edge = g.kind === 'text-box-lines' ? hitTest(scene, g.startWX, g.startWY, this.hitOptions()) : undefined
-      // A previous step can arrive between press and release. Never reuse the old row.
-      let stepper = false
+      // A previous fold or step can arrive between press and release. Never reuse the old row.
+      let refreshedPress = false
+      if (g.kind === 'section' && !g.moved && !crossGraph) {
+        const point = renderer.toWorld(this.downX, this.downY)
+        const hit = hitTest(scene, point.x, point.y, this.hitOptions())
+        if (hit.kind === 'section' && hit.node.id === g.hit.node.id && hit.node.node.type === g.hit.node.node.type &&
+            hit.bnode?.side === g.hit.bnode?.side && hit.row.sectionId === g.hit.row.sectionId &&
+            !this.sectionMarkContains(g.hit, point.x, point.y) && !this.sectionMarkContains(hit, point.x, point.y)) {
+          this.gesture = { ...g, hit }
+          refreshedPress = true
+        }
+      }
       if (g.kind === 'widget' && !g.moved && !g.pin && !crossGraph) {
         const direction = this.stepDirection(g.hit)
         if (direction !== 0) {
@@ -2430,12 +2440,12 @@ export class InteractionController {
               hit.row.familyOwner?.nodeId === g.hit.row.familyOwner?.nodeId &&
               hit.row.familyOwner?.valueKey === g.hit.row.familyOwner?.valueKey && this.stepDirection(hit) === direction) {
             this.gesture = { ...g, hit }
-            stepper = true
+            refreshedPress = true
           }
         }
       }
       const idResolved =
-        stepper ||
+        refreshedPress ||
         choiceRow !== undefined ||
         (g.kind === 'text-box-lines' && edge?.kind === 'text-box-edge' &&
           edge.node.id === g.nodeId && edge.row.valueKey === g.valueKey &&

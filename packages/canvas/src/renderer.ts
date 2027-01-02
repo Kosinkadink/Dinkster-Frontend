@@ -1593,14 +1593,14 @@ export class CanvasRenderer {
         this.invalidate()
         return
       }
-      if (transient.has(key)) {
-        continue
-      } else {
-        for (const state of [previous, overlay]) {
-          const value = state[key]
-          if (typeof value === 'string') nodes.add(value)
-          else if (value && 'nodeId' in value) nodes.add(value.nodeId)
-        }
+      if (transient.has(key)) continue
+      for (const value of [before, after]) {
+        const id = typeof value === 'string' ? value : value && 'nodeId' in value ? value.nodeId : undefined
+        if (id === undefined) continue
+        // Box hover paints inside the node without changing any attached wire.
+        const boxNode = key === 'hoveredBox' && this.scene.nodes.find(n => n.id === id)
+        if (boxNode) this.invalidateGraphBounds(this.staticNodePaintBounds(boxNode))
+        else nodes.add(id)
       }
     }
     this.invalidateNodeTiles(nodes)
@@ -3601,7 +3601,10 @@ export class CanvasRenderer {
     this.animateRunningNodes = animateNodes && !this.reducedMotion
     const tileGraph = !this.regionPaint && typeof OffscreenCanvas !== 'undefined' &&
       !animateCarry && !animateNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size
-    const retainGraph = tileGraph && !dynamicFrameActive &&
+    // Avoid rebuilding tiles twice along attached wires. Isolated folds can reuse neighboring tiles.
+    const wiredFold = this.folds.size > 0 && !this.overlay.dragOffsets && this.scene.links.some(link =>
+      this.folds.has(sceneEndId(link.from)) || this.folds.has(sceneEndId(link.to)))
+    const retainGraph = tileGraph && !dynamicFrameActive && !wiredFold &&
       typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function'
     // The core grid is one pattern fill and can compose behind graph pixels.
     // Pack layers retain their source-over draw order on the direct path.
