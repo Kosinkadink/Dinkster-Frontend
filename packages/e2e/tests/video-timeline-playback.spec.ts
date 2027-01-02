@@ -1,6 +1,30 @@
 import { readFileSync } from 'node:fs'
 import { expect, test, waitForProductFonts } from '../visual.js'
 
+test('timeline sliders reach exact fractional boundaries instead of rounding away the final frame', async ({ page }) => {
+  await page.goto('/')
+  const main = await (await page.request.get('/src/main.tsx')).text()
+  const renderPath = main.match(/from "([^"]*solid-js_web[^"]*)"/)?.[1]
+  const controls = await (await page.request.get('/src/VideoControls.tsx')).text()
+  const uiPath = controls.match(/from "([^"]*\/ui\/src\/index\.ts[^"]*)"/)?.[1]
+  expect(uiPath).toBeDefined()
+  await page.evaluate(async ({ renderPath, uiPath }) => {
+    const { render } = await import(renderPath)
+    const { ProductSlider } = await import(uiPath)
+    const host = document.createElement('section')
+    host.id = 'fractional-slider'; document.body.prepend(host)
+    render(() => ProductSlider({ value: 0, min: 0, max: 79 / 30, step: .01, ariaLabel: 'Fractional timeline',
+      onInput(value: number) { host.dataset.position = String(value) } }), host)
+  }, { renderPath: new URL(renderPath!, page.url()).href, uiPath: new URL(uiPath!, page.url()).href })
+  const slider = page.getByRole('slider', { name: 'Fractional timeline' })
+  await slider.press('End')
+  await expect(slider).toHaveAttribute('aria-valuenow', String(79 / 30))
+  await expect(page.locator('#fractional-slider')).toHaveAttribute('data-position', String(79 / 30))
+  await slider.press('Home')
+  await expect(slider).toHaveAttribute('aria-valuenow', '0')
+  await expect(page.locator('#fractional-slider')).toHaveAttribute('data-position', '0')
+})
+
 test('shared video buttons stay fixed through playback and time and frame digit changes', async ({ page }) => {
   await page.route('**/api/**', route => route.fulfill({ status: 404 }))
   await page.route('**/supervisor/status', route => route.fulfill({ status: 404 }))
@@ -187,4 +211,104 @@ test('timeline seeks retain play or pause intent through dragging and delayed vi
       await advancing()
     }
   }
+})
+
+test('retained video windows seek and reopen on the full clock without rewinding a final picture', async ({ page }, info) => {
+  await page.route('**/api/**', route => route.fulfill({ status: 404 }))
+  await page.route('**/supervisor/status', route => route.fulfill({ status: 404 }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.goto('/')
+  const main = await (await page.request.get('/src/main.tsx')).text()
+  const renderModule = main.match(/from "([^"]*solid-js_web[^"]*)"/)?.[1]
+  const clips = Object.fromEntries([0, 110, 120].map(start => [start,
+    readFileSync(new URL(`../fixtures/media-overlay/window-${start}.mp4`, import.meta.url)).toString('base64'),
+  ]))
+  await page.addStyleTag({ content: '#window-proof { position:fixed;inset:40px;z-index:1000;width:640px;height:460px }' })
+  await page.evaluate(async ({ renderModule, clips }) => {
+    const { render } = await import(renderModule)
+    const playerModule = '/src/VideoPreview.tsx'
+    const stringsModule = '/src/product-strings.tsx'
+    const { VideoPreview } = await import(playerModule)
+    const { AppProductStringsProvider } = await import(stringsModule)
+    const host = document.createElement('section')
+    host.id = 'window-proof'; host.className = 'dinkster-root'; document.body.append(host)
+    const playback = {}
+    let firstRead = true
+    const media = { kind: 'video', mime: 'video/mp4', videoInspection: {
+      index: 0, count: 1, duration: 121, fps: 1, frameCount: 121, frameCountKind: 'exact', canSelectFrame: false,
+    }, videoSource: { deferred: true,
+      async window(signal: AbortSignal, time: number) {
+        if (firstRead) {
+          firstRead = false
+          await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+          signal.throwIfAborted()
+        }
+        const start = time >= 120 ? 120 : time >= 110 ? 110 : 0
+        const clip = clips[start]
+        if (!clip) throw new Error(`Missing window fixture at ${start}`)
+        const bytes = Uint8Array.from(atob(clip), c => c.charCodeAt(0))
+        const src = URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' }))
+        const dispose = () => URL.revokeObjectURL(src)
+        signal.addEventListener('abort', dispose, { once: true })
+        return { src, mime: 'video/mp4', start, nativeSeek: true, dispose }
+      },
+    } }
+    let dispose: (() => void) | undefined
+    const mount = () => {
+      dispose?.()
+      dispose = render(() => AppProductStringsProvider({ get children() { return VideoPreview({ media, playback,
+        preferences: { autoplay: false, muted: true, loop: false } }) } }), host)
+    }
+    host.addEventListener('reopen', mount)
+    mount()
+  }, { renderModule: new URL(renderModule!, page.url()).href, clips })
+  const host = page.locator('#window-proof')
+  const slider = host.getByRole('slider', { name: 'Video position' })
+  const video = host.locator('video')
+  const play = host.getByRole('button', { name: 'Play video', exact: true })
+  const pause = host.getByRole('button', { name: 'Pause video', exact: true })
+  const seek = async (time: number) => {
+    const rail = (await slider.locator('.product-slider-rail').boundingBox())!
+    await page.mouse.click(rail.x + rail.width * time / 121, rail.y + rail.height / 2)
+  }
+  await host.hover()
+  await play.click()
+  await expect(pause).toBeVisible()
+  await pause.click()
+  await seek(120.5)
+  await expect(video).toHaveJSProperty('readyState', 4)
+  await expect.poll(() => video.evaluate(v => (v as HTMLVideoElement).currentTime)).toBeCloseTo(0.5, 1)
+  await host.dispatchEvent('reopen')
+  await expect.poll(() => video.evaluate(v => (v as HTMLVideoElement).currentTime)).toBeCloseTo(0.5, 1)
+  await expect(play).toBeVisible()
+  await host.screenshot({ path: info.outputPath('window-paused-reopen.png') })
+  await page.clock.install({ time: new Date('2027-01-02T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2027-01-02T00:00:01Z'))
+  const plays: number[] = []
+  await page.exposeFunction('windowPlay', (time: number) => plays.push(time))
+  await video.evaluate(v => v.addEventListener('play', () => {
+    void (window as unknown as { windowPlay(time: number): Promise<void> }).windowPlay((v as HTMLVideoElement).currentTime)
+  }))
+  await play.click()
+  await page.clock.runFor(150)
+  await expect.poll(async () => Number(await slider.getAttribute('aria-valuenow'))).toBeGreaterThan(120.55)
+  await pause.click()
+  const paused = Number(await slider.getAttribute('aria-valuenow'))
+  expect(paused).toBeLessThan(121)
+  await host.dispatchEvent('reopen')
+  await expect.poll(async () => Number(await slider.getAttribute('aria-valuenow'))).toBeCloseTo(paused, 2)
+  await play.click()
+  await page.clock.runFor(1000)
+  await expect.poll(() => slider.getAttribute('aria-valuenow')).toBe('121')
+  await expect(play).toBeVisible()
+  expect(plays.every(time => time >= 0.45)).toBe(true)
+  await page.clock.resume()
+  await seek(119.5)
+  await expect.poll(() => video.evaluate(v => (v as HTMLVideoElement).currentTime)).toBeCloseTo(9.5, 1)
+  await play.click()
+  await expect.poll(() => slider.getAttribute('aria-valuenow')).toBe('121')
+  await expect(play).toBeVisible()
+  await play.click()
+  await expect.poll(async () => Number(await slider.getAttribute('aria-valuenow'))).toBeLessThan(2)
+  await pause.click()
 })

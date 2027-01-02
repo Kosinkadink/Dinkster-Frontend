@@ -30,6 +30,63 @@ const OK_SCALAR = {
   renditions: [],
 }
 
+it('bounds edited video windows to their exact result and rejects obsolete or unauthorized bytes', async () => {
+  const reads: URL[] = []
+  let fingerprint = 'edited-video'
+  let responseFingerprint = fingerprint
+  let status = 200
+  let oversized = false
+  let cancelled = false
+  let stream: ReadableStream<Uint8Array> | undefined
+  const client = new DinksterValuesClient({ baseUrl: 'http://owner', clientId: 'owner-client', fetchFn: async input => {
+    const url = new URL(input)
+    reads.push(url)
+    if (!url.searchParams.has('rendition')) return jsonResponse(200, {
+      available: true, descriptor: { typeId: 'VIDEO', fingerprint, meta: {} }, renditions: [],
+    })
+    if (status !== 200) return jsonResponse(status, { available: false, reason: 'capability-required', message: 'Access revoked' })
+    return new Response(stream ?? (oversized ? new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array(32 * 1024 * 1024)); controller.enqueue(new Uint8Array(1)) },
+      cancel() { cancelled = true },
+    }) : new Uint8Array([1, 2, 3])), { headers: { 'Content-Type': 'video/mp4',
+      'X-Dinkster-Fingerprint': responseFingerprint, 'X-Dinkster-Type-Id': 'VIDEO', 'X-Dinkster-Rendition': 'preview-window',
+      'X-Dinkster-Frame-Time': '121.2' } })
+  } })
+  const query = { ...Q, element: [2, 1] }
+  const peek = await client.peek(query)
+  if (!peek.available) throw new Error(peek.error)
+  const window = { startMs: 121_250, durationMs: 8750 }
+  expect(await client.playbackWindow(query, peek.descriptor, window)).toMatchObject({ available: true,
+    fingerprint: 'edited-video', typeId: 'VIDEO', kind: 'preview-window', frameTime: 121.2, bytes: new Uint8Array([1, 2, 3]).buffer })
+  expect(Object.fromEntries(reads.at(-1)!.searchParams)).toEqual({ clientId: 'owner-client', jobId: 'job-1',
+    nodeId: 'n0', outputId: 'image', element: '2,1', rendition: 'preview-window/pts-v1', fingerprint: 'edited-video',
+    start_ms: '121250', duration_ms: '8750' })
+  const count = reads.length
+  for (const bad of [{ startMs: -1, durationMs: 1 }, { startMs: 0.5, durationMs: 1 },
+    { startMs: 0, durationMs: 0 }, { startMs: 0, durationMs: 120_001 }]) {
+    expect(await client.playbackWindow(query, peek.descriptor, bad)).toMatchObject({ available: false, reason: 'invalid-rendition' })
+  }
+  expect(await client.playbackWindow(Q, peek.descriptor, window)).toMatchObject({ available: false, reason: 'stale-value' })
+  expect(reads).toHaveLength(count)
+  responseFingerprint = 'another-video'
+  expect(await client.playbackWindow(query, peek.descriptor, window)).toMatchObject({ available: false, reason: 'malformed-response' })
+  responseFingerprint = fingerprint
+  status = 403
+  expect(await client.playbackWindow(query, peek.descriptor, window)).toMatchObject({ available: false, status: 403, reason: 'capability-required' })
+  status = 200; oversized = true
+  expect(await client.playbackWindow(query, peek.descriptor, window)).toMatchObject({ available: false, reason: 'malformed-response' })
+  expect(cancelled).toBe(true)
+  oversized = false
+  let finish: (() => void) | undefined
+  stream = new ReadableStream({ start(controller) { finish = () => { controller.enqueue(new Uint8Array([4])); controller.close() } } })
+  const pending = client.playbackWindow(query, peek.descriptor, window)
+  fingerprint = 'replacement-video'
+  await client.peek(query)
+  finish!()
+  expect(await pending).toMatchObject({ available: false, reason: 'stale-value' })
+  expect(reads.every(url => url.pathname === '/api/values' && !url.searchParams.has('playback'))).toBe(true)
+})
+
 it('streams only the exact result through its own transport without buffering originals', async () => {
   vi.stubGlobal('location', new URL('http://test/'))
   const create = vi.spyOn(URL, 'createObjectURL')
