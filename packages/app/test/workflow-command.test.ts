@@ -288,6 +288,35 @@ it('gives the command worker the documents before and after an edit with their u
   expect(new DocumentStore(foreign, coreCommandRegistry()).doc).not.toBe(foreign)
 })
 
+it('folds a resized node without laying out its peers and restores its extra height', async () => {
+  const schema: NodeSchema = { type: 'panel', displayName: 'Panel', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'section', id: 'options', rows: [
+      { kind: 'input', id: 'port', optional: false, type: { kind: 'concrete', name: 'INT' } },
+    ] }] }
+  let document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'fold', root: 'root',
+    graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 40, links: {}, nets: {}, reroutes: {},
+      nodes: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`n${i}`, { id: `n${i}`, type: schema.type, values: {} }])) } },
+    view: { graphs: { root: { nodes: { n0: { position: { x: 0, y: 0 }, size: { width: 400, height: 800 } } } } } },
+  }).document!
+  for (const collapsed of [true, false]) {
+    const before = document
+    const { result, counts } = await countWorkUntilDone(() => workflowCommand({ document, schemas: new Map([[schema.type, schema]]),
+      typeDisplayNames: undefined, typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] },
+      locale: 'en', seedControllerEnabled: false, graphId: 'root', path: [], invocation: {
+        command: 'view.setSectionCollapsed', params: { graphId: 'root', nodeId: 'n0', sectionId: 'options', collapsed },
+      } }, () => 0))
+    if (!result.ok) throw new Error('Fold failed')
+    document = applyOps(before as unknown as Json, result.forward) as unknown as WorkflowDocument
+    expect(applyOps(document as unknown as Json, result.inverse)).toEqual(before)
+    const height = document.view.graphs.root!.nodes.n0!.size!.height
+    if (collapsed) expect(height).toBeLessThan(800)
+    else expect(height).toBe(800)
+    expect(counts.scenes).toBe(0)
+    // Before and after, plus the open-width pass for the closed section.
+    expect(counts.nodeLayouts).toBeLessThanOrEqual(3)
+  }
+})
+
 it('measures only changed items that can fit inside a group when updating group membership', async () => {
   const schema: NodeSchema = { type: 'plain', displayName: 'Plain', category: 'test', source: 'v3', isOutputNode: false, body: [] }
   const nodes: Record<string, { id: string; type: string; values: Record<string, never> }> = {}

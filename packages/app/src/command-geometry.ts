@@ -1,4 +1,4 @@
-import { boundaryPositions, buildScene, sceneNodeTarget, canvasPaintTokens, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, measureGroupItemGeometry, nodeBadgeBounds, PROBLEM_WARNING_BADGE, updateGroupGeometryPositions, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
+import { boundaryPositions, buildScene, sceneNodeTarget, canvasPaintTokens, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, measureGroupItemGeometry, measureNodeMinHeight, nodeBadgeBounds, PROBLEM_WARNING_BADGE, updateGroupGeometryPositions, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
 import { coreCommandRegistry, createTransactionBuilder, enclosingGroupBounds, executeCommand, isPortEndpoint, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type Diagnostic, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
 
 /** Imported replacements and their helpers clear the rendered bodies of fixed source nodes. */
@@ -423,7 +423,7 @@ export function commandGeometry(input: (document: WorkflowDocument, graphId: str
           [graphId]: { ...graph!, nodes: { ...graph!.nodes, [nodeId]: { ...view, collapsed: false } } },
         } },
       } : document
-      return build(input(expanded, graphId)).nodes.find((node) => node.id === nodeId)?.layout.minHeight
+      return measureNodeMinHeight(input(expanded, graphId), nodeId, build)
     },
   }
 }
