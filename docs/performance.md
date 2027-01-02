@@ -4,6 +4,10 @@ Start with the first result the user was waiting for. An edit can commit immedia
 
 ## Find the expensive stage
 
+For installed refresh, reload the normal project URL. Verify the served bundle and the [startup route](../packages/app/src/shell-route.ts) on both builds. A direct engine proxy can bypass the `home` role and its startup reads. Report that control separately. Time navigation to toolbar, then to an uncovered canvas showing the saved graph, then to composited previews. An empty canvas, decoded images or a draw into a cached tile alone cannot establish completion.
+
+For interaction, compare browser animation callbacks with painted canvas cadence during a continuous gesture. Then measure individual clicks from the original event timestamp through the first visible copy of the changed result. Fast panning can coexist with a slow release. Callback duration omits input waiting in the queue; neither cadence nor a synthetic display proves physical presentation.
+
 | Symptom | What to separate | Where to check |
 | --- | --- | --- |
 | Slow launch or recovery | Navigation, shell, catalog ready, first usable graph, then background settlement. Compare cold, warm and reconnect requests, decoded bytes, cache hits and retries. | [Startup discovery](../packages/e2e/tests/startup-discovery.spec.ts), [backend readiness](../packages/app/test/backends.test.ts), [catalog reuse](../packages/app/test/node-catalog.test.ts) |
