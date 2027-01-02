@@ -1204,7 +1204,7 @@ export function ProjectsView(props: {
   const folderFailure = createActionFailure();
   const [installationChanging, setInstallationChanging] = createSignal(false);
   const [installationError, setInstallationError] = createSignal<string>();
-  const [hiddenChange, setHiddenChange] = createSignal(0);
+  const [hiddenByProject, setHiddenByProject] = createSignal(new Map<string, boolean>());
   const [notification, setNotification] = createSignal<{
     readonly message: string;
     readonly tone?: "success" | "error";
@@ -1363,13 +1363,12 @@ export function ProjectsView(props: {
     });
   };
 
-  const outputsHidden = (project: string) => {
-    hiddenChange();
-    return readProjectPageFlag(project, "outputsHidden");
-  };
+  const outputsHidden = (project: string) =>
+    hiddenByProject().get(project) ?? readProjectPageFlag(project, "outputsHidden");
   const toggleOutputs = (project: string) => {
-    writeProjectPageFlag(project, "outputsHidden", !outputsHidden(project));
-    setHiddenChange((n) => n + 1);
+    const hidden = !outputsHidden(project);
+    setHiddenByProject((current) => new Map(current).set(project, hidden));
+    writeProjectPageFlag(project, "outputsHidden", hidden);
   };
 
   const detail = (project: () => LibraryProject) => {

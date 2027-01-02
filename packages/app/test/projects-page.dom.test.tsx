@@ -2789,6 +2789,21 @@ it("keeps outputs hidden for one project only, across page loads", async () => {
   button("Show")!.click();
   await settle();
   expect(previews()).toHaveLength(1);
+
+  vi.spyOn(Object.getPrototypeOf(localStorage), "setItem").mockImplementation(
+    () => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    },
+  );
+  button("Hide")!.click();
+  expect(previews()).toEqual([]);
+  await switchTo("Film");
+  expect(previews()).toHaveLength(2);
+  await switchTo("Valley");
+  expect(previews()).toEqual([]);
+  button("Show")!.click();
+  await settle();
+  expect(previews()).toHaveLength(1);
 });
 
 const button = (label: string) =>
