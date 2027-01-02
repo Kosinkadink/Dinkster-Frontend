@@ -22,6 +22,7 @@ import {
   CanvasColorSquare,
   CanvasRowField,
   canvasColorLayout,
+  canvasColorWidth,
   type CanvasColorControl,
   type CanvasColorPoint,
 } from '@dinkster/ui'
@@ -219,7 +220,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
   const [opening, setOpening] = createSignal<ReturnType<typeof canvasColorLayout>>()
   const placement = createMemo(() => {
     const row = rowPlacement(
-      { ...inRow, rect: ed.rect },
+      { ...inRow, rect: ed.rect, editorWidth: canvasColorWidth },
       host.viewport(),
       bounds(),
       sideSize(),
@@ -229,7 +230,9 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
     const layout = canvasColorLayout(row.screen, bounds(), panelHeight(), side, row.scale, row.node, opening())
     return { ...row, ...layout, screen: { ...row.screen, y: layout.rowTop }, layout }
   })
-  createEffect(on(() => [ed.rect, host.viewport(), bounds()], () => {
+  // Swatches can reflow when the panel first gets its screen width. The
+  // saved side offset is relative to the panel top when it opens above.
+  createEffect(on(() => [ed.rect, host.viewport(), bounds(), panelHeight()], () => {
     setOpening(undefined)
   }))
   createEffect(() => {
@@ -313,8 +316,6 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
       <CanvasRowField
         look={inRow.look}
         rowWidth={placement().rowWidth}
-        rowScale={placement().rowScale}
-        panelWidth={placement().panelWidth}
         label={ed.label}
         subgraphMark={inRow.subgraphMark === true}
         mark={<CanvasColorSquare color={draft().live} />}
@@ -329,7 +330,6 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
           queueMicrotask(() => { element.focus(); element.select() })
         }}
         inputLabel={ed.label}
-        zoomed={placement().rowScale > 1}
         place={placement().place}
         sideTop={placement().sideTop}
         sideHidden={placement().sideHidden === true}
