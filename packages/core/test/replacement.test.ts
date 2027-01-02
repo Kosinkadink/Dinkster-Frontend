@@ -21,7 +21,7 @@ import { isReplacementRule, type ReplacementRule } from '../src/replace/model.js
 import { planReplacement, REPLACEMENT_MIGRATION_ARCHIVE_EXT_KEY, type NodeReplacePlan } from '../src/replace/plan.js'
 import { planPresetInsertion } from '../src/replace/preset.js'
 import { createReplacementRegistry } from '../src/replace/registry.js'
-import { registerSchemaRules, replacementInvocation, scanReplacements } from '../src/replace/scan.js'
+import { documentNeedsReplacementRules, registerSchemaRules, replacementInvocation, scanReplacements } from '../src/replace/scan.js'
 import type { BodyRow, GroupSpec, InputSpec, NodeSchema, OutputSpec, TypeExpr } from '../src/schema/model.js'
 import { boundaryOf, boundaryItems } from '../src/format/document.js'
 import { compile } from '../src/compile/compile.js'
@@ -2306,6 +2306,29 @@ describe('node.replace', () => {
 
 describe('registerSchemaRules', () => {
 
+  it('transfers a non-default editor choice without dropping the other case guards', () => {
+    const source = schemas.TapChoiceOld!
+    const target = schemaOf('New', [
+      { kind: 'editor', id: 'panel', widget: { widgetType: 'panel', options: {
+        replacementChoices: { TapChoiceOld: { fit: 'mode' } },
+      } } },
+      { kind: 'choice', id: 'fit', required: true, shared: [], options: [{ key: 'a', rows: [] }, { key: 'b', rows: [] }] },
+    ])
+    const registry = createReplacementRegistry()
+    expect(registerSchemaRules(registry, [{ ...target, replacements: [{ from: source.type, cases: [{
+      to: target.type, slotVariants: { fit: 'a' }, when: { kind: 'all', of: [
+        { kind: 'valueEquals', input: 'mode', value: 'a' }, { kind: 'valuePresent', input: 'enabled' },
+      ] },
+    }] }] }])).toEqual([])
+    const dynamic = { mode: { selected: 'b' } }
+    const saved = doc({ g0: graph({ id: 'g0', nodes: {
+      old: node('old', source.type, { enabled: true }, { dynamic }),
+      skipped: node('skipped', source.type, {}, { dynamic }),
+    } }) })
+    const items = scanReplacements(saved, registry, type => type === source.type ? source : target)
+    expect(items.map(item => [item.nodeId, item.plan?.dynamic])).toEqual([['old', { fit: { selected: 'b' } }]])
+  })
+
   it('skips malformed shipped rules, naming the shipping schema', () => {
     const reg = createReplacementRegistry()
     const bad = { from: 'X', cases: [] } as unknown as ReplacementRule
@@ -2318,6 +2341,26 @@ describe('registerSchemaRules', () => {
 })
 
 describe('scanReplacements', () => {
+  it('distinguishes omitted automatic dimensions from an explicit zero on replacement', () => {
+    const side = (id: string) => widgetInput(id, 0, { automatic: { formula: '320' } })
+    const catalog = new Map(['Old', 'New'].map(type => [type, schemaOf(type, [side('width'), side('height')])]))
+    const saved = doc({ g0: graph({ id: 'g0', nodes: { old: node('old', 'Old', { height: 0 }) } }) })
+    const result = planReplacement(saved, 'g0', 'old', { from: 'Old', cases: [{ to: 'New', inputs: {
+      width: { kind: 'copy', input: 'width' }, height: { kind: 'copy', input: 'height' },
+    } }] }, type => catalog.get(type))
+    expect(result.plan?.values).toEqual({ height: 0 })
+  })
+
+  it('loads replacements for a hidden source even when the installed signature still matches', () => {
+    const saved = { ...doc({ g0: graph({ id: 'g0', nodes: { old: node('old', 'Old') } }) }),
+      environment: { packs: {}, nodes: { Old: { signature: 'same' } } } }
+    const current = { ...schemaOf('Old', []), signature: 'same' }
+    const needs = (schema: NodeSchema) => documentNeedsReplacementRules(saved, new Set(['Old']), new Map([['Old', schema]]))
+    expect(needs(current)).toBe(false)
+    expect(needs({ ...current, searchVisibility: 'hidden' })).toBe(true)
+    expect(needs({ ...current, deprecation: { message: 'Use New', replacement: 'New' } })).toBe(true)
+  })
+
   function registryWith(...rules: ReplacementRule[]) {
     const reg = createReplacementRegistry()
     for (const r of rules) expect(reg.register('core', r)).toEqual([])

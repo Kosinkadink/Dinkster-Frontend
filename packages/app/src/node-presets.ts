@@ -1,6 +1,14 @@
 import { boundaryItems, buildGraphConnectivity, planPresetInsertion, type CommandInvocation, type JsonObject, type NodeSchema, type ResolvedMenuGroup } from '@dinkster/core'
 import { isReadOnlyTab, type AppState, type Tab } from './app-state.js'
 
+/** A compact shortcut opens the same node with its large editor folded. */
+export function compactPresetEditor(schema: NodeSchema | undefined, from: string | undefined) {
+  if (!from) return undefined
+  for (const row of schema?.body ?? []) {
+    if (row.kind === 'editor' && row.widget.options['compactPreset'] === from) return row.id
+  }
+}
+
 export function presetMenu(schema: NodeSchema | undefined, nodeId: string, label: string): ResolvedMenuGroup[] {
   if (!schema?.presets?.length) return []
   return [{ group: '00-presets', items: [{ id: 'core.node.presets', label,

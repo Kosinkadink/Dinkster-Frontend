@@ -89,7 +89,7 @@ it('does not publish a curve rendition when rewired while the read was pending',
   expect(await read).toBeUndefined()
 })
 
-it('opens the complete generated video timeline at rendition pixel size, but leaves a shortened rendition as a still', async () => {
+it.each([{ fps: [30, 1] }, { fps: null }])('opens the complete generated video timeline with rate $fps, but leaves a shortened rendition as a still', async ({ fps }) => {
   let duration = 2.024
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
   vi.spyOn(HTMLMediaElement.prototype, 'src', 'set').mockImplementation(function (this: HTMLVideoElement) {
@@ -99,12 +99,12 @@ it('opens the complete generated video timeline at rendition pixel size, but lea
   vi.stubGlobal('createImageBitmap', async () => ({ width: 640, height: 360, close() {} }))
   try {
     const setup = fixture(null, false, { available: true, descriptor: { typeId: 'VIDEO', fingerprint: 'generated',
-      meta: { effective: { width: 1920, height: 1080, duration: [2, 1], fps: [30, 1], frame_count: 60, frame_count_kind: 'exact' } } },
+      meta: { effective: { width: 1920, height: 1080, duration: [2, 1], fps, frame_count: 60, frame_count_kind: 'exact' } } },
     renditions: [{ kind: 'preview', mime: 'video/mp4' }, { kind: 'frame', mime: 'image/png' }] })
     const controller = new AbortController()
     const picture = await openEditorPicture(setup.app, setup.tab, setup.at, controller.signal)
     expect(picture).toMatchObject({ video: true, sourceFps: 30, duration: 2, count: 60,
-      media: { width: 1920, height: 1080, fps: 30, box: { x: 0, y: 0, width: 640, height: 360 } } })
+      media: { width: 1920, height: 1080, fps: fps ? 30 : undefined, box: { x: 0, y: 0, width: 640, height: 360 } } })
     expect(picture?.still).not.toBe(true)
     controller.abort()
     duration = 1

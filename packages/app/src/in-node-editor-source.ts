@@ -287,8 +287,11 @@ export async function openEditorPicture(
   const playable = peek.renditions.find(
     (entry) => entry.kind === "preview" && entry.mime === "video/mp4",
   );
-  if (video && playable && facts?.fps && facts.duration) {
-    const { fps, duration } = facts;
+  if (video && playable && facts?.duration && (facts.fps || facts.frameCount)) {
+    const { duration } = facts;
+    // A temporal edit can retain timestamps without promising a constant rate.
+    // Use its average only for playback; inspection still owns exact frame times.
+    const fps = facts.fps ?? facts.frameCount! / duration;
     const picture = await values.read(query, peek.descriptor, async () => {
       const result = await values.rendition(query, playable.kind, {
         signal,
@@ -340,7 +343,7 @@ export async function openEditorPicture(
             height,
             box: { x: 0, y: 0, width: decoded.width, height: decoded.height },
             frames: undefined,
-            fps,
+            fps: facts.fps,
           },
         } satisfies MediaPictureSource;
       } finally {

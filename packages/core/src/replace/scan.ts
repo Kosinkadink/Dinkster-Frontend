@@ -42,6 +42,7 @@ import {
 } from '../schema/elaborate.js'
 import {
   inputsOf,
+  isDeprecated,
   outputsOf,
   scopeRowsOf,
   type BodyRow,
@@ -50,7 +51,7 @@ import {
   type OptionRow,
 } from '../schema/model.js'
 import { isSameTypeMigration, type InputFamilyMapping, type ReplacementRule } from './model.js'
-import { planReplacement, REPLACEMENT_SIGNATURE_EXT_KEY, sourceStateOf, type NodeReplacePlan, type ReplacementSchemaResolver } from './plan.js'
+import { declaredChoiceAt, planReplacement, REPLACEMENT_SIGNATURE_EXT_KEY, sourceStateOf, type NodeReplacePlan, type ReplacementSchemaResolver } from './plan.js'
 import type { ReplacementRegistry } from './registry.js'
 
 export { replacementInvocation } from './plan.js'
@@ -61,6 +62,38 @@ const nodeReplaceCommand = REPLACE_COMMANDS.find((c) => c.id === 'node.replace')
 // ---------------------------------------------------------------------------
 // Schema-shipped rule collection
 // ---------------------------------------------------------------------------
+
+// An editor can transfer a choice that leaves the case's pins unchanged.
+// Expand only an explicit equality guard paired with the same target option.
+// The normal planner still validates every mapped value and connection.
+function transferEditorChoice(schema: NodeSchema, rule: ReplacementRule): ReplacementRule {
+  for (const row of schema.body) {
+    if (row.kind !== 'editor') continue
+    const map = row.widget.options['replacementChoices']
+    if (!map || typeof map !== 'object' || Array.isArray(map)) continue
+    const paths = (map as Record<string, unknown>)[rule.from]
+    if (!paths || typeof paths !== 'object' || Array.isArray(paths)) continue
+    const entries = Object.entries(paths)
+    if (entries.length !== 1) continue
+    const [target, source] = entries[0]!
+    if (typeof source !== 'string') continue
+    return { ...rule, cases: rule.cases.flatMap(branch => {
+      const variants = branch.slotVariants
+      if (branch.to !== schema.type || !variants || branch.when?.kind !== 'all') return [branch]
+      const guards = branch.when.of
+      const match = guards.find(g => g.kind === 'valueEquals' && g.input === source && g.value === variants[target])
+      if (!match || match.kind !== 'valueEquals') return [branch]
+      const dynamic = Object.fromEntries(Object.entries(variants).map(([path, selected]) => [path, { selected }]))
+      const choice = declaredChoiceAt(schema, target, dynamic)
+      if (choice?.kind !== 'choice' || choice.leader) return [branch]
+      return choice.options.map(({ key }) => ({ ...branch,
+        when: { kind: 'all' as const, of: guards.map(g => g === match ? { ...match, value: key } : g) },
+        slotVariants: { ...variants, [target]: key },
+      }))
+    }) }
+  }
+  return rule
+}
 
 /**
  * Register every rule the given schemas ship (NodeSchema.replacements) at
@@ -77,7 +110,7 @@ export function registerSchemaRules(
       // Literal-only upgrades also reach promoted values on subgraph instances.
       // They never replace the node or consume its wires.
       if (toggleMigration(rule)) continue
-      const rejected = registry.register('schema', rule)
+      const rejected = registry.register('schema', transferEditorChoice(schema, rule))
       diags.push(
         ...rejected.map((d) => ({ ...d, message: `${d.message} (shipped by schema '${schema.type}')` })),
       )
@@ -239,7 +272,8 @@ function nodeMatchesCurrentSchema(
 
 /**
  * True when `document` holds at least one node whose type is in `sources` and
- * is not already conforming to the current installed, non-deprecated schema.
+ * needs its rules checked. Hidden compatibility nodes may still have a
+ * valid installed signature even though the pack supplies a successor.
  */
 export function documentNeedsReplacementRules(
   document: WorkflowDocument,
@@ -273,7 +307,7 @@ export function documentNeedsReplacementRules(
         }
         continue
       }
-      if (schema === undefined || schema.deprecated !== undefined || schema.signature === undefined) return true
+      if (schema === undefined || isDeprecated(schema) || schema.searchVisibility === 'hidden' || schema.signature === undefined) return true
       const migrated = node.ext?.[REPLACEMENT_SIGNATURE_EXT_KEY]
       const environmentSignature = document.environment?.nodes[node.type]?.signature
       const signature =

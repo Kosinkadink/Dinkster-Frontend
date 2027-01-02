@@ -49,8 +49,8 @@ export function createEditorVideo(props: Pick<MediaSpaceProps, 'source' | 'playb
   previewRange?: () => { start: number; end: number } | undefined) {
   const source = createMemo<VideoTransportSource | undefined>(() => {
     const incoming = props.source
-    if (!incoming?.video || incoming.still || !incoming.sourceFps || !incoming.media.fps) return undefined
-    return { src: incoming.src, sourceBox: incoming.media.box, sourceFps: incoming.sourceFps, fps: incoming.media.fps,
+    if (!incoming?.video || incoming.still || !incoming.sourceFps) return undefined
+    return { src: incoming.src, sourceBox: incoming.media.box, sourceFps: incoming.sourceFps, fps: incoming.media.fps ?? incoming.sourceFps,
       local: incoming.local, file: incoming.file, editorClock: incoming.editorClock,
       ...(incoming.inspection === undefined ? {} : { inspection: incoming.inspection }),
       ...(incoming.media.frames === undefined ? {} : { frames: incoming.media.frames }) }
@@ -238,7 +238,7 @@ export function TrimSpace(props: MediaSpaceProps & {
   const [thumbnailWindow, setThumbnailWindow] = createSignal<CanvasThumbnailWindow>()
   const [pictureFailed, setFailed] = createSignal(false)
   const frames = createMemo(() => props.choice('unit') === 'frames')
-  const fps = createMemo(() => props.source?.media.fps ?? number(props.field('last_fps')))
+  const fps = createMemo(() => props.source ? props.source.media.fps ?? (frames() ? undefined : props.source.sourceFps) : number(props.field('last_fps')))
   const total = () => frames() ? props.source?.count ?? ((props.source?.duration ?? number(props.field('last_duration'))) !== undefined && fps() !== undefined
     ? Math.round((props.source?.duration ?? number(props.field('last_duration'))) ! * fps()!) : undefined)
     : props.source?.duration ?? number(props.field('last_duration'))
