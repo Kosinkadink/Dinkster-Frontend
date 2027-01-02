@@ -376,6 +376,66 @@ test('minimized previews keep the existing media controls after opening and reop
   expect(new Set(videos).size).toBe(videos.length)
 })
 
+test('a selected trim editor releases wheel navigation on fold and allows placement', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  const digest = `blake3:${'a'.repeat(64)}`
+  await page.route('**/api/assets/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/availability')) return route.fulfill({ json: { assets: [{ digest, status: 'available' }] } })
+    if (path.endsWith('/metadata')) return route.fulfill({ json: { digest, metadata: { facts: { width: 640, height: 360, duration: 2, frames: 48, fps: 24 } } } })
+    if (path.endsWith('/thumbnail')) return route.fulfill({ contentType: 'image/png', body: png })
+    return serveSavedVideo(route, 'video/webm', webm)
+  })
+  await page.evaluate(async ({ digest, size }) => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'TrimProof', displayName: 'Trim', category: 'proof', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
+          widget: { widgetType: 'ASSET', options: { accept: ['video/*'] } } },
+        { kind: 'editor', id: 'picture', widget: { widgetType: 'TRIM', options: { fromInputs: true, singleRange: true, unfolded: true },
+          reads: { video: 'file' }, writes: { start_time: 'start', duration: 'duration', last_duration: 'last' } } },
+        ...['start', 'duration', 'last'].map(id => ({ kind: 'input' as const, id, type: { kind: 'concrete' as const, name: 'FLOAT' }, optional: false,
+          widget: { widgetType: 'NUMBER', options: {}, default: 0 } })),
+      ],
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'trim-editor-proof', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: { clip: { id: 'clip', type: 'TrimProof', values: {
+        last: 2, file: { digest, name: 'clip.webm', size, mediaType: 'video/webm', virtualPath: 'clip.webm' },
+      } } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { clip: { position: { x: 80, y: 80 } } } } } },
+    } as never, 'Trim editor')
+  }, { digest, size: webm.length })
+  const strip = page.locator('.dinkster-trim-strip')
+  await expect(strip).toBeVisible()
+  await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['clip']))
+  await expect(strip).toHaveAttribute('data-own-zoom', 'true')
+  const [x, y] = await strip.evaluate(el => {
+    const rect = el.getBoundingClientRect()
+    return [rect.x + rect.width / 2, rect.y + rect.height / 2] as const
+  })
+  await strip.hover()
+  await page.mouse.wheel(0, -20)
+  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+    command: 'view.setEditorUnfolded', params: { graphId: 'g0', nodeId: 'clip', valueKey: 'picture', unfolded: false },
+  }))
+  await expect(strip).toHaveCount(0)
+  await page.mouse.dblclick(x, y)
+  const input = page.locator('.node-palette input')
+  await expect(input).toBeVisible()
+  await input.fill('Trim')
+  await expect(page.locator('.node-palette')).toContainText('Trim')
+  await input.press('Enter')
+  await expect(input).toBeHidden()
+  await page.mouse.move(x, y)
+  await page.mouse.click(x, y)
+  await expect.poll(() => page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes))).toHaveLength(2)
+  expect(errors).toEqual([])
+})
+
 test('chosen video has no duplicate picture outside its fitted player at fractional zoom', async ({ page }, testInfo) => {
   // Asymmetric red/green/blue VP8 picture, 1444 x 1580, with no sound.
   const portrait = readFileSync(resolve(fixtureDir, 'portrait.webm'))

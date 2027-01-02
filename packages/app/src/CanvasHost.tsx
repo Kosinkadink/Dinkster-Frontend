@@ -15089,6 +15089,12 @@ export function CanvasHost(props: {
       <For each={mountedEditorKeys()}>
         {(key) => {
           const item = () => editorSpaceByKey().get(key);
+          const trimNavigation = () => {
+            // The strip can still read navigation while its editor is being removed.
+            const current = item();
+            return current !== undefined && hostFocused() &&
+              selectedNodeIds().has(current.nodeId) && wheelNavigationMode();
+          };
           const readOnly = () =>
             item()?.field.readOnly === true || item()?.field.disabled === true;
           const projected = () => {
@@ -16647,7 +16653,7 @@ export function CanvasHost(props: {
                           <Switch>
                             <Match when={audioTrim()}>
                               <AudioTrimSpace media={trimAudio()}
-                                navigation={hostFocused() && selectedNodeIds().has(item()!.nodeId) && wheelNavigationMode()}
+                                navigation={trimNavigation()}
                                 field={at().field} choice={at().choice} fixed={at().fixed} wireColor={at().wireColor}
                                 wireHint={at().wireHint} refuse={at().refuse}
                                 commit={at().commit} preview={at().preview}
@@ -16751,7 +16757,7 @@ export function CanvasHost(props: {
                                     videoEdits={item()?.field.spec.options?.["videoEdits"] === true}
                                     singleRange={item()?.field.spec.options?.["singleRange"] === true}
                                     settleUnit={() => props.app.settleWorkflow(valueTarget()!.tab)}
-                                    navigation={hostFocused() && selectedNodeIds().has(item()!.nodeId) && wheelNavigationMode()}
+                                    navigation={trimNavigation()}
                                     thumbnailCache={trimThumbnails}
                                     playback={editorPlayback()}
                                     field={at().field}
