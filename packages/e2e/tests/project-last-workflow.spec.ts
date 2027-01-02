@@ -129,10 +129,15 @@ test("Projects counts only this browser and person recoverable unsaved workflows
   const entries = [
     ...projects,
     { ...projects[0]!, id: "empty", name: "Saved work" },
-  ];
+  ].map((project, index) => ({
+    ...project,
+    uid: `00000000-0000-4000-8000-00000000000${index}`,
+  }));
+  const recoveryRequests: string[] = [];
   let homeId = "home-1";
   await page.route("**/supervisor/**", (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path.includes("/recovery/")) recoveryRequests.push(path);
     if (path === "/supervisor/installations/facts")
       return route.fulfill({ json: { environmentId: "selected-test-environment", build: null } });
     const project = entries.find(
@@ -300,6 +305,9 @@ test("Projects counts only this browser and person recoverable unsaved workflows
   await page.screenshot({ path: testInfo.outputPath("unsaved-opened.png") });
   await openProject(page, "Bookshop diorama");
   await expect(page.locator(".tab")).toHaveCount(5);
+  await page.reload();
+  await expect(page.locator(".tab")).toHaveCount(5);
+  expect(recoveryRequests).toEqual([]);
   await home(page);
   await expect(row("Bookshop diorama")).toContainText("5 unsaved workflows");
   await openProject(page, "Mountain lanterns");

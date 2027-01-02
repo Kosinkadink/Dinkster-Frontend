@@ -1,7 +1,7 @@
 import { RequestFailure, type DinksterConnection } from '@dinkster/client'
 import { uuidv4 } from '@dinkster/core'
 import { AppState } from './app-state.js'
-import { initializeProjectScope, RECOVERY_SOURCE_PARAM, scopedStorageKey, workflowRecoverySlot } from './projects.js'
+import { canUseHomeRecovery, initializeProjectScope, RECOVERY_SOURCE_PARAM, scopedStorageKey, workflowRecoverySlot } from './projects.js'
 import { sharedShellSession } from './shell-session.js'
 import { prepareRecoveryStorage, recoveryStorage, writeRecoveryStorage } from './workflow-recovery-storage.js'
 import { loadPersistedTabStates, mergePersistedTabs } from './app-state-persistence.js'
@@ -11,7 +11,7 @@ import { engineProjectRead } from './engine-reads.js'
 
 export async function createAppState(project?: { readonly projectId: string; readonly personId: string; readonly projectUid: string }): Promise<AppState> {
   let homeRecovery: HomeWorkflowRecovery | undefined
-  if (project) {
+  if (project && canUseHomeRecovery()) {
     try {
       homeRecovery = await HomeWorkflowRecovery.open(project.projectId, {
         personId: project.personId, projectUid: project.projectUid, slot: workflowRecoverySlot(),

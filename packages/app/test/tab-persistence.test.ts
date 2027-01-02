@@ -78,6 +78,18 @@ afterEach(() => {
 const flush = (): void => void vi.advanceTimersByTime(500);
 
 describe("open-tab persistence", () => {
+  it("restores and counts remote browser drafts without probing private Home routes", async () => {
+    vi.stubGlobal("location", new URL("http://192.0.2.1:5199/"));
+    vi.stubGlobal("fetch", async () => Response.json({ error: "unavailable" }, { status: 503 }));
+    const project = { projectId: "default", personId: "local", projectUid: "project-uid" };
+    expect(await projectUnsavedWorkflowCount("default", "local", project.projectUid)).toBe(2);
+    const app = await createAppState(project);
+    editableApps.push(app);
+    expect(app.activeTab()?.store.doc.lineage).toBe(seedBasic.lineage);
+    vi.stubGlobal("location", new URL("http://127.0.0.1:4100/"));
+    await expect(createAppState(project)).rejects.toMatchObject({ status: 503 });
+  });
+
   it("keeps arriving drafts separate when another destination tab holds their browser slot, including interrupted copies", async () => {
     vi.useRealTimers();
     const project = { projectId: "film", personId: "local", projectUid: "project-uid" };
@@ -112,12 +124,12 @@ describe("open-tab persistence", () => {
     vi.stubGlobal("navigator", { locks: { request: async (name: string, _options: unknown, callback: (lock: object | null) => unknown) => {
       return callback(name === "dinkster.p.film.browserSlot.0" ? null : {});
     } } });
-    vi.stubGlobal("location", new URL("http://source/?dinksterProject=film&dinksterRecoverySlot=0"));
+    vi.stubGlobal("location", new URL("http://localhost:4100/?dinksterProject=film&dinksterRecoverySlot=0"));
     vi.stubGlobal("history", { state: null, replaceState: (_state: unknown, _unused: string, url: URL) => {
       vi.stubGlobal("location", new URL(url));
     } });
     initializeProjectScope("film", "local", "binding-primary");
-    const target = urlForView(new URL(location.href), { kind: "editor", projectId: "film" }, new URL("http://destination/"));
+    const target = urlForView(new URL(location.href), { kind: "editor", projectId: "film" }, new URL("http://localhost:4101/"));
     const marker = target.searchParams.get(RECOVERY_SOURCE_PARAM);
     expect(marker).not.toBeNull();
     vi.stubGlobal("location", target);
@@ -154,7 +166,7 @@ describe("open-tab persistence", () => {
       expect(restarted.tabs.get().map(tab => tab.store.doc.graphs.g0!.nodes.n0!.title).sort()).toEqual(titles());
       expect(states.get("primary")!.draft).toBe(original);
       restarted.dispose();
-      const returnTarget = urlForView(new URL(location.href), { kind: "editor", projectId: "film" }, new URL("http://source/"));
+      const returnTarget = urlForView(new URL(location.href), { kind: "editor", projectId: "film" }, new URL("http://localhost:4100/"));
       const arriving = JSON.parse(returnTarget.searchParams.get(RECOVERY_SOURCE_PARAM)!);
       const closed = await HomeWorkflowRecovery.open("film", { personId: "local", projectUid: project.projectUid, slot: arriving.slot });
       try {
@@ -168,7 +180,7 @@ describe("open-tab persistence", () => {
       editableApps.push(returned);
       expect(returned.tabs.get().some(tab => Object.values(tab.store.doc.graphs).some(graph =>
         Object.values(graph.nodes).some(node => node.title === "Arriving source draft")))).toBe(false);
-      const otherProject = new URL("http://destination/?dinksterProject=film&dinksterRecoverySlot=9");
+      const otherProject = new URL("http://localhost:4101/?dinksterProject=film&dinksterRecoverySlot=9");
       otherProject.searchParams.set(RECOVERY_SOURCE_PARAM, JSON.stringify({ projectId: "other" }));
       vi.stubGlobal("location", otherProject);
       await initializeWorkspace("film");
@@ -180,6 +192,7 @@ describe("open-tab persistence", () => {
 
   it("recovers concurrent Home drafts without stale overwrites or resurrection after an acknowledged close", async () => {
     vi.useRealTimers();
+    vi.stubGlobal("location", new URL("http://[::1]:4100/"));
     const scope = { personId: "local", projectUid: "project-uid", slot: "primary" };
     let current = { ...scope, bindingId: "library-binding", revision: null as string | null, draft: null as string | null };
     let revision = 0;

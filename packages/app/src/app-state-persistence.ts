@@ -8,7 +8,7 @@ import pkg from "../package.json"
 import { peekRecoveryStorage, recoveryStorage, refreshRecoveryStorage, type RecoveryStorage } from "./workflow-recovery-storage.js"
 export type { SelectionExecutionScopes } from "./selection-execution-scopes.js";
 import { parsePersistenceJson, persistenceJson, persistedWorkflowDigest, persistedWorkflowDocument } from "./workflow-persistence-value.js"
-import { documentAuthorityName, projectJournalSlots, scopedStorageKey } from "./projects.js"
+import { canUseHomeRecovery, documentAuthorityName, projectJournalSlots, scopedStorageKey } from "./projects.js"
 import type { keptRegistry } from "./kept-schemas.js"
 import { decodeSavedWorkflow, type WorkspaceSavedWorkflow, type WorkspaceTabMutation } from "./workspace-worker-authority.js"
 import { randomWorkspaceId } from "./app-state-workspace-events.js"
@@ -693,7 +693,7 @@ export async function projectUnsavedWorkflowCount(
   personId: string,
   projectUid?: string,
 ): Promise<number> {
-  if (projectUid) {
+  if (projectUid && canUseHomeRecovery()) {
     try {
       const { HomeWorkflowRecovery } = await import('./home-workflow-recovery.js');
       let after: string | undefined;

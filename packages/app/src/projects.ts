@@ -22,6 +22,14 @@ export const PROJECT_URL_PARAM = 'dinksterProject'
 export const RECOVERY_SLOT_PARAM = 'dinksterRecoverySlot'
 export const RECOVERY_SOURCE_PARAM = 'dinksterRecoverySource'
 
+// Only Home's own loopback listener accepts private journals. Remote browsers
+// and Vite's separate proxy port use the browser journal for both count and restore.
+export function canUseHomeRecovery(): boolean {
+  const host = globalThis.location?.hostname
+  return !import.meta.env.DINKSTER_HOME_PROXY &&
+    (host === 'localhost' || host === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(host ?? ''))
+}
+
 /** Created ids are `p-<random>`; 'default' is reserved for the synthesized default. */
 export function validProjectId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value)
