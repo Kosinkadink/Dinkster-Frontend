@@ -12,7 +12,7 @@ For interaction, compare browser animation callbacks with painted canvas cadence
 | --- | --- | --- |
 | Slow launch or recovery | Navigation, shell, catalog ready, first usable graph, then background settlement. Compare cold, warm and reconnect requests, decoded bytes, cache hits and retries. | [Startup discovery](../packages/e2e/tests/startup-discovery.spec.ts), [backend readiness](../packages/app/test/backends.test.ts), [catalog reuse](../packages/app/test/node-catalog.test.ts) |
 | Slow open or switching tabs | Import and upgrades, schema preparation, type solves, first displayed scene and offscreen work. Record root and nested counts separately. | [Open and edit counters](../packages/app/test/size-counts.test.ts), [worker snapshots](../packages/app/src/workflow-worker-snapshot.ts) |
-| Preview stalls or repeated reads | Separate discovery, authorization, transfer, decode, first picture and first motion. Compare fresh, revisited, folded and reconnected views. | [Transfer evidence](#count-requests-and-bytes-separately), [Trim and Crop checks](#check-which-picture-arrived) |
+| Preview stalls or repeated reads | Separate discovery, authorization, transfer, decode, first picture and first motion. Compare fresh, revisited, folded and reconnected views. | [Transfer evidence](#count-requests-and-bytes-separately), [Trim and Crop checks](#trim-and-crop-playback-and-scrubbing) |
 | Late edit, fast page | Timestamp original input, command acceptance, scene submission, worker start/end (including read retries), scene application and first changed frame. Inspect the task already running when input arrived. | [Thread dispatch](../packages/app/src/workflow-thread.ts), [worker execution](../packages/app/src/workflow-thread-server.ts), [scene tests](../packages/app/test/scene-overlays.test.ts) |
 | Clicks disappear or values skip | Count presses, accepted transitions, distinct values copied to the visible canvas and individual Undo entries. A new scene may arrive between press and release. | [Interaction tests](../packages/canvas/test/interaction.test.ts), [numeric edits](canvas-rendering.md#numeric-edits-and-comparison-diagnostics), [browser controls](../packages/e2e/tests/canvas-work-counts.spec.ts) |
 | Slow pan, zoom, drag or fold | Separate callback work from frame spacing and input latency. Count tile rebuilds, bitmap transfers and redraws outside the changed area. | [Renderer and counters](canvas-rendering.md), [paint tests](../packages/canvas/test/renderer-paint.test.ts), [pixel equivalence](../packages/ui/test/canvas-equivalence.spec.ts) |
@@ -70,7 +70,16 @@ Share automatic catalog refreshes across startup, readiness and reconnect. Reuse
 
 Use [advertised thumbnails](https://github.com/Kosinkadink/Dinkster-Frontend/pull/3032) for incidental images. The [engine](https://github.com/Kosinkadink/Dinkster/pull/2046) can return one batch member. Check original dimensions, selection, copy and download separately. A smaller payload alone cannot establish faster interaction. Keep [rendition caching](media-inspection.md) bounded; never cache interrupted bodies.
 
-## Check which picture arrived
+## Trim and Crop playback and scrubbing
+
+Check motion in Trim, its Preview, downstream Crop and its output. In [Frontend #3214](https://github.com/Kosinkadink/Dinkster-Frontend/pull/3214), Chromium 149 received HTTP 200 for every window of an 18 s HEVC clip cut from 7 to 17 s. AAC ended at 13.6 s. The next silent window omitted the track. Preview played, but Trim stopped at 8.10 s on the source clock and Crop at 0.13 s on the cut clock. With only the frontend fix they reached 15.97 s and 9.76 s respectively.
+
+- For a failed required playback window, retry with the player's full incoming rendition, preserving the clock and crop. The [player tests](../packages/app/test/VideoPreview.dom.test.tsx) allow 120 s and reject 120.1 s of incoming video. A 10 s cut cannot qualify a 25-minute input. A failed optional stream returns to the working original. Test paused frame reads separately.
+- [Engine #2225](https://github.com/Kosinkadink/Dinkster/pull/2225) keeps the existing audio layout and sample rate through silence. Video-only input stays video-only. With AAC ending at 889.6 s on a 25-minute HEVC source, all four views looped from 886 to 894 s. Trim used four-second windows without a full retry.
+
+Neither recovery case reports total requests or bytes. For first play, repeat play and reconnect, replay the same seek and loop. Count window, range, exact-frame and fallback requests and transferred bytes separately, including cancellations. Repeat folded and offscreen, then return. The [transfer samples](#count-requests-and-bytes-separately) cover individual actions, not a matched three-way comparison. A cached picture can hide new requests.
+
+### Check which picture arrived
 
 Reuse only within the same source, edits, range, output selection, playhead and access scope. Test each change independently, including a different picture with the same dimensions and timestamp. A late answer must neither replace the current picture nor seed its cache. Check [source replacement](../packages/app/test/node-previews.test.ts) and [out-of-order responses](../packages/client/test/values.test.ts).
 
