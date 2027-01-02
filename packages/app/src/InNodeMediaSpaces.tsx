@@ -73,9 +73,9 @@ function EditorVideoControls(props: { transport: VideoTransport; source: MediaPi
   const available = () => video.picture() !== undefined && video.error() === undefined
     && (!video.pending() || video.target() !== undefined || (video.ready() && video.rangeFrameCount() !== undefined))
   return <div class="video-preview-controls">
-    <Show when={props.scrub}><ProductSlider variant="media" ariaLabel={message('videoPreview.position')} min={0} max={duration()}
-      step={0.01} value={video.display() ?? video.position()} disabled={!available()} onInput={video.scrubTime} onCommit={video.seekTime} /></Show>
     <VideoControls playing={video.playing()} disabled={!available()} target={video.target()}
+      seekBar={<Show when={props.scrub}><ProductSlider variant="media" ariaLabel={message('videoPreview.position')} min={0} max={duration()}
+        step={0.01} value={video.display() ?? video.position()} disabled={!available()} onInput={video.scrubTime} onCommit={video.seekTime} /></Show>}
       loading={video.pending() && !video.target()} position={video.position()} duration={duration()} precise={!video.playing()}
       frame={video.confirmedFrame()} inspection={props.source.inspection}
       onPlayPause={() => { if (video.playing()) video.pause(); else void video.play().catch(() => {}) }}

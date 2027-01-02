@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, on, onCleanup, onMount } from 'solid-js'
+import { Show, createEffect, createSignal, on, onCleanup, onMount, type JSX } from 'solid-js'
 import { formatMediaClock, formatMediaTimestamp, ProductIconButton, scheduleMeasurement } from '@dinkster/ui'
 import Pause from 'lucide-solid/icons/pause'
 import Maximize from 'lucide-solid/icons/maximize'
@@ -31,6 +31,7 @@ export function createVideoOverlay(playing: () => boolean) {
 }
 
 export function VideoControls(props: {
+  readonly seekBar?: JSX.Element
   readonly playing: boolean
   readonly disabled: boolean
   readonly position: number
@@ -101,6 +102,7 @@ export function VideoControls(props: {
     const forward = event.key === '.'
     if (!(forward ? props.step.nextDisabled : props.step.previousDisabled)) props.step.onStep(forward ? 1 : -1)
   }}>
+    {props.seekBar}
     <ProductIconButton fill="outline" disabled={props.disabled} icon={props.playing ? Pause : Play}
       label={message(props.playing ? 'videoPreview.pauseLabel' : 'videoPreview.playLabel')} onClick={props.onPlayPause} />
     <Show when={props.onVolumeInput}>{(onInput) =>
