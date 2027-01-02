@@ -3,6 +3,7 @@ import { createRoot, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createMountedOverlayKeys } from '../src/InNodeEditorSpaces.js'
+import { AudioTrimSpace } from '../src/AudioTrimSpace.js'
 import { CropSpace, TrimSpace, type MediaPictureSource } from '../src/InNodeMediaSpaces.js'
 import { ShapeSpace } from '../src/InNodeShapeSpace.js'
 import { createVideoTransport, fileVideoInspection } from '../src/video-preview.js'
@@ -22,6 +23,26 @@ const drag = (element: Element, handle: string, from: [number, number], to: [num
   held?.()
   svg.dispatchEvent(new PointerEvent(cancelled ? 'pointercancel' : 'pointerup', { bubbles: true, pointerId: 1 }))
 }
+
+it('edits the incoming audio in frames without turning zero into the remaining sound or losing a relative start', async () => {
+  const element = root()
+  const [fields, setFields] = createSignal<Record<string, number>>({ start_frame: -20, frame_count: 0, fps: 10 })
+  const audio = { identity: 'source', canScrub: true, meta: { duration: 6 },
+    load: async (start: number) => ({ start, duration: 2, window: new ArrayBuffer(16), diagnostics: [] }) }
+  dispose = render(() => <AudioTrimSpace media={{ kind: 'audio', audio }} navigation={false}
+    field={key => fields()[key]} choice={() => 'frames'} fixed={() => false}
+    commit={values => { setFields(previous => ({ ...previous, ...values })) }} />, element)
+  await Promise.resolve()
+  const edge = (handle: string) => element.querySelector(`[data-handle="${handle}"]`)!.getAttribute('aria-valuenow')
+  expect([edge('start'), edge('end')]).toEqual(['40', '40'])
+  expect(element.querySelector('button[aria-label="Play audio"]')?.hasAttribute('disabled')).toBe(true)
+  drag(element, '[data-handle="end"]', [667, 0], [867, 0])
+  expect(fields()).toEqual({ start_frame: -20, frame_count: 12, fps: 10 })
+  drag(element, '[data-handle="move"]', [800, 0], [700, 0])
+  expect(fields()).toEqual({ start_frame: -26, frame_count: 12, fps: 10 })
+  drag(element, '[data-handle="end"]', [767, 0], [400, 0])
+  expect(fields().frame_count).toBe(0)
+})
 
 it('reuses a picture across a wide reversal but releases it at rest or during a prolonged pan', () => {
   vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] })
