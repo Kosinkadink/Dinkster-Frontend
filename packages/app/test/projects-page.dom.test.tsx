@@ -19,6 +19,8 @@ import {
   type ProjectCreation,
 } from "@dinkster/client";
 import "../src/locale.js";
+import { BACKENDS_KEY } from "../src/app-state-persistence.js";
+import { scopedStorageKey } from "../src/projects.js";
 import { ConnectedProjects } from "../src/projects-page/ConnectedProjects.js";
 import { InstallationUpdates, InstallationsView } from "../src/projects-page/InstallationsPage.js";
 import { InstallationSandbox } from "../src/projects-page/InstallationSandbox.js";
@@ -2812,6 +2814,44 @@ const menuItem = (label: string) =>
   [...document.querySelectorAll('[role="menuitem"]')].find(
     (item) => item.textContent === label,
   ) as HTMLElement | undefined;
+
+it("rechecks the only connected Home when reopening Projects after it goes offline", async () => {
+  const scope = { projectId: "film", personId: "local" };
+  localStorage.setItem(scopedStorageKey(BACKENDS_KEY, scope), JSON.stringify({
+    v: 1, backends: [{ baseUrl: "http://studio.test", label: "Studio", protocol: "dinkster" }],
+  }));
+  let online = true;
+  vi.stubGlobal("fetch", async (input: unknown) => {
+    const path = new URL(String(input), "http://localhost").pathname;
+    if (path === "/api/principals") return Response.json([{ principalId: "local", kind: "human", categories: {}, self: true }]);
+    if (online && path === "/supervisor/status") return Response.json({ protocol: 1, role: "home", state: "ready", homeId: "studio" });
+    if (online && path === "/api/projects") return Response.json({
+      items: [{ ...project("film", "Sunset", hoursAgo(1)), uid: "3be99434-5b3c-49a6-8a0d-806f91c92e0e" }], cursor: null,
+    });
+    return new Response(null, { status: 503 });
+  });
+  const local = new DinksterConnection({ id: asConnectionId("local"), baseUrl: "", clientId: "shell" });
+  const dispose = render(() => <ConnectedProjects local={local} projects={[{ id: "film" }]} />, document.body);
+  try {
+    await settle();
+    const trigger = document.querySelector<HTMLButtonElement>('[data-testid="connected-projects"]')!;
+    trigger.click();
+    await settle();
+    expect(menuItem("Sunset (film)")).toBeDefined();
+    trigger.click();
+    online = false;
+    trigger.click();
+    expect(menuItem("Sunset (film)")).toBeUndefined();
+    await settle();
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain("Offline");
+    trigger.click();
+    trigger.click();
+    await settle();
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain("Offline");
+  } finally {
+    dispose();
+  }
+});
 
 it("expires the visible overview even when its Home stops answering", async () => {
   vi.useFakeTimers();
