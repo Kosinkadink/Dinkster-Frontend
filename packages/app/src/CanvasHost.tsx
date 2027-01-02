@@ -3493,13 +3493,13 @@ export function CanvasHost(props: {
         const stage = () => {
           const prepared = tab.store.prepareDispatch?.(invocation);
           if (!prepared?.ok) return;
+          const reg = props.app.registryForTab(tab);
           // A root insertion unrelated to a frame cannot grow it. A drop on
           // the shell still needs its measured bounds to clear the wall.
           if (destination?.frameId === undefined && destination?.outside === undefined) {
-            const affected = rootInsertionScope(prepared)?.after.get(prepared.document.root);
+            const affected = rootInsertionScope(prepared, reg?.resolve)?.after.get(prepared.document.root);
             if (affected && !scene.nodes.some(node => node.frame && affected.has(node.id))) return;
           }
-          const reg = props.app.registryForTab(tab);
           const resolve = documentResolver(
             prepared.document,
             (type) => props.app.virtualNodeSchema(type) ?? reg?.resolve(type),

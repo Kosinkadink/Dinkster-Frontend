@@ -23,17 +23,17 @@ function denseDocument() {
     for (let i = 0; i < (g ? 12 : 120); i++) {
       const key = `n${i}`, frame = !g && i >= 105
       const type = frame ? `#g${i - 104}` : !g && i === 7 ? '#closed'
-        : !g && (i === 1 || (i >= 3 && i <= 6)) ? 'dinkster.image.preview_image' : 'dinkster.image.empty_image'
+        : (!g && (i === 1 || (i >= 3 && i <= 5))) || (g === 1 && i === 0) ? 'dinkster.image.preview_image' : 'dinkster.image.empty_image'
       nodes[key] = { id: key, type, values: !g && i === 2 ? { width: 0 } : {} }
       positions[key] = { position: { x: 150 + (i % 4) * 470, y: 240 + Math.floor(i / 4) * 560 },
         ...(frame ? { frame: { open: true, width: 900, height: 800 } } : {}) }
     }
-    // The source fans out to five consumers, including a closed subgraph.
-    // The open frames elsewhere in this document cannot grow when it gains a wire.
-    const links = g ? {} : Object.fromEntries([3, 4, 5, 6, 7].map(i => [`feed${i}`, {
+    // Both an open and a closed subgraph already receive this fixed output.
+    const links = g ? {} : Object.fromEntries([3, 4, 5, 7, 105].map(i => [`feed${i}`, {
       id: `feed${i}`, from: { node: 'n0', port: 'IMAGE' }, to: { node: `n${i}`, port: 'images' },
     }]))
-    graphs[id] = { id, name: id, nodes, links, nets: {}, reroutes: {}, nextOrdinal: 120, ...(g ? { boundary: { body: [] } } : {}) }
+    const body = g === 1 ? [{ kind: 'input', id: 'images', binds: { kind: 'port', node: 'n0', port: 'images' } }] : []
+    graphs[id] = { id, name: id, nodes, links, nets: {}, reroutes: {}, nextOrdinal: 120, ...(g ? { boundary: { body } } : {}) }
     views[id] = { nodes: positions }
   }
   graphs.closed = { id: 'closed', name: 'Closed', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
@@ -64,7 +64,7 @@ test('dense frame edits and repeated Run hover bound main-thread work', async ({
     return app.adjustments.undoAdjustments(app.activeTab()!.id)
   })).toBe(true)
   await settleWorkflow(page)
-  const { source, sink, origin, nodes } = await page.evaluate(() => {
+  const { source, sink, origin, nodes, initialLinks } = await page.evaluate(() => {
     const scene = window.__dinksterTest!.renderer!.getScene()
     const { x, y } = document.querySelector('canvas.graph-canvas')!.getBoundingClientRect()
     const target = (id: string, direction: string) => {
@@ -73,7 +73,7 @@ test('dense frame edits and repeated Run hover bound main-thread work', async ({
       return { x: x + n.x + (pin.x ?? (direction === 'out' ? n.layout.width : 0)), y: y + n.y + pin.y,
         header: [x + n.x + 80, y + n.y + 12] as [number, number] }
     }
-    return { source: target('n0', 'out'), sink: target('n1', 'in'), origin: { x, y }, nodes: scene.nodes.length }
+    return { source: target('n0', 'out'), sink: target('n1', 'in'), origin: { x, y }, nodes: scene.nodes.length, initialLinks: scene.links.length }
   })
   expect(nodes).toBeGreaterThanOrEqual(300)
   const samples = new Map<Action, number[][]>()
@@ -111,7 +111,7 @@ test('dense frame edits and repeated Run hover bound main-thread work', async ({
         return [paint - start, gap]
       })
       return { done }
-    }, { expected: nodes + nodeDelta, links: 5 + links, highlight, follow: bench ? 650 : 50 })
+    }, { expected: nodes + nodeDelta, links: initialLinks + links, highlight, follow: bench ? 650 : 50 })
     await action()
     const { counts, result } = await probe.evaluate(p => p.done)
     await probe.dispose()
@@ -123,8 +123,7 @@ test('dense frame edits and repeated Run hover bound main-thread work', async ({
     }
     expect.soft(counts.scenes, name).toBe(0)
     expect.soft(counts.nodeLayouts, name).toBe(0)
-    // Output insertion checks the five existing consumers and their definition too.
-    expect.soft(counts.interfaceRequests, name).toBeLessThanOrEqual(highlight ? 0 : name === 'connect' ? 50 : 20)
+    expect.soft(counts.interfaceRequests, name).toBeLessThanOrEqual(highlight ? 0 : 20)
     expect.soft(counts.typeSolves, name).toBe(0)
     await settleWorkflow(page)
   }
