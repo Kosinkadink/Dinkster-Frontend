@@ -2306,6 +2306,29 @@ describe('node.replace', () => {
 
 describe('registerSchemaRules', () => {
 
+  it('transfers a non-default editor choice without dropping the other case guards', () => {
+    const source = schemas.TapChoiceOld!
+    const target = schemaOf('New', [
+      { kind: 'editor', id: 'panel', widget: { widgetType: 'panel', options: {
+        replacementChoices: { TapChoiceOld: { fit: 'mode' } },
+      } } },
+      { kind: 'choice', id: 'fit', required: true, shared: [], options: [{ key: 'a', rows: [] }, { key: 'b', rows: [] }] },
+    ])
+    const registry = createReplacementRegistry()
+    expect(registerSchemaRules(registry, [{ ...target, replacements: [{ from: source.type, cases: [{
+      to: target.type, slotVariants: { fit: 'a' }, when: { kind: 'all', of: [
+        { kind: 'valueEquals', input: 'mode', value: 'a' }, { kind: 'valuePresent', input: 'enabled' },
+      ] },
+    }] }] }])).toEqual([])
+    const dynamic = { mode: { selected: 'b' } }
+    const saved = doc({ g0: graph({ id: 'g0', nodes: {
+      old: node('old', source.type, { enabled: true }, { dynamic }),
+      skipped: node('skipped', source.type, {}, { dynamic }),
+    } }) })
+    const items = scanReplacements(saved, registry, type => type === source.type ? source : target)
+    expect(items.map(item => [item.nodeId, item.plan?.dynamic])).toEqual([['old', { fit: { selected: 'b' } }]])
+  })
+
   it('skips malformed shipped rules, naming the shipping schema', () => {
     const reg = createReplacementRegistry()
     const bad = { from: 'X', cases: [] } as unknown as ReplacementRule

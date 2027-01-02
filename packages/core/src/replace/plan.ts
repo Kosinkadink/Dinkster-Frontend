@@ -806,7 +806,7 @@ interface TargetOutputAddress extends TargetAddress {
  * stored reads its start option) and through the stored-member paths of
  * groups of records.
  */
-const declaredChoiceAt = (
+export const declaredChoiceAt = (
   schema: NodeSchema,
   path: string,
   selected: Readonly<Record<string, DynamicPortState>>,
