@@ -4,6 +4,7 @@ import { createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SearchProvider, SearchResult } from '@dinkster/core'
+import { SubgraphIcon } from '@dinkster/ui'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { AppState } from '../src/app-state.js'
 import { UniversalSearch, UniversalSearchTrigger, shortcutKeys } from '../src/UniversalSearch.js'
@@ -284,12 +285,19 @@ describe('UniversalSearch', () => {
           id: 'upscale', name: 'Upscale blueprint', digest: `sha256:${'a'.repeat(64)}`,
           boundaryInputs: ['comfy.IMAGE'], boundaryOutputs: ['comfy.IMAGE'],
         } },
-      }],
+      }, { type: '#upscale', name: 'Upscale blueprint', category: 'Workflow', kind: 'subgraph', fields: [] }],
     } as never)
     const unregister = registerCoreSearchProviders(app)
     const { root, dispose } = fixture([], app)
     type(input(root), 'Upscale blueprint')
     await vi.waitFor(() => expect(root.querySelector('[data-testid="search-preview"] canvas')?.getAttribute('aria-label')).toBe('Upscale blueprint preview'))
+    const placements = options(root, 'core.blueprints')
+    const workflow = placements.find((item) => item.textContent?.includes('Workflow'))
+    const expected = document.createElement('div')
+    const disposeIcon = render(() => <SubgraphIcon />, expected)
+    expect(workflow?.querySelector('svg')?.innerHTML).toBe(expected.firstElementChild?.innerHTML)
+    disposeIcon()
+    expect(placements.find((item) => item.textContent?.includes('Image tools'))?.querySelector('.lucide-drafting-compass')).toBeTruthy()
     dispose()
     unregister.forEach((stop) => stop())
     app.dispose()
