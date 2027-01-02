@@ -1976,6 +1976,8 @@ export class InteractionController {
   private readonly drivenInputs = new WeakMap<Scene, Set<string>>()
   private unchecked: Pick<UncheckedTargets, 'sockets' | 'distant'> | undefined
   private lastLinkMove: PointerEvent | undefined
+  private linkPanTime: number | undefined
+  private linkPanned = false
   private lastLinkPoint: { x: number; y: number } | undefined
   /** The pointer that owns the active gesture; all other pointers are ignored
    * until it completes or cancels. Set whenever pointer capture is taken. */
@@ -2570,7 +2572,44 @@ export class InteractionController {
     apply()
   }
 
+  private readonly panLink = (): void => {
+    const e = this.lastLinkMove
+    const g = this.gesture
+    const previous = this.linkPanTime
+    this.linkPanTime = undefined
+    if (!e || g.kind !== 'link' || previous === undefined) return
+    const rect = this.canvas.getBoundingClientRect()
+    const axis = (position: number, size: number): number => {
+      const band = Math.min(56, size / 4)
+      const depth = Math.max(0, 1 - Math.min(position, size - position) / band)
+      return Math.sign(size / 2 - position) * depth * depth
+    }
+    const dx = axis(e.clientX - rect.left, rect.width)
+    const dy = axis(e.clientY - rect.top, rect.height)
+    if (!dx && !dy) return
+    // Capture routes moves through panels too. Only exposed canvas can pan.
+    if (this.canvas.ownerDocument.elementFromPoint(e.clientX, e.clientY) !== this.canvas) return
+    const now = performance.now()
+    // CSS pixels per second, independent of zoom. Bound diagonal speed and stalls.
+    const step = 800 * Math.min(40, now - previous) / 1000 / Math.max(1, Math.hypot(dx, dy))
+    const { x, y, scale } = this.renderer.getViewport()
+    this.linkPanned = true
+    this.linkPanTime = now
+    this.renderer.setViewportGesture(true)
+    this.renderer.setViewport({ x: x + dx * step, y: y + dy * step, scale })
+    // Reproject the held endpoint and refresh snapping even without a physical move.
+    this.processPointerMove(e)
+  }
+
+  private endLinkMove(): void {
+    this.renderer.cancelBeforePaint?.(this.panLink)
+    this.lastLinkMove = undefined
+    this.linkPanTime = undefined
+    this.linkPanned = false
+  }
+
   cancelGesture(reason: PointerTraceReason = 'pointercancel-cancel'): void {
+    this.endLinkMove()
     this.clearPendingDragMove()
     this.lineDrop = undefined
     this.hoveredLine = undefined
@@ -5123,6 +5162,7 @@ export class InteractionController {
       case 'link': {
         if (passed) g.moved = true
         if (g.framePinPress?.inactive) {
+          this.renderer.cancelBeforePaint?.(this.panLink)
           this.pushOverlay({ ghostLinks: [], dropTargets: new Set(), hiddenLinkIds: new Set() })
           return
         }
@@ -5135,6 +5175,10 @@ export class InteractionController {
         const hovered = hoveredNodeAt(scene, w.x, w.y)?.id
         this.setHover(undefined, hovered, undefined)
         const fanMove = g.moveSource ?? g.boundaryMoveSource
+        if (g.moved && (e.buttons & (this.activeButtonMask ?? 0)) !== 0) {
+          this.linkPanTime ??= performance.now()
+          this.renderer.scheduleBeforePaint?.(this.panLink)
+        }
         if (fanMove !== undefined) {
           // The cursor drags the shared source end; every sink stays fixed.
           const ghosts: GhostLink[] = fanMove.toEnds.map((t) => ({
@@ -5176,6 +5220,10 @@ export class InteractionController {
             wire.dropTargets.has(dropTargetKey(hit.node.id, hit.pin.portId, 'out', true))
             ? hit
             : undefined
+        if (explicitPin) {
+          this.renderer.cancelBeforePaint?.(this.panLink)
+          this.linkPanTime = undefined
+        }
         const rawBodyNode = explicitPin ? undefined : this.nodeOfBodyHit(hit)
         const hitRow = rawBodyNode !== undefined && hit.kind === 'widget' && hit.row.kept === undefined ? hit.row : undefined
         const bodyNode = rawBodyNode && this.bodyDropEligible(wire, scene, rawBodyNode, w, hitRow) ? rawBodyNode : undefined
@@ -5377,6 +5425,14 @@ export class InteractionController {
   ): void {
     this.flushPendingDragMove()
     const g = this.gesture
+    // After auto-pan the camera, not the user, may have moved a target under
+    // the pointer. Never infer a drop from capture loss or platform cancel.
+    if (this.linkPanned && (requireLegalLinkTarget || reason === 'pointercancel-release' ||
+        this.canvas.ownerDocument.elementFromPoint(clientX, clientY) !== this.canvas)) {
+      this.cancelGesture(reason === 'lostpointercapture-commit' ? 'lostpointercapture-cancel' : 'pointercancel-cancel')
+      return
+    }
+    this.endLinkMove()
     const gestureGraphId = this.gestureGraphId
     this.gesture = { kind: 'idle' }
     this.renderer.setViewportGesture(false)
@@ -5773,7 +5829,6 @@ export class InteractionController {
         return
       }
       case 'link': {
-        this.lastLinkMove = undefined
         const finish = (): void => {
           const allowEmptyMoveSourceDisconnect =
             reason === 'pointerup' || reason === 'synthetic-buttons0' || reason === 'mouseup-fallback'
