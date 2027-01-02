@@ -857,6 +857,40 @@ describe("the one app shell", () => {
     },
   );
 
+  it("reopens a stopped engine without replacing the retained editor's draft", async () => {
+    const view = mount();
+    view.shell.openProject("film", { root: "/same", engine: "main" });
+    await vi.waitFor(() => expect(view.page()).toBeNull());
+    const editor = view.root.querySelector('[data-testid="app-shell-editor"] main')!;
+    editor.textContent = "unsaved draft";
+    view.become({ state: "stopped" });
+    view.shell.showProjects();
+    await vi.waitFor(() => expect(view.page()).not.toBeNull());
+    await requestSupervisorSnapshot("");
+    expect(view.opened).toHaveLength(1);
+    view.shell.openProject("film");
+    await vi.waitFor(() => expect(view.opened).toHaveLength(2));
+    await vi.waitFor(() => expect(view.page()).toBeNull());
+    expect(view.root.querySelector('[data-testid="app-shell-editor"] main')).toBe(editor);
+    expect(editor.textContent).toBe("unsaved draft");
+    expect(view.disposed).toEqual([]);
+    expect(view.navigated).toEqual([]);
+  });
+
+  it.each(["stopped", "failed"] as const)("explicitly opens the selected %s installation before navigating to its editor", async (state) => {
+    const target = { root: "/older", engine: "main" };
+    const view = mount({ role: "home", state, open: target });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(view.opened).toEqual([]);
+    view.shell.openProject("bookshop", target);
+    await vi.waitFor(() => expect(view.opened).toEqual([target]));
+    expect(view.navigated).toEqual([]);
+    view.become({ state: "ready", installationFrontend: "http://127.0.0.1:3637" });
+    await vi.waitFor(() => expect(view.navigated).toEqual([
+      "http://127.0.0.1:3637/?dinksterProject=bookshop",
+    ]));
+  });
+
   it("opens an installation on another wire version at its own address once its engine is ready", async () => {
     const view = mount();
     view.shell.openProject("bookshop", {
