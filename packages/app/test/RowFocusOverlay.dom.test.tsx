@@ -28,10 +28,10 @@ it('renders wired-row facts recorded by an ownerless event, updates their locale
     nodeTop: 80, nodeBottom: 200,
   }
   const states: readonly RowFocusState[] = [
-    { ...row, arriving: { kind: 'absence', state: 'unknown', stored: '12' } },
+    { ...row, arriving: { kind: 'wire', state: 'unknown', incoming: [], stored: ['12'] } },
     { ...row, note: { kind: 'color', arriving: '#3366cc80', used: '#3366cc' } },
-    { ...row, note: { kind: 'absence', state: 'nothing', stored: '31' } },
-    { ...row, arriving: { kind: 'value', value: '7', stored: '20' } },
+    { ...row, note: { kind: 'wire', state: 'nothing', incoming: [], stored: ['31'] } },
+    { ...row, arriving: { kind: 'wire', state: 'expected', incoming: ['7'], stored: ['20'] } },
   ]
   let next = 0
   trigger.addEventListener('click', () => setFocus(states[next++]!))
@@ -43,23 +43,24 @@ it('renders wired-row facts recorded by an ownerless event, updates their locale
   </AppProductStringsProvider>, boundary)
 
   trigger.click()
-  await vi.waitFor(() => expect(boundary.textContent).toContain("The wire's value is not known yet."))
-  expect(boundary.textContent).toContain('Stored 12, used again when the wire is removed.')
+  await vi.waitFor(() => expect(boundary.textContent).toContain('Not known until it runs'))
+  expect(boundary.textContent).toContain('Stored (used when disconnected): 12')
   setLocale('zh')
-  expect(boundary.textContent).toContain(chinese['product.fieldUnknownArrival'])
-  expect(boundary.textContent).not.toContain("The wire's value is not known yet.")
+  expect(boundary.textContent).toContain(chinese['canvas.hover.widget.unknown'])
+  expect(boundary.textContent).toContain(chinese['canvas.hover.widget.stored'].replace('{value}', '12'))
+  expect(boundary.textContent).not.toContain('Not known until it runs')
   setLocale('en')
 
   trigger.click()
   expect(boundary.textContent).toContain('The wire brings #3366cc80.')
   expect(boundary.textContent).toContain('This field does not use opacity, so #3366cc is used.')
   trigger.click()
-  expect(boundary.textContent).toContain('Nothing arrives: the node feeding this wire was skipped.')
-  expect(boundary.textContent).toContain('Stored 31, used again when the wire is removed.')
+  expect(boundary.textContent).toContain('Nothing: the node this wire comes from was skipped')
+  expect(boundary.textContent).toContain('Stored (used when disconnected): 31')
   expect(boundary.textContent).not.toContain('#3366cc80')
   trigger.click()
-  expect(boundary.textContent).toContain('The wire brings 7.')
-  expect(boundary.textContent).toContain('Stored 20, used again when the wire is removed.')
+  expect(boundary.textContent).toContain('From wire: 7')
+  expect(boundary.textContent).toContain('Stored (used when disconnected): 20')
   expect(boundary.querySelector('input, textarea')).toBeNull()
   boundary.querySelector('[data-testid="row-focus"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   expect(boundary.querySelector('[data-testid="row-focus"]')).toBeNull()

@@ -1,4 +1,5 @@
-import { defaultTokens, presentedType, type LayoutRow, type PinLayout } from '@dinkster/canvas'
+import { defaultTokens, presentedType, widgetValueText, type CompanionDisplay, type LayoutRow, type PinLayout } from '@dinkster/canvas'
+import { widgetValueOf, type WidgetRegistry } from '@dinkster/core'
 import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, formatWidgetDisplayValue, isIntegerWidgetValue, isNumberWidget, recordTypeLabel, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
 import { storedNumberNote } from './widget-commit.js'
 import { wireDescription } from './wire-description.js'
@@ -10,8 +11,7 @@ export interface CanvasTooltipContext {
   readonly typeDisplayNames?: TypeDisplayNames | undefined
   readonly resolveSchema?: (type: string) => any
   readonly resolvePack?: (id: string) => any
-  /** The row view's whole-value readout lines, when the view writes one. */
-  readonly widgetReadout?: (row: { readonly viewId: string; readonly spec: WidgetSpec }, value: Json) => readonly string[] | undefined
+  readonly widgets?: WidgetRegistry
   /** Text lines the tooltip holds while staying wholly on screen. */
   readonly tooltipLines?: number
   readonly measureLine?: (text: string) => number
@@ -20,13 +20,69 @@ export interface CanvasTooltipContext {
 /** Items a widget readout lists before it says how many more there are. */
 export const WIDGET_READOUT_ITEMS = 20
 
+type FieldRow = Extract<LayoutRow, { kind: 'widget' }>
+
+export function storedFieldValue(row: FieldRow, values: NodeData['values']): Json | undefined {
+  return row.derivedValue ?? (Object.hasOwn(values, row.valueKey) ? values[row.valueKey]
+    : row.automatic?.value ?? (row.recordSelection?.depth ? undefined : effectiveWidgetDefault(row.spec)))
+}
+
+function fieldReadout(row: FieldRow, value: Json | undefined, widgets?: WidgetRegistry): readonly string[] {
+  if (row.viewId === 'core.secret') return []
+  if (isNumberWidget(row.spec)) return [formatWidgetDisplayValue(value, row.spec)]
+  if (widgets && value !== undefined) {
+    try {
+      const view = widgets.viewsFor(row.spec.widgetType).find((view) => view.id === row.viewId)
+      if (view?.readout) return view.readout(value, row.spec)
+      // Compact text views draw only the first line, sometimes with a placeholder.
+      if (widgetValueOf(row.spec) !== 'text') {
+        const summary = widgetValueText(widgets, row.viewId, value, row.spec)
+        if (summary !== undefined) return summary === null ? [] : [summary]
+      }
+    } catch { /* Fall back to the plain value if the view cannot read it. */ }
+  }
+  return [formatReadOnlyWidgetValue(value, row.spec)]
+}
+
+export function wiredField(row: FieldRow, value: Json | undefined, companion: CompanionDisplay | undefined, widgets?: WidgetRegistry) {
+  const state = companion?.state ?? (companion?.stale ? 'stale' : companion ? 'expected' : 'unknown')
+  return {
+    kind: 'wire' as const, state,
+    incoming: state === 'nothing' || state === 'unknown' ? [] : fieldReadout(row, companion?.value, widgets),
+    stored: fieldReadout(row, value, widgets),
+  }
+}
+
+export function wiredFieldLines(field: ReturnType<typeof wiredField>, message: typeof translate, context: CanvasTooltipContext = {}, room = Infinity) {
+  const measure = context.measureLine ?? (() => 1)
+  const label = (lines: readonly string[], key: string) => lines.map((value, i) => {
+    if (i !== 0) return value
+    if (!value.includes('\n')) return message(key, { value })
+    // Start both blocks at the same edge. A constrained hover still needs both labels.
+    const full = message(key, { value: `\n${value}` })
+    if (measure(full) <= room / 2) return full
+    return message(key, { value: `${value.slice(0, value.indexOf('\n')).trimEnd()}...` })
+  })
+  const incoming = field.state === 'nothing' || field.state === 'unknown'
+    ? [message(`canvas.hover.widget.${field.state}`)]
+    : label(field.incoming, `canvas.hover.widget.${field.state === 'expected' ? 'arriving' : field.state}`)
+  const stored = label(field.stored, 'canvas.hover.widget.stored')
+  // Reserve the stored summary and remainder before spending room on incoming items.
+  const storedMinimum = stored.length === 0 ? 0 : measure(stored[0]!) +
+    (stored.length > 1 ? measure(message('widgetSummary.more', { count: stored.length - 1 })) : 0)
+  const incomingMinimum = incoming.length === 0 ? 0 : measure(incoming[0]!)
+  const storedRoom = Math.min(storedMinimum, Math.max(0, room - incomingMinimum))
+  const shown = widgetValueLines(incoming, context, room - storedRoom)
+  return [...shown, ...widgetValueLines(stored, context, room - shown.reduce((sum, line) => sum + measure(line), 0))]
+}
+
 /**
  * A row value's readout: its summary line, then up to WIDGET_READOUT_ITEMS
  * more lines and a count of the rest, using at most `room` lines in all so
  * a long list never runs off screen. Empty when the row has no value of its
  * own to read.
  */
-function widgetValueLines(readout: readonly string[], context: CanvasTooltipContext, room: number, messageKey: string | undefined): readonly string[] {
+function widgetValueLines(readout: readonly string[], context: CanvasTooltipContext, room: number, messageKey?: string): readonly string[] {
   const measure = context.measureLine ?? (() => 1)
   const [head, ...items] = readout
   if (head === undefined) return []
@@ -261,10 +317,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
       return pin === undefined ? undefined : repeatMarkTooltip(pin)
     }
     const options = row.spec.options ?? {}
-    const values = t.hit.node.node.values ?? {}
-    const value = Object.prototype.hasOwnProperty.call(values, row.valueKey)
-      ? values[row.valueKey]
-      : row.automatic?.value ?? effectiveWidgetDefault(row.spec)
+    const value = storedFieldValue(row, t.hit.node.node.values ?? {})
     if (!t.connected && row.viewId === 'core.asset' && row.spec.selection !== true && row.spec.place !== true &&
       row.spec.kind?.split('/', 1)[0] !== 'model' && typeof value === 'string') {
       return { lines: [translate('canvas.hover.widget.missingFile', { name: value.split(/[\\/]/).filter(Boolean).at(-1) ?? value })] }
@@ -285,48 +338,20 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
       (note === undefined ? 0 : measure(note)) -
       (help ? measure(help) : 0) -
       (opts.detailed ? detail.reduce((sum, line) => sum + measure(line), 0) : 0)
-    const state = t.companion?.state ?? (t.companion?.stale ? 'stale' : t.companion ? 'expected' : undefined)
-    const absence = state === 'nothing' ? translate('canvas.hover.widget.nothing')
-      : state === 'unknown' ? translate('canvas.hover.widget.unknown') : undefined
-    const messageKey = absence !== undefined || saveTarget && !t.connected ? undefined : state === 'expected'
-      ? 'canvas.hover.widget.arriving'
-      : state === 'cached'
-        ? 'canvas.hover.widget.cached'
-        : state === 'stale'
-          ? 'canvas.hover.widget.stale'
-          : state === 'estimate'
-            ? 'canvas.hover.widget.estimate'
-            : t.connected
-              ? 'canvas.hover.widget.stored'
-              : 'canvas.hover.widget.value'
-    const incomingValue = t.companion?.value ?? value
-    const readout = (value: Json): readonly string[] =>
-      isNumberWidget(row.spec)
-        ? [formatWidgetDisplayValue(value, row.spec)]
-        : context.widgetReadout?.(row, value) ?? [formatReadOnlyWidgetValue(value, row.spec)]
-    const incomingReadout = absence === undefined
-      ? saveTarget && !t.connected && t.destination !== undefined ? [t.destination] : readout(incomingValue) : [absence]
-    const storedReadout = t.companion && t.connected
-      ? readout(value)
-        .map((text, index) => index === 0 ? translate('canvas.hover.widget.reused', { value: text }) : text) : []
-    const storedMinimum = storedReadout.length === 0 ? 0 : measure(translate('canvas.hover.widget.stored', { value: storedReadout[0]! })) +
-      (storedReadout.length > 1 ? measure(translate('widgetSummary.more', { count: storedReadout.length - 1 })) : 0)
-    const incomingMinimum = incomingReadout.length === 0 ? 0 : measure(messageKey === undefined ? incomingReadout[0]! : translate(messageKey, { value: incomingReadout[0]! }))
-    // Reserve the stored summary and remainder before spending room on incoming items.
-    const storedRoom = Math.min(storedMinimum, Math.max(0, room - incomingMinimum))
-    const incoming = widgetValueLines(incomingReadout, context, room - storedRoom, messageKey)
-    const stored = t.companion && t.connected
-      ? widgetValueLines(storedReadout, context, room - incoming.reduce((sum, line) => sum + measure(line), 0), 'canvas.hover.widget.stored') : []
+    const wire = t.connected ? wiredField(row, value, t.companion, context.widgets) : undefined
+    const readout = wire ? wire.incoming : saveTarget && t.destination !== undefined ? [t.destination] : fieldReadout(row, value, context.widgets)
+    const lines = wire ? wiredFieldLines(wire, translate, context, room)
+      : widgetValueLines(readout, context, room, saveTarget ? undefined : 'canvas.hover.widget.value')
     return {
       title: row.name ?? row.label,
       ...(note === undefined ? {} : { note }),
-      lines: [...incoming, ...stored, ...(help ? [help] : []), ...(!t.connected && saveTarget ? [
+      lines: [...lines, ...(help ? [help] : []), ...(!t.connected && saveTarget ? [
         typeof options['suffix'] === 'string' && options['suffix'].trim() !== ''
           ? translate('saveTargetWidget.namingWithSuffix', { suffix: options['suffix'].trim() })
           : translate('saveTargetWidget.naming'),
       ] : [])],
       ...(opts.detailed && detail.length ? { detail } : {}),
-      ...(context.measureLine === undefined && (incomingReadout.length > 1 || storedReadout.length > 1) ? { fit: (lines: number, measureLine: (text: string) => number) =>
+      ...(context.measureLine === undefined && (readout.length > 1 || (wire?.stored.length ?? 0) > 1 || wire && lines.some((line) => line.includes('\n'))) ? { fit: (lines: number, measureLine: (text: string) => number) =>
         resolveCanvasTooltip(target, opts, { ...context, tooltipLines: lines, measureLine })! } : {}),
     }
   }
