@@ -126,19 +126,24 @@ function interactionHarness(
       timeStamp: 0, target: {}, preventDefault: () => undefined, ...extra,
     })
   const swapScene = (next: Scene) => { currentScene = next }
+  const clickSocket = (x: number, y: number, modifiers: Partial<MouseEvent> = {}) => {
+    fire('pointermove', x, y, { pointerType: 'mouse', buttons: 0 })
+    fire('pointerdown', x, y, { pointerType: 'mouse', buttons: 1, ...modifiers })
+    fire('pointerup', x, y, { pointerType: 'mouse', buttons: 0, ...modifiers })
+  }
   const replaceScene = (next: Scene) => {
     currentScene = next
     for (const l of sceneReplacedListeners) l(next)
   }
   return {
-    controller, renderer, fire, fireWindow, dispatched, overlays, replaceScene, swapScene,
+    controller, renderer, fire, fireWindow, clickSocket, dispatched, overlays, replaceScene, swapScene,
     setViewportOffset: (x: number, y: number) => { viewportOffset = { x, y } },
     setViewportTransform: (x: number, y: number, scale: number) => { viewportOffset = { x, y }; viewportScale = scale },
     setPointerCapture, releasePointerCapture,
   }
 }
 
-it('revives a kept list input through the frame or entered wall with one Undo and Redo', () => {
+it.each(['click', 'drag'])('revives a kept list input through the frame or entered wall with one Undo and Redo (%s)', (mode) => {
   const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
   const list: TypeExpr = { kind: 'list', element: image }
   const schema: NodeSchema = { type: 'List', displayName: 'List', category: 'test', source: 'v3', isOutputNode: false,
@@ -179,9 +184,15 @@ it('revives a kept list input through the frame or entered wall with one Undo an
       return result
     } })
     const [start, end] = reverse ? [b, a] : [a, b]
-    harness.fire('pointerdown', start.x, start.y)
-    harness.fire('pointermove', end.x, end.y)
-    harness.fire('pointerup', end.x, end.y)
+    if (mode === 'click') {
+      harness.clickSocket(start.x, start.y)
+      expect(store.doc).toEqual(before)
+      harness.clickSocket(end.x, end.y)
+    } else {
+      harness.fire('pointerdown', start.x, start.y)
+      harness.fire('pointermove', end.x, end.y)
+      harness.fire('pointerup', end.x, end.y)
+    }
     expect(boundaryItems(store.doc.graphs.body!.boundary, 'inputs')[0]!.binds, `${entered}/${reverse}`).toEqual({ kind: 'port', node: 'fresh', port: 'list' })
     expect(store.doc.graphs.root).toEqual(before.graphs.root)
     const after = store.doc
@@ -3250,14 +3261,16 @@ describe('node-body link drops', () => {
       return scene
     }
 
-    it('wires the first free field inside that fits and names it on the row', () => {
+    it.each(['click', 'drag'])('wires the first free field inside that fits and names it on the row (%s)', (mode) => {
       const harness = interactionHarness(closedScene(true))
-      harness.fire('pointerdown', 110, 32)
+      if (mode === 'click') harness.clickSocket(110, 32)
+      else harness.fire('pointerdown', 110, 32)
       harness.fire('pointermove', 250, 35)
       const overlay = harness.overlays.at(-1) as any
       expect(overlay.hoveredBox).toEqual({ nodeId: 'n2', boxId: 'sampling', target: 'free field' })
       expect(overlay.ghostLink).toMatchObject({ x2: 200, y2: 10 + (21 + 44) / 2 })
-      harness.fire('pointerup', 250, 35)
+      if (mode === 'click') harness.clickSocket(250, 35)
+      else harness.fire('pointerup', 250, 35)
       expect(harness.dispatched.at(-1)).toMatchObject({
         command: 'link.connect', params: { to: { node: 'n2', port: 'free' } },
       })
@@ -4324,6 +4337,17 @@ describe('modifier parity across link endpoint kinds', () => {
     return scene
   }
 
+  it.each([false, true])('clicks between a widget tap and subgraph output (reverse: %s)', (reverse) => {
+    const h = interactionHarness(tapBoundaryScene(false))
+    h.fire('pointermove', 50, 30)
+    h.clickSocket(reverse ? 300 : 110, 32)
+    expect(h.dispatched).toEqual([])
+    h.clickSocket(reverse ? 110 : 300, 32)
+    expect(h.dispatched).toEqual([{
+      command: 'boundary.setBinding', params: { graphId: 'g0', side: 'outputs', itemId: 'result', node: 'n1', tap: 'amount' },
+    }])
+  })
+
   const tapBoundaryExposureCases = [
     { name: 'fresh tap drag', connected: false, startX: 110, altKey: false },
     { name: 'Alt fan-out from a tap link', connected: true, startX: 200, altKey: true },
@@ -5194,6 +5218,63 @@ describe('gesture ownership and cancellation', () => {
   }
 
   const differentGraph = (): Scene => ({ ...interactionScene(), graphId: 'g1' })
+
+  it('keeps a click below the drag threshold through invalid targets, but never latches a drag or touch', () => {
+    const h = interactionHarness(linkDropScene())
+    const mouse = { pointerType: 'mouse' }
+    h.fire('pointerdown', 110, 32, mouse)
+    h.fire('pointermove', 113, 32, mouse)
+    h.fire('pointerup', 113, 32, mouse)
+    h.clickSocket(150, 120)
+    h.clickSocket(250, 36)
+    h.fire('pointermove', 200, 34, { ...mouse, buttons: 0 })
+    expect(h.renderer.getOverlay().ghostLink).toMatchObject({ x1: 110, x2: 200 })
+    expect(h.dispatched).toEqual([])
+    h.clickSocket(200, 34)
+    expect(h.dispatched).toEqual([{ command: 'link.connect', params: {
+      graphId: 'g0', from: { node: 'n1', port: 'out' }, to: { node: 'n2', port: 'in' },
+    } }])
+    h.fire('pointerdown', 110, 32, mouse)
+    h.fire('pointermove', 114, 32, mouse)
+    h.fire('pointerup', 110, 32, mouse)
+    expect(h.renderer.getOverlay().ghostLink).toBeUndefined()
+    h.fire('pointerdown', 110, 32, { pointerType: 'touch' })
+    h.fire('pointerup', 110, 32, { pointerType: 'touch' })
+    h.fire('pointermove', 200, 34, mouse)
+    expect(h.renderer.getOverlay().ghostLink).toBeUndefined()
+    expect(h.dispatched).toHaveLength(1)
+  })
+
+  it.each(['escape', 'blur', 'graph', 'tab'])('cancels a pending rewire without disconnecting on %s', (reason) => {
+    const h = interactionHarness(connectedLinkScene())
+    h.controller.setSelectionOwner('first')
+    h.clickSocket(200, 34)
+    h.clickSocket(110, 32)
+    h.fire('pointermove', 150, 80, { buttons: 0 })
+    expect(h.renderer.getOverlay().ghostLink).toBeDefined()
+    if (reason === 'escape') h.fireWindow('keydown', { code: 'Escape' })
+    if (reason === 'blur') h.fireWindow('blur')
+    if (reason === 'graph') h.replaceScene(differentGraph())
+    if (reason === 'tab') h.controller.setSelectionOwner('second')
+    h.fire('pointermove', 400, 100, { buttons: 0 })
+    expect(h.renderer.getOverlay().ghostLink).toBeUndefined()
+    expect(h.renderer.getOverlay().hiddenLinkIds).toBeUndefined()
+    expect(h.dispatched).toEqual([])
+  })
+
+  it('can start at a reroute or Shift-click a wired input to replace its driver with that reroute', () => {
+    for (const reverse of [false, true]) {
+      const h = interactionHarness(reverse ? connectedLinkScene() : linkDropScene())
+      if (reverse) h.clickSocket(200, 34, { shiftKey: true })
+      else h.clickSocket(400 + REROUTE_SOCKET_OFFSET, 100)
+      expect(h.dispatched).toEqual([])
+      if (reverse) h.clickSocket(400, 100)
+      else h.clickSocket(200, 34)
+      expect(h.dispatched).toEqual([{ command: 'link.connect', params: {
+        graphId: 'g0', from: { reroute: 'r1' }, to: { node: 'n2', port: 'in' },
+      } }])
+    }
+  })
 
   it('rewires away and compacts the old destination in one batch', () => {
     const scene = connectedLinkScene() as any
@@ -9249,7 +9330,7 @@ it('asks what an occupied socket could take only when the wire reaches its node,
     nets: {}, reroutes: {} },
   }, view: { graphs: { root: { nodes: { source: { position: { x: 0, y: 0 } },
     near: { position: { x: 400, y: 0 } }, far: { position: { x: 400, y: 300 } } } } } } }).document!
-  for (const releaseEarly of [false, true]) {
+  for (const mode of ['wait', 'early', 'click', 'cancel']) {
     const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined, () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
     const built = buildScene({ document, graphId: 'root', resolve, tokens: defaultTokens,
       measure: (text) => text.length * 6, widgetMeasure: Object.assign(() => ({ viewId: 'core.line', rows: 1 }), { representations: builtInWidgetLooks }) })
@@ -9272,7 +9353,9 @@ it('asks what an occupied socket could take only when the wire reaches its node,
     const to = near.layout.pins.find((pin) => pin.direction === 'in')!
     const targets = () => (harness.overlays.at(-1) as { dropTargets?: ReadonlySet<string> }).dropTargets
     const key = dropTargetKey('near', 'value', 'in')
-    harness.fire('pointerdown', source.x + source.layout.width, source.y + from.y)
+    const click = mode === 'click' || mode === 'cancel'
+    if (click) harness.clickSocket(source.x + source.layout.width, source.y + from.y)
+    else harness.fire('pointerdown', source.x + source.layout.width, source.y + from.y)
     harness.fire('pointermove', 250, 500)
     expect(asked).toEqual([])
     // Two nodes are asked about before either answer arrives; both answers count.
@@ -9280,11 +9363,18 @@ it('asks what an occupied socket could take only when the wire reaches its node,
     harness.fire('pointermove', near.x, near.y + to.y)
     expect(asked).toEqual([['far.value'], ['near.value']])
     expect(targets()?.has(key)).toBe(false)
-    if (releaseEarly) harness.fire('pointerup', near.x, near.y + to.y)
+    if (click) harness.clickSocket(near.x, near.y + to.y)
+    if (mode === 'cancel') harness.fireWindow('keydown', { code: 'Escape' })
+    if (mode === 'early') harness.fire('pointerup', near.x, near.y + to.y)
     expect(store.doc).toEqual(document)
     for (const answer of answers) answer()
     await new Promise((settled) => setTimeout(settled, 0))
-    if (!releaseEarly) {
+    if (mode === 'cancel') {
+      expect(store.doc).toEqual(document)
+      harness.controller.dispose()
+      continue
+    }
+    if (mode === 'wait') {
       expect(targets()?.has(key)).toBe(true)
       harness.fire('pointermove', 250, 500)
       expect([...targets()!].sort()).toEqual([dropTargetKey('far', 'value', 'in'), key].sort())
