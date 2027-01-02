@@ -135,6 +135,8 @@ import {
 import { useSignal } from "../solid-adapter.js";
 import { clearProjectBrowserState, DEFAULT_PROJECT_ID } from "../projects.js";
 import {
+  canAutoSelect,
+  type LocalInstallationFacts,
   readProjectInstallation,
   readSupervisorStatusRecord,
   urlForView,
@@ -270,6 +272,7 @@ export interface ProjectsSource {
   /** Every installation, the one that is open, if any, the state of its engine, and whether the process can open folders. */
   installations(): Promise<{
     readonly all: readonly PageInstallation[];
+    readonly soleRegistered?: PageInstallation;
     readonly open?: PageInstallation;
     readonly installationIds?: ReadonlyMap<string, string>;
     readonly homeId?: string;
@@ -531,6 +534,7 @@ export function processSource(
             current?.name ?? opened.name,
           )
         : undefined;
+      const soleRegistered = all.length === 1 ? all[0] : undefined;
       if (open && !all.some((row) => row.root === open.root)) all.unshift(open);
       const installationIds = new Map<string, string>();
       for (const row of rows.installations ?? []) {
@@ -551,6 +555,7 @@ export function processSource(
       }
       return {
         all,
+        ...(soleRegistered ? { soleRegistered } : {}),
         ...(open ? { open } : {}),
         ...(installationIds.size > 0 ? { installationIds } : {}),
         ...(typeof status.homeId === "string" && status.homeId !== ""
@@ -1706,23 +1711,20 @@ export function ProjectsView(props: {
       retryOpening()?.projectId === project().id ? retryOpening() : undefined;
     const openFailure = () =>
       retryFailure() ?? (here()?.failed === undefined ? undefined : here());
-    const installation = () =>
-      installations()?.all.find(
-        (row) => row.root === bindingPage.value()?.root,
-      );
-    const softwarePage = createPageLoad<
-      | {
-          readonly build: { readonly version: string; readonly channel?: string | null } | null;
-        }
-      | undefined
-    >();
+    const saved = () => installations()?.all.find((row) => row.root === bindingPage.value()?.root);
+    const candidate = () => bindingPage.value()?.root === null && bindingPage.value()?.preferredEnvironmentId === null
+      ? installations()?.soleRegistered : undefined;
+    type Software = LocalInstallationFacts & {
+      readonly build: { readonly version: string; readonly channel?: string | null } | null;
+    };
+    const softwarePage = createPageLoad<Software | undefined>();
+    const installation = () => saved() ?? (canAutoSelect(softwarePage.value()) ? candidate() : undefined);
+    const alternatives = () => (installations()?.all ?? []).filter((row) => row.root !== installation()?.root);
     const softwareRead = createMemo(() => {
-      const root = installation()?.root;
+      const root = (saved() ?? candidate())?.root;
       if (!root) return async () => undefined;
-      return dataRead<ReturnType<typeof softwarePage.value>>("", "installation-facts", [root], () =>
-        supervisorApi("").installations.facts<{
-          readonly build: { readonly version: string; readonly channel?: string | null } | null;
-        }>(root),
+      return dataRead<Software | undefined>("", "installation-facts", [root], () =>
+        supervisorApi("").installations.facts<Software>(root),
       );
     });
     createEffect(() => {
@@ -1732,9 +1734,11 @@ export function ProjectsView(props: {
     const installationPending = () =>
       !noInstallations() &&
       (installations() === undefined ||
+        (candidate() && softwarePage.pending()) ||
         (bindingPage.value() === undefined && !bindingPage.error()));
     const openWorkflow = (workflowId?: string) => {
-      const target = installation();
+      // Let Shell recheck automatic choices at open time.
+      const target = saved();
       setBannerShown(true);
       if (workflowId === undefined)
         props.shell.openProject(project().id, target, project().name);
@@ -1853,15 +1857,14 @@ export function ProjectsView(props: {
             <Show
               when={firstRun()}
               fallback={
-                <Show when={(installations()?.all.length ?? 0) > 0}>
+                <Show when={!installationPending() && alternatives().length > 0}>
                   <ProductMenu
-                    label={message("projects.facts.rememberHere")}
+                    label={message(bindingPage.value()?.preferredEnvironmentId ? "projects.facts.changeSaved" : "projects.facts.saveInstallation")}
+                    heading={message("projects.facts.saveScope")}
                     disabled={installationChanging()}
-                    items={(installations()?.all ?? []).map((row) => ({
+                    items={alternatives().map((row) => ({
                       label: row.name,
-                      onSelect: () => {
-                        void selectInstallation(project(), row.root);
-                      },
+                      onSelect: () => void selectInstallation(project(), row.root),
                     }))}
                   />
                 </Show>
@@ -1933,10 +1936,11 @@ export function ProjectsView(props: {
                             ]),
                       ]}
                     />
-                    <Show when={(installations()?.all.length ?? 0) > 0}>
+                    <Show when={!installationPending() && alternatives().length > 0}>
                       <ProductMenu
-                        label={message("projects.run.once")}
-                        items={(installations()?.all ?? []).map((row) => ({
+                        label={message("projects.action.openWith")}
+                        heading={message("projects.action.sessionOnly")}
+                        items={alternatives().map((row) => ({
                           label: row.name,
                           onSelect: () => props.shell.openProject(project().id, row, project().name),
                         }))}

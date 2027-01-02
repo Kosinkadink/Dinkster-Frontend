@@ -26,6 +26,13 @@ Loading and request failures are shown without substituting a local project list
 - **Open in new window** (desktop) opens an additional workspace window bound to the
   chosen project. In the browser it opens a new tab on that project.
 
+Opening a project does not run a workflow. **Open** uses the saved installation
+for this project on this computer. Without a saved choice, it uses a single
+ready local or WSL installation if that is the only installation registered.
+It never substitutes another installation for an unavailable saved choice.
+**Open with...** chooses an installation for this session only. Use **Save
+installation** or **Change saved installation** to set the choice for future opens.
+
 Existing projects open for editing without starting installation setup, even
 with an empty workflow and no available engine. Explicitly requested setup and
 the standalone editor's first-run setup remain available.

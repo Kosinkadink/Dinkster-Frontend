@@ -72,6 +72,7 @@ test("portable projects retain unresolved work without an engine and remember on
     project: project.id,
   };
   const roots = ["/stable", "/nightly"];
+  let hostKind = "local";
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
   await page.addInitScript(
     ({ original }) => {
@@ -131,7 +132,7 @@ test("portable projects retain unresolved work without an engine and remember on
       });
     if (url.pathname === "/supervisor/installations/facts")
       return route.fulfill({
-        json: { environmentId: actualEnvironmentId, build: { version: "0.0.24", channel: "stable" } },
+        json: { environmentId: actualEnvironmentId, current: 1, host: { kind: hostKind }, build: { version: "0.0.24", channel: "stable" } },
       });
     if (url.pathname === "/supervisor/setup/active")
       return route.fulfill({ json: { activeJob: null } });
@@ -143,7 +144,7 @@ test("portable projects retain unresolved work without an engine and remember on
           homeId: "portable-home",
           state: engineRoot ? "ready" : "stopped",
           ...(engineRoot ? { open: { root: engineRoot, engine: "main" } } : {}),
-          installations: 2,
+          installations: roots.length,
           projectsFolder: "/projects",
         },
       });
@@ -304,10 +305,12 @@ test("portable projects retain unresolved work without an engine and remember on
   await expect(page.getByTestId("projects-page")).toBeVisible();
   await expect(page.getByRole("option").filter({ hasText: project.name })).toContainText("Opened just now");
   const remember = page.getByRole("button", {
-    name: "Remember here",
+    name: "Save installation",
     exact: true,
   });
   await remember.click();
+  await expect(page.getByText("For this project on this computer")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("save-choice.png") });
   await expect(
     page.getByRole("menuitem", { name: "Production", exact: true }),
   ).toBeVisible();
@@ -329,10 +332,11 @@ test("portable projects retain unresolved work without an engine and remember on
   await page.screenshot({ path: testInfo.outputPath("remembered.png") });
   expect(engineStarts).toBe(0);
   available = false;
+  roots.shift();
   project.lastOpenedAt = new Date(Date.now() - 58 * 60_000).toISOString();
   await page.reload();
   await expect(
-    page.getByText("Remembered installation unavailable here (stable-id)", {
+    page.getByText("Saved installation unavailable here (stable-id)", {
       exact: true,
     }),
   ).toBeVisible();
@@ -340,13 +344,13 @@ test("portable projects retain unresolved work without an engine and remember on
   const wide = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("option").filter({ hasText: project.name }).click();
-  await expect(remember).toBeVisible();
+  await expect(page.getByRole("button", { name: "Change saved installation" })).toBeVisible();
   await page
     .getByRole("button", { name: "Retry", exact: true })
     .first()
     .click();
   await expect(
-    page.getByText("Remembered installation unavailable here (stable-id)", {
+    page.getByText("Saved installation unavailable here (stable-id)", {
       exact: true,
     }),
   ).toBeVisible();
@@ -361,7 +365,10 @@ test("portable projects retain unresolved work without an engine and remember on
   await page.screenshot({ path: testInfo.outputPath("create-unselected.png") });
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   holdOpened = true;
-  await page.getByRole("button", { name: "Run once", exact: true }).click();
+  const openWith = page.getByRole("button", { name: "Open with\u2026", exact: true });
+  await openWith.click();
+  await expect(page.getByText("For this session only")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("session-choice.png") });
   await page.getByRole("menuitem", { name: "Nightly experiments", exact: true }).click();
   await expect(page.getByTestId("app-shell")).toHaveAttribute("data-view", "editor");
   await expect(page.getByTestId("queue-button")).toBeEnabled();
@@ -382,7 +389,7 @@ test("portable projects retain unresolved work without an engine and remember on
   await expect(page.getByRole("button", { name: "Select run target", exact: true })).toBeVisible();
   expect(submissions).toEqual([]);
   await page.getByRole("button", { name: "Select run target", exact: true }).click();
-  await page.getByRole("button", { name: "Run once", exact: true }).click();
+  await openWith.click();
   await page.getByRole("menuitem", { name: "Nightly experiments", exact: true }).click();
   await expect(page.getByTestId("queue-button")).toBeEnabled();
   expect(preference).toBe("stable-id");
@@ -395,7 +402,7 @@ test("portable projects retain unresolved work without an engine and remember on
   await expect(page.getByText("The run target changed. Reselect an installation before running again.", { exact: true }).first()).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("environment-changed.png") });
   await page.getByRole("button", { name: "Select run target", exact: true }).click();
-  await page.getByRole("button", { name: "Run once", exact: true }).click();
+  await openWith.click();
   await page.getByRole("menuitem", { name: "Nightly experiments", exact: true }).click();
   await expect(page.getByTestId("queue-button")).toBeEnabled();
   await page.getByTestId("queue-button").click();
@@ -405,6 +412,7 @@ test("portable projects retain unresolved work without an engine and remember on
   expect(bindingWrites).toBe(1);
   await page.screenshot({ path: testInfo.outputPath("run-once-reselected.png") });
   available = true;
+  roots.unshift("/stable");
   await page.goto("/");
   const projectRow = page.getByRole("option").filter({ hasText: project.name });
   await expect(projectRow).toContainText("Opened");
@@ -416,4 +424,25 @@ test("portable projects retain unresolved work without an engine and remember on
   await expect(page.getByTestId("queue-button")).toBeEnabled();
   await expect.poll(() => opened).toBe(previousOpens + 1);
   expect(engineRoot).toBe("/stable");
+
+  preference = null;
+  roots.pop();
+  engineRoot = undefined;
+  hostKind = "remote";
+  await page.goto("/");
+  await projectRow.click();
+  await expect(openWith).toBeVisible();
+  await expect(page.getByText("No installation", { exact: true })).toBeVisible();
+  hostKind = "local";
+  await page.goto("/");
+  await projectRow.click();
+  await expect(page.locator(".dinkster-project-fact").filter({ hasText: "Production" })).toBeVisible();
+  await expect(openWith).toHaveCount(0);
+  await expect(remember).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("single-local.png") });
+  await page.getByTestId("projects-open").click();
+  await expect(page.getByTestId("queue-button")).toBeEnabled();
+  expect(engineRoot).toBe("/stable");
+  expect(bindingWrites).toBe(1);
+  expect(submissions).toHaveLength(2);
 });

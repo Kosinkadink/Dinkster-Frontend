@@ -137,8 +137,8 @@ it('refuses a managed Home run without an explicitly selected target while keepi
     const original = tab.store.doc
     await app.queue(tab)
     expect(app.problems.get().find((problem) => problem.code === 'submit.targetRequired')?.message)
-      .toBe('Choose Run once or Remember here in Projects before running.')
-    expect(root.textContent).toContain('Choose Run once or Remember here in Projects before running.')
+      .toBe('Choose an installation in Projects before running.')
+    expect(root.textContent).toContain('Choose an installation in Projects before running.')
     expect(tab.store.doc).toBe(original)
   } finally { app.dispose() }
 })

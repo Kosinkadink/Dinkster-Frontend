@@ -680,6 +680,17 @@ export async function readInstallationFrontends(): Promise<
   );
 }
 
+export interface LocalInstallationFacts {
+  environmentId?: string;
+  current?: number | null;
+  host?: { kind: string };
+}
+
+export function canAutoSelect(facts: LocalInstallationFacts | undefined): boolean {
+  return !!facts?.environmentId && facts.current != null &&
+    (facts.host?.kind === "local" || facts.host?.kind === "wsl");
+}
+
 export async function readProjectInstallation(
   project: string,
   expectedProjectUid?: string,
@@ -696,13 +707,8 @@ export async function readProjectInstallation(
     if (data?.installations.length !== 1) return undefined;
     const row = data.installations[0]!;
     try {
-      const facts = await supervisorApi("").installations.facts<{
-        environmentId?: string;
-        current?: number | null;
-        host?: { kind: string };
-      }>(row.root);
-      if (!facts.environmentId || facts.current == null ||
-        (facts.host?.kind !== "local" && facts.host?.kind !== "wsl")) return undefined;
+      const facts = await supervisorApi("").installations.facts<LocalInstallationFacts>(row.root);
+      if (!canAutoSelect(facts)) return undefined;
       // This is a session choice, never a write to the project's remembered preference.
       return { ...row, engine: "main" };
     } catch {
