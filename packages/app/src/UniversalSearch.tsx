@@ -11,6 +11,7 @@ import {
 import {
   createSearchSession,
   decodeSearchHostAction,
+  subgraphDefIdOf,
   type SearchGroup,
   type SearchHostAction,
   type SearchResult,
@@ -25,6 +26,7 @@ import SquareTerminal from "lucide-solid/icons/square-terminal";
 import Workflow from "lucide-solid/icons/workflow";
 import {
   BlueprintIcon,
+  SubgraphIcon,
   ProductSearch,
   ProductSearchNodePreview,
   ProductLoading,
@@ -365,7 +367,9 @@ export function UniversalSearch(props: { app: AppState }) {
   };
   const row = (ref: RowRef & { readonly key: string }): ProductSearchRow => {
     const { group, item } = ref;
-    const icon = KIND_ICONS[group.id];
+    const icon = group.id === "core.blueprints" && subgraphDefIdOf(item.id) !== undefined
+      ? SubgraphIcon
+      : KIND_ICONS[group.id];
     const action = hostAction(item);
     const setting = switchSetting(action);
     const base: ProductSearchRow = {

@@ -11,6 +11,10 @@ canvas-bounds changes recalculate containment.
 
 ## Search and browsing
 
+The palette and universal search show a framed workflow icon for a workflow
+subgraph, a compass for a blueprint, and a panel for a node, even when all
+three share a name.
+
 The palette uses `ProductSearch` for the field, kind tabs, one-line results,
 type menus and beside-list preview, with no key-hint footer. The input owns an option-only
 listbox through `aria-controls` and `aria-activedescendant`. Up/Down changes

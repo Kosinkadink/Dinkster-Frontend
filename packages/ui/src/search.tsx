@@ -13,7 +13,8 @@ import {
   type JSX,
 } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import type { LucideIcon } from 'lucide-solid'
+import { Icon as LucideBaseIcon, type IconNode, type LucideIcon } from 'lucide-solid'
+import { SUBGRAPH_ICON } from '@dinkster/canvas'
 import DraftingCompass from 'lucide-solid/icons/drafting-compass'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Search from 'lucide-solid/icons/search'
@@ -250,6 +251,7 @@ export function ProductSearchText(props: { text: string; query: string; fuzzy?: 
 
 /** The icon that marks a blueprint wherever one is listed; the one place to change it. */
 export const BlueprintIcon: LucideIcon = DraftingCompass
+export const SubgraphIcon: LucideIcon = (props) => <LucideBaseIcon {...props} iconNode={SUBGRAPH_ICON as IconNode} />
 
 /** The floating preview's width: as wide as the window allows between these. */
 const FLOATING_WIDEST = 320

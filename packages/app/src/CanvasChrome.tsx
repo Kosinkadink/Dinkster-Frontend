@@ -10,8 +10,6 @@ import {
   type JSX,
 } from "solid-js";
 import type { CommandOutcome } from "@dinkster/core";
-import { SUBGRAPH_ICON } from "@dinkster/canvas";
-import { Icon as LucideBaseIcon, type IconNode } from "lucide-solid";
 import ChevronRight from "lucide-solid/icons/chevron-right";
 import Ellipsis from "lucide-solid/icons/ellipsis";
 import type { LucideIcon } from "lucide-solid";
@@ -38,13 +36,10 @@ import {
   ProductMenu,
   ProductShortcut,
   ProductScrollbar,
+  SubgraphIcon as Subgraph,
 } from "@dinkster/ui";
 import { ProductNotice } from "./ProductForm.js";
 import { failureMessage } from "./request-failure.js";
-
-const Subgraph: LucideIcon = (props) => (
-  <LucideBaseIcon {...props} iconNode={SUBGRAPH_ICON as IconNode} />
-);
 
 /** One path block beside the view controls, with a second row only as needed. */
 export function CanvasGraphPath(props: {

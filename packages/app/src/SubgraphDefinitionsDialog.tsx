@@ -1,7 +1,7 @@
 import type { PanelDescriptor } from './panels.js'
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { planSubgraphDefinitionCleanup, type SubgraphDefinitionCleanupEntry } from '@dinkster/core'
-import { ProductButton, ProductDisclosure, ProductScrollbar } from '@dinkster/ui'
+import { ProductButton, ProductDisclosure, ProductIcon, ProductScrollbar, SubgraphIcon } from '@dinkster/ui'
 import type { AppState } from './app-state.js'
 import { ProductActionFooter } from './ProductForm.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
@@ -17,7 +17,7 @@ function DefinitionRow(props: {
   return (
     <li class="subgraph-definition-row dinkster-list-row" data-definition-id={props.entry.id}>
       <div class="subgraph-definition-header">
-        <span class="subgraph-definition-identity"><strong>{props.entry.name}</strong><code>{props.entry.id}</code></span>
+        <span class="subgraph-definition-identity"><strong><ProductIcon icon={SubgraphIcon} />{props.entry.name}</strong><code>{props.entry.id}</code></span>
         <span class="subgraph-definition-state" data-state={props.state}>
           {message(`subgraphDefinitions.${props.state}`)}
         </span>
@@ -32,7 +32,7 @@ function DefinitionRow(props: {
         <Show when={props.entry.dependencies.length > 0} fallback={<span class="subgraph-definition-none">{message('subgraphDefinitions.none')}</span>}>
           <ul aria-label={message('subgraphDefinitions.nestedAria', { name: props.entry.name })}>
             <For each={props.entry.dependencies}>{(id) => <li>
-              <strong>{props.definition(id)?.name ?? id}</strong><code>{id}</code>
+              <strong><ProductIcon icon={SubgraphIcon} />{props.definition(id)?.name ?? id}</strong><code>{id}</code>
             </li>}</For>
           </ul>
         </Show>

@@ -7,9 +7,9 @@
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 import { cardinalityOf, semanticDesignTokens, type MenuActionItem, type MenuItem, type MenuSubmenuItem } from '@dinkster/core'
-import { ArrowLeftRight, Ban, Check, CirclePlay, Copy, CopyPlus, Eye, FolderOpen, Group, Icon as LucideBaseIcon, Maximize2, Minimize2, Palette, Pencil, Repeat, SlidersHorizontal, SquareDashed, Trash2, Ungroup, VolumeX, type IconNode, type LucideIcon } from 'lucide-solid'
-import { defaultTokens, presentedType, SUBGRAPH_ICON } from '@dinkster/canvas'
-import { BlueprintIcon, ProductSearchTypeLabel } from './search.js'
+import { ArrowLeftRight, Ban, Check, CirclePlay, Copy, CopyPlus, Eye, FolderOpen, Group, Maximize2, Minimize2, Palette, Pencil, Repeat, SlidersHorizontal, SquareDashed, Trash2, Ungroup, VolumeX, type LucideIcon } from 'lucide-solid'
+import { defaultTokens, presentedType } from '@dinkster/canvas'
+import { BlueprintIcon, ProductSearchTypeLabel, SubgraphIcon } from './search.js'
 import { ProductRepeatChoiceLabel } from './canvas-list.js'
 import { createProductMenuPresence } from './motion.js'
 import { ProductScrollbar } from './scroll.js'
@@ -42,8 +42,6 @@ interface RectLike {
 const MENU_MARGIN = semanticDesignTokens.space[8]
 const SUBMENU_GAP = semanticDesignTokens.space[4]
 
-const Subgraph: LucideIcon = (props) => <LucideBaseIcon {...props} iconNode={SUBGRAPH_ICON as IconNode} />
-
 const MENU_ICONS: Readonly<Record<string, LucideIcon>> = {
   monitor: Monitor,
   server: Server,
@@ -63,7 +61,7 @@ const MENU_ICONS: Readonly<Record<string, LucideIcon>> = {
   repeat: Repeat,
   'sliders-horizontal': SlidersHorizontal,
   'square-dashed': SquareDashed,
-  subgraph: Subgraph,
+  subgraph: SubgraphIcon,
   'trash-2': Trash2,
   ungroup: Ungroup,
   'volume-x': VolumeX,

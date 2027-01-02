@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { createMemo, createSignal, type JSX } from 'solid-js'
-import { ProductRecoveryNotice } from '@dinkster/ui'
+import { ProductRecoveryNotice, SubgraphIcon } from '@dinkster/ui'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { countWork, loadDocument, registerCatalog, setLocale, typeDisplayNamesForCatalog, type TypeDisplayNames, type WidgetRegistry, builtInWidgetLooks } from '@dinkster/core'
@@ -53,6 +53,24 @@ const button = (root: HTMLElement, name: string) => [...root.querySelectorAll<HT
   .find((element) => element.getAttribute('aria-label') === name || element.textContent === name)!
 
 describe('NodePalette shared search', () => {
+  it('distinguishes same-name workflow, blueprint and node placements', () => {
+    const view = mount(() => [
+      { ...entry('#sampler', 'KSampler'), kind: 'subgraph' },
+      { ...entry('blueprint:pack/sampler', 'KSampler'), kind: 'blueprint' },
+      entry('sampler', 'KSampler'),
+    ])
+    try {
+      view.search('KSampler')
+      const icon = (type: string) => view.root.querySelector(`[data-key="entry:${type}"] svg`)
+      const expected = document.createElement('div')
+      const dispose = render(() => <SubgraphIcon />, expected)
+      expect(icon('#sampler')?.innerHTML).toBe(expected.firstElementChild?.innerHTML)
+      dispose()
+      expect(icon('blueprint:pack/sampler')?.classList.contains('lucide-drafting-compass')).toBe(true)
+      expect(icon('sampler')?.classList.contains('lucide-panel-top')).toBe(true)
+    } finally { view.dispose() }
+  })
+
   it.each([false, true])('moves with Up and Down, chooses with Enter and closes with Escape (replacement %s)', (replacing) => {
     const commit = vi.fn()
     const close = vi.fn()

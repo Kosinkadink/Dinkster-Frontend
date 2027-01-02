@@ -44,6 +44,7 @@
 .subgraph-definition-row { display: grid; gap: var(--dinkster-space-12); min-width: 0; }
 .subgraph-definition-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--dinkster-space-12); min-width: 0; }
 .subgraph-definition-identity { display: grid; gap: var(--dinkster-space-4); min-width: 0; }
+.subgraph-definition-row strong { display: flex; align-items: center; gap: var(--dinkster-space-4); min-width: 0; }
 .subgraph-definition-identity strong { color: var(--dinkster-text-primary); font-weight: var(--dinkster-weight-bold); overflow-wrap: anywhere; }
 .subgraph-definition-identity code,
 .subgraph-definition-dependencies code { color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); overflow-wrap: anywhere; }

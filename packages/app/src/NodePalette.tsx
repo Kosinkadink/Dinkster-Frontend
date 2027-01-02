@@ -18,7 +18,7 @@ import {
 } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import {
-  BlueprintIcon, ProductButton, ProductMenu, ProductSearch,
+  BlueprintIcon, SubgraphIcon, ProductButton, ProductMenu, ProductSearch,
   ProductSearchNodePreview, ProductSearchTypeLabel, productSearchTypeName, productSearchTypeOptions,
   type ProductSearchGroup, type ProductSearchRow,
 } from '@dinkster/ui'
@@ -41,6 +41,8 @@ export interface PaletteAnchor {
   readonly initialInputTypes?: readonly string[]
   readonly initialOutputTypes?: readonly string[]
 }
+
+const placementIcons = { node: PanelTop, subgraph: SubgraphIcon, blueprint: BlueprintIcon, utility: Wrench }
 
 export interface PaletteEntry {
   readonly type: string
@@ -276,7 +278,7 @@ export function NodePalette(props: {
         status: message(losses.rows.length === 0 ? 'palette.replace.lossCount' : losses.wires.length === 0 ? 'palette.replace.rowLossCount' : 'palette.replace.mixedLossCount',
           { count: losses.wires.length, rows: losses.rows.length }),
       }),
-      icon: entry.kind === 'blueprint' ? BlueprintIcon : entry.kind === 'utility' ? Wrench : PanelTop,
+      icon: placementIcons[entry.kind],
       ...(entry.install === undefined ? {} : { detailIcon: Download }),
     }
   }
