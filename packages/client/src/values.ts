@@ -102,6 +102,7 @@ export interface ValueRefusal {
   readonly reason: string
   readonly status: number
   readonly error: string
+  readonly previewLimit?: 'bytes' | 'duration'
   /** For 'no-rendition': the kinds that ARE available. */
   readonly renditions?: readonly RenditionInfo[]
   /** Kind-only refusal declarations, without inventing MIME or capabilities. */
@@ -237,6 +238,8 @@ function refusalOf(status: number, body: unknown): ValueRefusal {
     reason,
     status,
     error,
+    ...(reason === 'rendition_unavailable' && (b?.['previewLimit'] === 'bytes' || b?.['previewLimit'] === 'duration')
+      ? { previewLimit: b['previewLimit'] } : {}),
     ...(renditions !== undefined && renditions.length > 0 ? { renditions } : {}),
     ...(renditionKinds !== undefined ? { renditionKinds } : {}),
   }
@@ -599,6 +602,70 @@ export class DinksterValuesClient {
     const value = await consume()
     this.lifetime?.throwIfAborted()
     return value
+  }
+
+  /** Bounded edited-timeline bytes retain the result's authority, never an asset grant. */
+  async playbackWindow(query: ValueQuery, descriptor: ValueDescriptor,
+    window: { readonly startMs: number; readonly durationMs: number }, options: ValuePeekOptions = {}): Promise<RenditionResult> {
+    const { startMs, durationMs } = window
+    if (!Number.isSafeInteger(startMs) || startMs < 0 || !Number.isSafeInteger(durationMs) || durationMs < 1 || durationMs > 120_000) {
+      return localRefusal('invalid-rendition', 'Video windows require nonnegative integer start_ms and duration_ms from 1 to 120000')
+    }
+    const signal = AbortSignal.any([...(this.lifetime ? [this.lifetime] : []), ...(options.signal ? [options.signal] : [])])
+    const queryUrl = this.execution.valueUrl(this.query(query))
+    const reader = this.descriptorReaders.get(descriptor)
+    const current = () => !signal.aborted && descriptor.typeId === 'VIDEO' && reader?.queryUrl === queryUrl
+      && this.peekIdentity.get(queryUrl)?.identity === reader.identity.identity
+    if (signal.aborted) return aborted()
+    if (!current()) return localRefusal('stale-value', 'Video window requires its current result descriptor')
+    const params = { ...this.query(query, 'preview-window/pts-v1'), fingerprint: descriptor.fingerprint,
+      start_ms: String(startMs), duration_ms: String(durationMs) }
+    let response: Response
+    try { response = await this.execution.value(params, { signal, cache: 'no-store' }) }
+    catch (cause) { return transportRefusal(cause, signal) }
+    if (!current()) {
+      await response.body?.cancel()
+      return signal.aborted ? aborted() : localRefusal('stale-value', 'Video result changed during its window read')
+    }
+    if (!response.ok) {
+      const decoded = await responseJson(response, signal)
+      return decoded.ok ? refusalOf(response.status, decoded.body) : decoded.refusal
+    }
+    const origin = response.headers.get('X-Dinkster-Frame-Time')
+    const frameTime = origin !== null && origin.trim() !== '' ? Number(origin) : NaN
+    if (response.redirected || response.headers.get('X-Dinkster-Fingerprint') !== descriptor.fingerprint
+      || response.headers.get('X-Dinkster-Type-Id') !== 'VIDEO'
+      || response.headers.get('X-Dinkster-Rendition') !== 'preview-window'
+      || !Number.isFinite(frameTime) || frameTime < 0
+      || !/^video\/mp4(?:\s*;|$)/iu.test(response.headers.get('Content-Type') ?? '')) {
+      await response.body?.cancel()
+      return localRefusal('malformed-response', 'Video window response does not identify the requested result')
+    }
+    const body = response.body?.getReader()
+    if (!body) return localRefusal('malformed-response', 'Video window has no body')
+    const chunks: Uint8Array<ArrayBuffer>[] = []
+    let size = 0
+    try {
+      for (;;) {
+        const { done, value } = await body.read()
+        if (done) break
+        size += value.byteLength
+        if (size > 32 * 1024 * 1024) {
+          await body.cancel()
+          return localRefusal('malformed-response', 'Video window exceeds 32 MiB')
+        }
+        chunks.push(value)
+      }
+      if (!current()) return signal.aborted ? aborted() : localRefusal('stale-value', 'Video result changed during its window read')
+      const bytes = new Uint8Array(size)
+      let offset = 0
+      for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
+      return { available: true, bytes: bytes.buffer, mime: 'video/mp4', kind: 'preview-window',
+        reportedKind: 'preview-window', fingerprint: descriptor.fingerprint, typeId: 'VIDEO', frameTime }
+    } catch (cause) {
+      await body.cancel().catch(() => {})
+      return transportRefusal(cause, signal)
+    } finally { body.releaseLock() }
   }
 
   /** Result-scoped streaming never buffers an original or borrows an asset grant. */

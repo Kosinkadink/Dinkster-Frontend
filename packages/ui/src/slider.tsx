@@ -28,6 +28,7 @@ export function ProductSlider(props: {
   const unit = (): number => props.step && props.step > 0 ? props.step : 1
   const normalize = (candidate: number): number => {
     const bounded = Math.min(props.max, Math.max(props.min, candidate))
+    if (bounded === props.min || bounded === props.max) return bounded
     const stepped = props.min + Math.round((bounded - props.min) / unit()) * unit()
     return Number(Math.min(props.max, Math.max(props.min, stepped)).toFixed(12))
   }

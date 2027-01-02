@@ -78,6 +78,14 @@ export function VideoPreview(props: {
   let fallbackUrl: string | undefined
   let sourceRequest: AbortController | undefined
   let sourceDispose: (() => void) | undefined
+  let segmentRequest: AbortController | undefined
+  let segment: { start: number; end: number } | undefined
+  let holdRequest: number | undefined
+  const clock = (element = video) => {
+    if (holding() || !element) return position()
+    const time = element.currentTime + (segment?.start ?? 0)
+    return segment && element.ended ? Math.max(time, position()) : time
+  }
   let windows: ReturnType<typeof videoWindows> | undefined
   let original: string | undefined
   let windowed = false
@@ -129,14 +137,16 @@ export function VideoPreview(props: {
   const [position, setPosition] = createSignal(0)
   const [duration, setDuration] = createSignal(0)
   const [playing, setPlaying] = createSignal(false)
+  const [holding, setHolding] = createSignal(false)
   const edited = () => (props.media as VideoNodePreview).videoSource?.edited === true
   // A decoded poster already paints paused saved output; resolve video for Play or seeking.
-  const onDemand = () => edited() || (props.media as VideoNodePreview).videoSource?.deferred === true
+  const onDemand = () => edited() || playbackSource()?.deferred === true
     || ((props.media as VideoNodePreview).videoSource !== undefined && props.media.image !== undefined)
   const [buffering, setBuffering] = createSignal(false)
   const [inspecting, setInspecting] = createSignal(false)
   const [display, setDisplay] = createSignal<number>()
-  watchVideoDisplay(() => playing() && !buffering() && !inspecting() ? video : undefined, setDisplay)
+  watchVideoDisplay(() => playing() && !buffering() && !inspecting() && !holding() ? video : undefined,
+    time => setDisplay(time === undefined ? undefined : time + (segment?.start ?? 0)))
   const [frame, setFrame] = createSignal<string>()
   const [indexedFrame, setIndexedFrame] = createSignal<number>()
   // The last frame shown by stepping or scrubbing; the readout keeps it while the next one loads.
@@ -183,6 +193,41 @@ export function VideoPreview(props: {
   }
   const canPlay = () => mime()?.startsWith('video/') !== false && (src() !== undefined || onDemand())
   const unavailable = () => decodeFailed() || (!canPlay() && !busy())
+  const cancelHold = () => {
+    if (holdRequest !== undefined) cancelAnimationFrame(holdRequest)
+    holdRequest = undefined
+    setHolding(false)
+  }
+  const loadWindow = (at: number): boolean => {
+    const read = playbackSource()?.window
+    if (!read || closing) return false
+    cancelHold()
+    sourceRequest ??= new AbortController()
+    segmentRequest?.abort()
+    const controller = segmentRequest = new AbortController()
+    const signal = AbortSignal.any([sourceRequest.signal, controller.signal])
+    setPosition(at); setBuffering(true)
+    video?.pause()
+    void read(signal, at).then(part => {
+      if (signal.aborted) { part.dispose(); return }
+      sourceDispose?.()
+      sourceDispose = part.dispose
+      segment = { start: part.start, end: Infinity }
+      nativeSeek = true
+      setMime(part.mime); setSrc(part.src)
+    }).catch(() => {
+      if (!signal.aborted) { setBuffering(false); setPlaying(false); setDecodeFailed(true) }
+    }).finally(() => { if (segmentRequest === controller) segmentRequest = undefined })
+    return true
+  }
+  const seekNative = (time: number, load = true) => {
+    cancelHold()
+    if (segment && (time < segment.start || (time >= segment.end && segment.end < total()))) {
+      if (load) loadWindow(time)
+      return
+    }
+    if (video) video.currentTime = Math.max(0, Math.min(time - (segment?.start ?? 0), video.duration || Infinity))
+  }
   const changeStream = (url: string) => {
     if (video && !buffering() && !inspecting()) setPosition(video.currentTime)
     windowed = url !== original
@@ -294,6 +339,8 @@ export function VideoPreview(props: {
   const useFallback = (windowsFailed = false): boolean => {
     const fallback = props.fallbackSrc
     const saved = playbackSource()
+    if (segment) return false
+    if (saved?.window) return loadWindow(position())
     if (windowed) {
       setIncoming(undefined)
       windows?.dispose(); windows = undefined; windowed = false
@@ -411,18 +458,24 @@ export function VideoPreview(props: {
   const sync = (): void => {
     if (video === undefined || closing) return
     setDuration(Number.isFinite(video.duration) ? video.duration : 0)
-    if (buffering()) return
+    if (buffering() || holding()) return
+    if (segment && playing() && video.ended) {
+      if (clock() < segment.end - 0.001) holdPicture()
+      else finishWindow()
+      return
+    }
     setPlaying(!video.paused)
     props.onActiveChange?.(focused || !video.paused)
     // Updating demand can replace the decoder synchronously at a window boundary.
-    if (!inspecting()) setPosition(video.currentTime)
+    if (!inspecting()) setPosition(Math.min(total() || Infinity, clock()))
   }
   const trackPresentation = (): void => {
     if (!video?.requestVideoFrameCallback) return
     presentationRequest = video.requestVideoFrameCallback((_now, metadata) => {
       // The still owns its exact engine PTS; browser seeks round to microseconds.
-      if (!inspecting()) presentedTime = metadata.mediaTime
-      if (!video?.seeking && Math.abs(metadata.mediaTime - position()) <= 1 / (inspection()?.fps ?? 25)) setRetainedPicture(undefined)
+      const time = metadata.mediaTime + (segment?.start ?? 0)
+      if (!inspecting()) presentedTime = time
+      if (!video?.seeking && Math.abs(time - position()) <= 1 / (inspection()?.fps ?? 25)) setRetainedPicture(undefined)
       trackPresentation()
     })
   }
@@ -434,6 +487,26 @@ export function VideoPreview(props: {
     setRendered(dimensions)
     props.onDimensions?.(dimensions)
   }
+  const finishWindow = () => {
+    const end = segment!.end
+    cancelHold()
+    if (end < total() - 0.001 || preferences().loop) loadWindow(end < total() - 0.001 ? end : 0)
+    else { setPosition(end); setPlaying(false); props.onActiveChange?.(focused) }
+  }
+  // Chromium marks a sparse final picture ended before its timeline hold expires.
+  // Calling play() there rewinds the MP4, so keep the picture and advance its clock.
+  const holdPicture = () => {
+    cancelHold()
+    const start = position(), end = segment!.end, since = performance.now()
+    setPlaying(true); setHolding(true)
+    const advance = () => {
+      const time = Math.min(end, start + (performance.now() - since) / 1000 * playbackRate)
+      setPosition(time)
+      if (time >= end) finishWindow()
+      else holdRequest = requestAnimationFrame(advance)
+    }
+    holdRequest = requestAnimationFrame(advance)
+  }
   const startPlayback = async (): Promise<void> => {
     if (!video) return
     setInspecting(false)
@@ -441,13 +514,14 @@ export function VideoPreview(props: {
     releaseFrame()
     setColor(playbackColor())
     setError(undefined)
+    if (segment && video.ended && position() < segment.end - 0.001) { holdPicture(); return }
     try { await video.play() } catch { sync() }
   }
   // The slider owns the destination until the decoder has actually sought there.
   // Pausing the native element to wait must not cancel the user's Play intent.
   const settle = (): void => {
     if (!buffering() || closing || !video || video.error || !video.readyState || scrubTimer !== undefined) return
-    const target = position()
+    const target = position() - (segment?.start ?? 0)
     const ranges = video.buffered
     if (target > 0 && !nativeSeek && !fallbackRequest) {
       let index = 0
@@ -466,7 +540,9 @@ export function VideoPreview(props: {
   }
   const pause = (explicit = false): void => {
     if (explicit && playback?.intent) playback.intent.paused = true
+    cancelHold()
     setPlaying(false)
+    if (segmentRequest) { segmentRequest.abort(); segmentRequest = undefined; setBuffering(false) }
     if (windows && !windowed && !original) setBuffering(false)
     if (motion()) { setBuffering(false); local.pause() }
     video?.pause()
@@ -474,6 +550,10 @@ export function VideoPreview(props: {
   const play = async (): Promise<void> => {
     if (unavailable()) return
     cancelFrame()
+    if (playbackSource()?.window && ((!src() && (sourceRequest !== undefined || !fitsVideoRendition(inspection()?.duration)))
+      || (segment && (position() < segment.start || position() >= segment.end)))) {
+      setPlaying(true); loadWindow(position() >= total() ? 0 : position()); return
+    }
     if (!onDemand() || (!edited() && video && !video.error && !buffering())) return startPlayback()
     setPlaying(true)
     setBuffering(true)
@@ -504,7 +584,7 @@ export function VideoPreview(props: {
     if (playback === undefined || restoring !== undefined) return
     playback.current = {
       index: inspection()?.index ?? 0,
-      position: inspecting() || buffering() ? position() : video?.currentTime ?? position(),
+      position: inspecting() || buffering() ? position() : clock(),
       playing: playing(), level: level(), preferences: { ...playbackPreferences },
     }
   }
@@ -523,6 +603,7 @@ export function VideoPreview(props: {
     const controller = new AbortController()
     sourceRequest = controller
     const clip = saved.local, known = inspection()
+    if (saved.window && !fitsVideoRendition(known?.duration)) { loadWindow(position()); return }
     if (clip && known?.fps) {
       const fps = known.fps
       setMotion({ src: props.media.src!, file: { ...clip.original, fallback: saved.fallback }, local: clip.window, sourceBox: clip.window.box,
@@ -619,6 +700,8 @@ export function VideoPreview(props: {
     selectedUrl = undefined
     sourceRequest?.abort()
     sourceRequest = undefined
+    segmentRequest?.abort(); segmentRequest = undefined; segment = undefined
+    cancelHold()
     setIncoming(undefined)
     windows = undefined; windowed = false; original = undefined
     nativeSeek = videoInspectionOf(props.media)?.playback !== undefined
@@ -627,11 +710,11 @@ export function VideoPreview(props: {
     sourceDispose = undefined
     setBuffering(false)
     setPlaying(false)
-    const saved = (props.media as VideoNodePreview).videoSource
+    const saved = videoInspectionOf(props.media)?.playback ?? (props.media as VideoNodePreview).videoSource
     if (onDemand()) { video?.pause(); video = undefined }
     setInspection(videoInspectionOf(props.media))
     setSrc(saved === undefined ? props.media.src : undefined)
-    setMime(props.media.mime ?? (props.media.image === undefined ? 'video/mp4' : 'image/png'))
+    setMime(saved?.window ? 'video/mp4' : props.media.mime ?? (props.media.image === undefined ? 'video/mp4' : 'image/png'))
     setPosition(restoring?.position ?? 0)
     setDuration(0)
     setRendered(undefined)
@@ -648,6 +731,7 @@ export function VideoPreview(props: {
       const opening = restoring === undefined
       restoring = undefined
       if (resume) void play()
+      else if (saved?.window && !inspection()?.canSelectFrame && position() > 0) loadWindow(position())
       else if (inspection() && (edited() || position() > 0)) {
         setFramePending(true)
         void requestFrame(inspection()!, carried ?? (opening && inspection()?.poster ? 0 : `${position()}s`), 0, opening)
@@ -666,7 +750,7 @@ export function VideoPreview(props: {
   createEffect(() => {
     playbackPreferences = preferences()
     if (video === undefined) return
-    video.loop = playbackPreferences.loop
+    video.loop = playbackPreferences.loop && !playbackSource()?.window
     video.muted = muted()
     video.volume = level()
   })
@@ -682,6 +766,7 @@ export function VideoPreview(props: {
   }
   const seek = (selector: number | `${number}s`, delta = 0): void => {
     if (busy() || unavailable()) return
+    cancelHold()
     if (motion() && typeof selector === 'string' && !delta && local.ready()) {
       const time = Number(selector.slice(0, -1))
       const resume = playing()
@@ -697,10 +782,11 @@ export function VideoPreview(props: {
       setColor(playbackColor())
       const time = Number(selector.slice(0, -1))
       setPosition(time)
-      if (video) video.currentTime = Number.isFinite(video.duration) ? Math.min(time, video.duration) : time
+      if (video) seekNative(time)
       else if (onDemand()) {
         setBuffering(true)
-        if (!sourceRequest) loadVideo()
+        if (sourceRequest && playbackSource()?.window) loadWindow(time)
+        else if (!sourceRequest) loadVideo()
       }
       return
     }
@@ -723,12 +809,13 @@ export function VideoPreview(props: {
       const time = Number(selector.slice(0, -1))
       if (!delta) setShownFrame(undefined)
       setPosition(time)
-      if (video && !edited()) video.currentTime = Number.isFinite(video.duration) ? Math.min(time, video.duration) : time
+      if (video && !edited()) seekNative(time, !inspection()?.canSelectFrame)
       const fps = localFps()
       if (fps !== undefined) setShownFrame(frameAt(time, fps))
-      if (!edited() && !video && onDemand() && !sourceRequest) {
+      if (!edited() && !video && onDemand() && (!sourceRequest || playbackSource()?.window)) {
         setBuffering(true)
-        loadVideo()
+        if (sourceRequest && playbackSource()?.window) loadWindow(time)
+        else if (!sourceRequest) loadVideo()
       }
     }
     const source = inspection()
@@ -803,7 +890,7 @@ export function VideoPreview(props: {
         if (!buffering() || !edited() || typeof selector === 'number') {
           setPosition(opening && playbackSource()?.local && result.frameIndex === 0 ? 0 : time)
         }
-        if (video && !edited()) video.currentTime = time
+        if (video && !edited()) seekNative(time, false)
       }
       if (edited()) settle()
       setColor(result.colorTransform)
@@ -829,7 +916,7 @@ export function VideoPreview(props: {
     }
     const fps = localFps()
     if (fps !== undefined) {
-      const current = inspecting() ? shownFrame() ?? frameAt(position(), fps) : frameAt(video?.currentTime ?? position(), fps)
+      const current = inspecting() ? shownFrame() ?? frameAt(position(), fps) : frameAt(clock(), fps)
       const index = Math.max(0, Math.min(current + delta, lastFrame()))
       if (index === current) return
       pause(true)
@@ -837,13 +924,13 @@ export function VideoPreview(props: {
       setShownFrame(index)
       setPosition(index / fps)
       // The middle of the frame's span, so the browser shows that frame and not its neighbour.
-      if (video) video.currentTime = Math.min((index + 0.5) / fps, Number.isFinite(video.duration) ? video.duration : Infinity)
+      if (video) seekNative((index + 0.5) / fps)
       return
     }
     const current = indexedFrame()
     // At the first or last frame the button does nothing, not even pause.
     if (current === undefined) {
-      const time = presentedTime ?? video?.currentTime ?? position()
+      const time = presentedTime ?? clock()
       if (delta < 0 ? time <= 0 : total() > 0 && time >= total()) return
       pause(true)
       seek(`${time}s`, delta)
@@ -894,6 +981,10 @@ export function VideoPreview(props: {
     selectionRequest?.abort()
     const controller = new AbortController()
     selectionRequest = controller
+    pause()
+    sourceRequest?.abort(); sourceRequest = undefined
+    sourceDispose?.(); sourceDispose = undefined
+    segment = undefined
     video?.pause()
     releaseFrame()
     releaseThumbs()
@@ -910,8 +1001,10 @@ export function VideoPreview(props: {
       nativeSeek = result.playback?.nativeSeek === true
       setInspection(result.inspection)
       setDecodeFailed(false)
-      setMime(result.mime)
-      setSrc(selectedUrl)
+      const deferred = result.inspection.playback?.window && !result.playback
+      setSavedPoster(deferred && result.mime.startsWith('image/') ? selectedUrl : undefined)
+      setMime(deferred ? 'video/mp4' : result.mime)
+      setSrc(deferred ? undefined : selectedUrl)
       presentedTime = undefined
       setPosition(0)
       setInspecting(false)
@@ -946,6 +1039,8 @@ export function VideoPreview(props: {
     closing = true
     selection++
     sourceRequest?.abort()
+    segmentRequest?.abort()
+    cancelHold()
     sourceDispose?.()
     fallbackRequest?.abort()
     if (fallbackUrl) URL.revokeObjectURL(fallbackUrl)
@@ -984,7 +1079,7 @@ export function VideoPreview(props: {
     const pixels = still ?? canvas ?? (player && player.readyState >= 2 && !player.seeking ? player : undefined)
     const width = still?.naturalWidth ?? canvas?.width ?? player?.videoWidth ?? 0
     const height = still?.naturalHeight ?? canvas?.height ?? player?.videoHeight ?? 0
-    const time = still || canvas ? position() : presentedTime ?? player?.currentTime ?? 0
+    const time = still || canvas ? position() : presentedTime ?? clock(player)
     const index = still ? indexedFrame() : undefined
     const reduced = width < (known?.width ?? width) || height < (known?.height ?? height)
     rememberPlayback()
@@ -1103,7 +1198,7 @@ export function VideoPreview(props: {
             frame={picture().revision} sourceBox={picture().sourceBox} width={inspection()?.width} height={inspection()?.height}
             alt={props.ariaLabel ?? message('videoPreview.preview')} />}</Show>
           <Show when={onDemand() && !edited() && !src() && !frame()}>
-            <ProductImage place="viewer" src={undefined} image={props.media.image} alt={props.ariaLabel ?? message('videoPreview.preview')} />
+            <ProductImage place="viewer" src={savedPoster()} image={savedPoster() ? undefined : props.media.image} alt={props.ariaLabel ?? message('videoPreview.preview')} />
           </Show>
           <For each={players()}>{id => {
             const active = () => id === front()
@@ -1120,29 +1215,37 @@ export function VideoPreview(props: {
                 windows?.update(element.currentTime, playing())
               }
               element.setAttribute('disablepictureinpicture', '')
+              element.onended = syncActive
               if (onDemand()) element.playbackRate = playbackRate
               if (!active()) { prepareHandoff(element, incoming()!); return }
               video = element
-              if (edited()) {
+              if (edited() || playbackSource()?.window) {
                 element.onprogress = element.oncanplay = element.onseeked = settle
               }
             }, poster: props.poster,
               preload: active() ? 'metadata' : 'auto',
-              loop: preferences().loop, muted: muted(),
+              loop: preferences().loop && !playbackSource()?.window, muted: muted(),
               onLoadedMetadata: (event) => {
               if (event.currentTarget !== video) return
               if (event.currentTarget.videoWidth === 0) { failPlayback(); return }
               if (restoring !== undefined && restoring.index !== (inspection()?.index ?? 0)) return
               const resume = restoring
               restoring = undefined
-              if (resume !== undefined) event.currentTarget.currentTime = Math.min(resume.position, event.currentTarget.duration)
-              if (buffering() && !edited() && position() !== event.currentTarget.currentTime) event.currentTarget.currentTime = position()
+              if (segment) {
+                if (!Number.isFinite(event.currentTarget.duration) || event.currentTarget.duration <= 0) { failPlayback(); return }
+                segment.end = Math.min(total(), segment.start + event.currentTarget.duration)
+                if (Math.abs(segment.end - total()) < 0.001) segment.end = total()
+                if (position() < segment.start || position() > segment.end
+                  || (position() === segment.end && segment.end < total())) { failPlayback(); return }
+              }
+              if (resume !== undefined) seekNative(resume.position)
+              if (buffering() && !edited() && position() !== clock()) seekNative(position())
               if (fallbackTime !== undefined) {
                 event.currentTarget.currentTime = fallbackTime
                 fallbackTime = undefined
               }
               watchPlayer(event.currentTarget)
-              if (edited()) { settle(); return }
+              if (edited() || segment) { settle(); return }
               if (buffering()) {
                 setBuffering(false)
                 if (playing()) void startPlayback()

@@ -176,9 +176,8 @@ function ComparePictures(props: CompareProps) {
   const seek = (value: number, inspect = true) => batch(() => {
     setInspecting(inspect)
     setEnding(undefined)
-    // The slider rounds fractional maxima. Restore the exact endpoint before selecting it.
-    const last = value >= Number(limit().toFixed(12))
-    value = Math.max(0, Math.min(last ? limit() : value, limit()))
+    const last = value >= limit()
+    value = Math.max(0, Math.min(value, limit()))
     setPosition(value)
     if (!locked() && last) {
       const side = IMAGE_COMPARE_SIDES.find((side) => {

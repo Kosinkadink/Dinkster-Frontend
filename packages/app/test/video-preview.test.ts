@@ -4,6 +4,43 @@ import { fetchPeekRendition } from '../src/peek-preview.js'
 import { videoInspectionFor, videoTiming } from '../src/video-preview.js'
 
 describe('video inspection contract', () => {
+  it('offers retained video windows without a whole preview and retries only declared byte overflow', async () => {
+    const calls: URL[] = []
+    let denied = false
+    const descriptor = { typeId: 'VIDEO', fingerprint: 'edited-result', meta: {
+      effective: { duration: [121, 1], fps: [1, 1], frame_count: 121, frame_count_kind: 'exact' },
+    } }
+    const renditions = [{ kind: 'preview-window', version: 'pts-v1', mime: 'video/mp4', parameters: ['start_ms', 'duration_ms'] }]
+    const values = new DinksterValuesClient({ baseUrl: 'http://owner', clientId: 'client', fetchFn: async input => {
+      const url = new URL(input)
+      if (!url.searchParams.has('rendition')) return Response.json({ available: true, descriptor, renditions })
+      calls.push(url)
+      if (denied || Number(url.searchParams.get('duration_ms')) > 200) return Response.json({ available: false,
+        reason: 'rendition_unavailable', message: denied ? 'Source denied' : 'Too many bytes',
+        ...(denied ? {} : { previewLimit: 'bytes' }),
+      }, { status: 404 })
+      return new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'video/mp4',
+        'X-Dinkster-Type-Id': 'VIDEO', 'X-Dinkster-Fingerprint': descriptor.fingerprint,
+        'X-Dinkster-Rendition': 'preview-window', 'X-Dinkster-Frame-Time': '120' } })
+    } })
+    const query = { jobId: 'job', nodeId: 'edited', outputId: 'video' }
+    const peek = await values.peek(query)
+    if (!peek.available) throw new Error(peek.error)
+    const inspection = await videoInspectionFor({ bytes: new ArrayBuffer(0), mime: 'image/png', node: 'edited', output: 'video',
+      video: { query, descriptor: peek.descriptor, renditions } }, values, [{ node: 'edited', output: 'video', mediaKind: 'video' }])
+    expect(inspection?.playback?.deferred).toBe(true)
+    const part = await inspection!.playback!.window!(new AbortController().signal, 120.5)
+    expect(part.start).toBe(120)
+    expect(calls.map(url => url.searchParams.get('duration_ms'))).toEqual(['500', '250', '125'])
+    expect(calls.every(url => url.pathname === '/api/values' && url.searchParams.get('start_ms') === '120500'
+      && url.searchParams.get('fingerprint') === descriptor.fingerprint && !url.searchParams.has('playback'))).toBe(true)
+    part.dispose()
+    denied = true
+    const count = calls.length
+    await expect(inspection!.playback!.window!(new AbortController().signal, 120.5)).rejects.toThrow('Source denied')
+    expect(calls).toHaveLength(count + 1)
+  })
+
   it('reads rational effective timing without inventing unknown frame rates', () => {
     expect(videoTiming({ effective: { duration: [7, 2], fps: [30000, 1001], frame_count: 105 } }))
       .toEqual({ duration: 3.5, fps: 30000 / 1001, frameCount: 105 })

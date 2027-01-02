@@ -1158,6 +1158,7 @@ export type VideoNodePreview = NodePreview & {
     readonly edited?: boolean
     readonly local?: { window: LocalVideoWindow; original: NonNullable<VideoNodePreview['videoSource']> }
     windows?(signal: AbortSignal, duration: number, switchTo: (src: string) => void, failed: () => void): ReturnType<typeof videoWindows>
+    window?(signal: AbortSignal, position: number): Promise<Awaited<ReturnType<typeof resolveVideoSource>> & { readonly start: number }>
     load(signal: AbortSignal, onProgress: () => void, onFailure: () => void, smallPreview?: boolean): ReturnType<typeof resolveVideoSource>
     fallback(signal: AbortSignal): ReturnType<typeof resolveVideoSource>
     poster?(signal: AbortSignal): Promise<Blob>
@@ -1410,11 +1411,34 @@ export async function videoInspectionFor(
   }
   const make = (result: PeekMedia, index: number): VideoInspection => {
     const playback = async (signal: AbortSignal, boundedOnly = false) => {
+      if (!result.playback) throw new Error('Whole video playback is unavailable')
       const video = result.video!
       const source = await values.playback(video.query, video.descriptor, { signal, boundedOnly })
       if (!source) throw new Error('Video playback is unavailable')
       return source
     }
+    const windowInfo = result.video?.renditions.find(info => info.kind === 'preview-window' && info.version === 'pts-v1'
+      && info.parameters?.includes('start_ms') && info.parameters.includes('duration_ms'))
+    const timing = videoTiming(result.video?.descriptor.meta)
+    const window = windowInfo && timing.duration && timing.duration > 0 ? async (signal: AbortSignal, position: number) => {
+      const video = result.video!
+      const startMs = Math.max(0, Math.min(Math.floor(position * 1000), Math.ceil(timing.duration! * 1000) - 1))
+      let durationMs = Math.min(30_000, Math.ceil(timing.duration! * 1000) - startMs)
+      for (;;) {
+        const part = await values.playbackWindow(video.query, video.descriptor, { startMs, durationMs }, { signal })
+        signal.throwIfAborted()
+        if (part.available) {
+          const src = URL.createObjectURL(new Blob([part.bytes], { type: part.mime }))
+          const dispose = () => { signal.removeEventListener('abort', dispose); URL.revokeObjectURL(src) }
+          signal.addEventListener('abort', dispose, { once: true })
+          return { src, mime: part.mime, nativeSeek: true, start: part.frameTime!, dispose }
+        }
+        if (part.status !== 404 || part.reason !== 'rendition_unavailable' || part.previewLimit !== 'bytes' || durationMs <= 1) {
+          throw new Error(part.error)
+        }
+        durationMs = Math.max(1, Math.floor(durationMs / 2))
+      }
+    } : undefined
     const capability = (kind: 'frame' | 'thumbs') => result.video?.renditions.find(
       (rendition) => rendition.kind === kind && rendition.parameters?.includes(kind) === true,
     )
@@ -1424,10 +1448,11 @@ export async function videoInspectionFor(
     const thumbnailCount = Number.isSafeInteger(defaultCount) && defaultCount > 0 && Number.isSafeInteger(limit) && limit > 0
       ? Math.min(defaultCount, limit) : undefined
     return {
-      ...videoTiming(result.video?.descriptor.meta),
+      ...timing,
       ...(typeof result.video?.descriptor.meta?.container === 'string' ? { container: result.video.descriptor.meta.container } : {}),
       index, count,
-      ...(result.playback ? { playback: {
+      ...(result.playback || window ? { playback: {
+        ...(window && { deferred: true, window }),
         load: (signal: AbortSignal) => playback(signal),
         fallback: (signal: AbortSignal) => playback(signal, true),
         poster: async (signal: AbortSignal) => {
