@@ -102,7 +102,7 @@ it('folds previews only for separate picture editors and preserves explicit choi
   expect(store.dispatch({ command: 'view.setPreviewFolded', params: { graphId: 'g0', nodeId: 'loadVideo', folded: true } }).ok).toBe(true)
   const loaded = loadDocument(JSON.parse(JSON.stringify(store.doc))).document as WorkflowDocument
   expect(scene(loaded).nodes.find((node) => node.id === 'loadVideo')!.previewFolded).toBe(true)
-  expect(scene(loaded).nodes.find((node) => node.id === 'trim')!.previewFolded).toBeUndefined()
+  expect(scene(loaded).nodes.find((node) => node.id === 'trim')!.previewFolded).toBe(false)
   expect(scene(loaded).nodes.find((node) => node.id === 'crop')!.previewFolded).toBe(true)
 })
 
