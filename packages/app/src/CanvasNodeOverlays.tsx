@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal as createSolidSignal, on, onClea
 import { productGeometry } from '@dinkster/ui'
 import { canvasPaintTokens, defaultTokens, presentedType, commandForScene, pictureCaptionControls, type Scene, type NodePreview, type NodeValueContent, type NodeValueRegion, type OccurrenceLinkIntention, type OccurrenceMutationPlanner } from "@dinkster/canvas"
 import { VideoPreview } from "./VideoPreview.js"
+import type { DinksterConnection } from "@dinkster/client"
 import { videoInspectionOf, type VideoPlaybackState, type VideoPreferences } from "./video-preview.js"
 import { AudioTransport } from "./AudioTransport.js"
 import { PreviewDownload } from "./PreviewDownload.js"
@@ -73,6 +74,7 @@ export function NodeOverlayRoot(props: {
 
 export function NodeMediaOverlay(props: {
   readonly showAsset?: ShowAsset | undefined;
+  readonly connection?: DinksterConnection | undefined;
   readonly ownerId?: string;
   readonly offscreen?: boolean;
   readonly media: NodePreview & { readonly kind: "video" | "audio" };
@@ -329,6 +331,7 @@ export function NodeMediaOverlay(props: {
           >
             <VideoPreview
               showAsset={props.showAsset}
+              connection={props.connection}
               nodeMenu
               previewBounds={props.rect}
               media={props.media}
