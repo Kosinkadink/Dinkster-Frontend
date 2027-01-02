@@ -47,7 +47,7 @@ async function openPaint(page: Page): Promise<void> {
         n1: { id: 'n1', type: 'Paint', values: { fill: '#336699', tint: '#ff000080', code: 66051, size: 8 } },
         n2: { id: 'n2', type: 'Paint', values: { fill: '#cc3300', tint: '#cc3300', code: 0x00ff00, size: 8 } },
       }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 3 } },
-      view: { graphs: { g0: { nodes: { n1: { position: { x: 100, y: 100 } }, n2: { position: { x: 100, y: 420 } } } } } },
+      view: { graphs: { g0: { nodes: { n1: { position: { x: 100, y: 100 } }, n2: { position: { x: 100, y: 420 }, size: { width: 420, height: 0 } } } } } },
     } as never, 'Paint')
     window.__dinksterTest!.renderer!.setViewport({ x: 200, y: 50, scale: 1 })
   })
@@ -64,6 +64,23 @@ async function open(page: Page, key: string): Promise<void> {
   await page.mouse.click(point.x, point.y)
   await expect(field(page)).toBeFocused()
 }
+
+test('the picker stays screen-sized and joined to its facts across node widths and zooms', async ({ page }) => {
+  await openPaint(page)
+  let width: number | undefined
+  for (const [id, scale] of [['n1', 0.5], ['n2', 1], ['n1', 1.5]] as const) {
+    await page.evaluate((scale) => window.__dinksterTest!.renderer!.setViewport({ x: 50, y: 0, scale }), scale)
+    const point = await rowPoint(page, id, 'fill')
+    await page.mouse.click(point.x, point.y)
+    const panel = editor(page).locator('.dinkster-canvas-field-panel')
+    await expect(panel).toBeVisible()
+    const box = (await panel.boundingBox())!
+    width ??= box.width
+    expect(box.width).toBeCloseTo(width, 1)
+    expect((await side(page).boundingBox())!.x).toBeCloseTo(box.x + box.width, 0)
+    await page.keyboard.press('Escape')
+  }
+})
 
 test('at small zoom facts protect the whole picker, stay still during help, and hide when the window is too short', async ({ page }, testInfo) => {
   await openPaint(page)

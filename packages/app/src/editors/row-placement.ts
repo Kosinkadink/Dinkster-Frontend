@@ -4,6 +4,8 @@ import { canvasSideLayout, type CanvasBox, type CanvasSideLayout, type CanvasSid
 /** A row's field box on the canvas, in world coordinates. */
 export interface RowBox {
   readonly rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+  /** A screen-sized editor anchors to the row without magnifying its controls. */
+  readonly editorWidth?: number
   readonly look: 'original' | 'flat-title'
   /** World y of the node's top and bottom edges, for a side part placed over or under the node. */
   readonly nodeTop: number
@@ -61,8 +63,8 @@ export function rowPlacement(
 ): RowPlacement {
   const grow = row.look === 'flat-title' ? 1 : 0
   const scale = viewport.scale
-  const zoom = closed ? scale : Math.max(1, scale)
-  const rowWidth = row.rect.width + grow * 2
+  const zoom = closed ? scale : row.editorWidth === undefined ? Math.max(1, scale) : 1
+  const rowWidth = (!closed ? row.editorWidth : undefined) ?? (row.rect.width + grow * 2)
   const screen = {
     x: row.rect.x * scale + viewport.x - grow * zoom,
     y: row.rect.y * scale + viewport.y - grow * zoom,

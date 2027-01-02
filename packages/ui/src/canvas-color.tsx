@@ -429,7 +429,6 @@ export function CanvasColorPicker(props: {
                 aria-label={index() === 0 && !props.noDefault ? formatProductString(strings.colorDefaultSwatch, { color: code }) : code}
                 aria-selected={code === props.chosen}
                 data-candidate={index() === props.candidate}
-                data-default={index() === 0 && !props.noDefault}
                 onPointerDown={(event) => {
                   event.preventDefault()
                   if (!props.disabled) props.onSwatch?.(code)
@@ -615,6 +614,9 @@ export function CanvasColorSide(props: {
     />
   )
 }
+
+/** The code and picker share a single column in screen pixels. */
+export const canvasColorWidth = 260
 
 /**
  * Where an open color field's picker and side part go. The picker hangs

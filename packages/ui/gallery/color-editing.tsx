@@ -50,6 +50,7 @@ import {
   CanvasSidePart,
   ProductSection,
   canvasColorLayout,
+  canvasColorWidth,
   canvasSideLayout,
   useProductStrings,
   ProductScrollbar,
@@ -195,8 +196,8 @@ function ColorEditingExampleCard(props: {
     const { node, row } = found
     const s = scale()
     const grow = 1
-    const rowWidth = (row.width ?? node.layout.width - row.inset * 2) + grow * 2
-    const zoom = Math.max(1, s)
+    const rowWidth = open() ? Math.min(canvasColorWidth, canvas.clientWidth) : (row.width ?? node.layout.width - row.inset * 2) + grow * 2
+    const zoom = open() ? 1 : Math.max(1, s)
     const screen = {
       x: (node.x + row.inset) * s - grow,
       y: (node.y + row.y + fieldInsetY()) * s - grow,
@@ -217,7 +218,8 @@ function ColorEditingExampleCard(props: {
         panelMaxHeight: undefined,
         ...canvasSideLayout(screen, bounds, sideSize(), s),
       }
-    const layout = canvasColorLayout(screen, bounds, panelHeight(), sideSize(), s)
+    screen.x = Math.max(0, Math.min(screen.x, bounds.width - rowWidth))
+    const layout = canvasColorLayout(screen, bounds, panelHeight(), sideSize(), 1)
     return { rowWidth, ...layout, screen: { ...screen, y: layout.rowTop } }
   }
 

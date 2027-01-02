@@ -1883,8 +1883,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-color-swatch { display: grid; flex: none; border-radius: var(--dinkster-radius-small); cursor: pointer; }
 /* A swatch is the smallest control size. */
 .dinkster-canvas-color-swatch > svg { width: var(--dinkster-space-24); height: var(--dinkster-space-24); }
-.dinkster-canvas-color-swatch[data-default='true'] { margin-right: var(--dinkster-space-4); }
-.dinkster-canvas-color-swatch[aria-selected='true'] { outline: var(--dinkster-border-width) solid var(--dinkster-border-selected); outline-offset: var(--dinkster-border-width); }
+.dinkster-canvas-color-swatch[aria-selected='true'] > svg { box-sizing: border-box; padding: calc(2 * var(--dinkster-border-width)); outline: var(--dinkster-border-width) solid var(--dinkster-border-selected); outline-offset: calc(-1 * var(--dinkster-border-width)); border-radius: var(--dinkster-radius-small); }
 .dinkster-canvas-color-swatches:focus .dinkster-canvas-color-swatch[data-candidate='true'], .dinkster-canvas-color-swatches[data-focused='true'] .dinkster-canvas-color-swatch[data-candidate='true'] { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: var(--dinkster-border-width); }
 .dinkster-canvas-color-square { display: block; flex: none; }
 .dinkster-canvas-color-square-edge { stroke: var(--dinkster-border-strong); stroke-width: 1; }
