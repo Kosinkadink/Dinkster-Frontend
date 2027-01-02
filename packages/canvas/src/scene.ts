@@ -1460,7 +1460,7 @@ export function measureGroupItemGeometry(
   }
 
   const connectedByNode = new Map<string, Set<string>>()
-  const markConnected = (nodeId: string, dir: 'in' | 'out', port: string): void => {
+  const markConnected = (nodeId: string, dir: 'in' | 'out' | 'tap', port: string): void => {
     if (!onlyNodes!.has(nodeId)) return
     let set = connectedByNode.get(nodeId)
     if (set === undefined) connectedByNode.set(nodeId, (set = new Set()))
@@ -1468,7 +1468,7 @@ export function measureGroupItemGeometry(
   }
   for (const link of Object.values(def.links)) {
     if (isPortEndpoint(link.from)) markConnected(link.from.node, 'out', link.from.port)
-    else if (isWidgetTapRef(link.from)) markConnected(link.from.node, 'out', link.from.tap)
+    else if (isWidgetTapRef(link.from)) markConnected(link.from.node, 'tap', link.from.tap)
     if (isPortEndpoint(link.to)) markConnected(link.to.node, 'in', link.to.port)
   }
   for (const net of Object.values(def.nets)) {
@@ -1809,7 +1809,7 @@ function buildSceneWithPrimitives(
       else if (isWidgetTapRef(fromEndpoint)) {
         let set = nextConnected.get(fromEndpoint.node)
         if (!set) nextConnected.set(fromEndpoint.node, (set = new Set()))
-        set.add(connectedPortKey('out', fromEndpoint.tap))
+        set.add(connectedPortKey('tap', fromEndpoint.tap))
       }
       if (isPortEndpoint(toEndpoint)) markConnected(toEndpoint, 'in')
     }
@@ -1846,7 +1846,7 @@ function buildSceneWithPrimitives(
         else if (item.binds.kind === 'widgetTap') {
           let set = nextConnected.get(item.binds.node)
           if (!set) nextConnected.set(item.binds.node, (set = new Set()))
-          set.add(connectedPortKey('out', item.binds.tap))
+          set.add(connectedPortKey('tap', item.binds.tap))
         }
       }
     }

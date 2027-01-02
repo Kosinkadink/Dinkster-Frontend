@@ -37,6 +37,7 @@ import { primitiveBaseDeclarationOf } from '../primitive.js'
 import {
   applyUse,
   choiceScopeRows,
+  hiddenChoiceSelectors,
   formulaTablesOf,
   framesNamesOf,
   hasRequiredRow,
@@ -2031,6 +2032,7 @@ interface PreparedDeclaration {
   readonly scopeNamesCache: WeakMap<readonly OptionRow[], ScopeNames>
   readonly declaredKeys: WeakMap<ChoiceSpec, readonly string[]>
   readonly topScopeNode: PreparedScopeNode
+  readonly hiddenSelectors: ReadonlySet<string>
   getScopeRows(list: readonly OptionRow[]): readonly OptionRow[]
   getScopeNames(list: readonly OptionRow[]): ScopeNames
   getChoice(row: ChoiceSpec): PreparedChoice
@@ -2256,6 +2258,7 @@ function buildPreparedDeclaration(schema: NodeSchema): PreparedDeclaration {
     scopeNamesCache,
     declaredKeys,
     topScopeNode,
+    hiddenSelectors: hiddenChoiceSelectors(topRows),
     getScopeRows,
     getScopeNames,
     getChoice,
@@ -2450,9 +2453,8 @@ function elaboratePass(
   const readState = new Set<string>()
   const tables = prepared !== undefined ? prepared.tables : formulaTablesOf(schema.tables)
   const derived = prepared !== undefined ? prepared.derived : new Map(Object.entries(schema.derived ?? {}))
-  const getScopeRows = (list: readonly OptionRow[]): readonly OptionRow[] =>
-    prepared !== undefined ? prepared.getScopeRows(list) : scopeRowsOf(list)
-  /** Choice keys this elaboration settled, which formulas read before the run stores them. */
+  const getScopeRows = prepared?.getScopeRows ?? scopeRowsOf
+  const hiddenSelectors = prepared?.hiddenSelectors ?? hiddenChoiceSelectors(scopeRowsOf(schema.body))
   const chosen = new Map<string, string | null>()
   let chosenRevision = 0
   let cachedDefaultsRevision = -1
@@ -4614,7 +4616,7 @@ function elaboratePass(
     if (inRun && scope.kept === undefined) formulaDefaults.set(path, key ?? null)
     if (key !== undefined && inRun) choices[path] = key
     if (key !== undefined && inRun && row.required && row.leader === undefined && storedKey === undefined) unstoredChoices[path] = key
-    // A kept walk draws the wired rows of a choice, not its dropdown.
+    const hideSelector = row.hidden || row.selectorHidden || hiddenSelectors.has(path)
     if (row.leader === undefined && scope.kept === undefined) {
       const label = labelOf(row.displayName, row.id, scope)
       const tooltip = answer(row.tooltip, scope, 'string')
@@ -4644,7 +4646,7 @@ function elaboratePass(
         displayName: label,
         socketless: true,
         widget,
-        ...(row.hidden ? { hidden: true as const } : {}),
+        ...(hideSelector ? { hidden: true as const } : {}),
         ...(tooltip ? { tooltip } : {}),
       }
       if (!claim(emittedInputs, activeInputs, path, scope)) {
@@ -4704,9 +4706,7 @@ function elaboratePass(
         boxes,
         formulaFrames: [...scope.formulaFrames, frame],
       })
-      // The chosen option's rows hang in a box under the dropdown that picks
-      // it. A choice led by a formula, or hidden, draws no dropdown and so no box.
-      if (active && row.leader === undefined && !scope.hidden && row.hidden !== true) {
+      if (active && row.leader === undefined && !scope.hidden && !hideSelector) {
         box({
           kind: 'box',
           id: `option:${path}`,

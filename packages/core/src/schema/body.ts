@@ -117,6 +117,18 @@ export const memberRowsOf = (group: GroupSpec): readonly BodyRow[] =>
 export const hasRequiredRow = (group: GroupSpec): boolean =>
   scopeRowsOf(memberRowsOf(group)).some((row) => row.kind === 'input' && !row.optional)
 
+/** Editor-owned choices keep their stored branches and fully qualified paths.
+ * Only the selector and its outline disappear, including in exposed parameters. */
+export function hiddenChoiceSelectors(rows: readonly OptionRow[]): ReadonlySet<string> {
+  const hidden = new Set<string>()
+  for (const row of rows) {
+    if (row.kind !== 'editor') continue
+    const ids = row.widget.options['hiddenChoices']
+    if (Array.isArray(ids)) for (const id of ids) if (typeof id === 'string') hidden.add(id)
+  }
+  return hidden
+}
+
 /** Every row of a choice that its options can reach: the shared rows, then each option's. */
 export const choiceScopeRows = (choice: ChoiceSpec): readonly OptionRow[] => [
   ...choice.shared,

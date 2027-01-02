@@ -121,6 +121,32 @@ function later<T>(): { promise: Promise<T>; settle: (value: T) => void } {
 }
 
 describe('one press is one undo step, or nothing', () => {
+  it('restores a hidden choice only on press and preserves saved range values and wires', async () => {
+    const type = 'test.restore-choice'
+    addSchema(type, [
+      { kind: 'editor', id: 'controls', widget: { type: 'TEST', reads: { start: 'mode.start' },
+        hiddenChoices: ['mode'], restoreChoiceOptions: { mode: { range: ['mode.start'] } } } },
+      { kind: 'button', id: 'restore', label: 'Restore', steps: [{ step: 'set', field: 'mode', value: { value: 'all' } }] },
+      { kind: 'choice', id: 'mode', default: 'all', options: [
+        { key: 'off', rows: [] }, { key: 'all', rows: [] },
+        { key: 'range', rows: [{ kind: 'input', id: 'start', type: { kind: 'concrete', types: ['INT'] }, default: 0 }] },
+      ] },
+    ])
+    for (const source of ['none', 'stored', 'wired']) {
+      const before = documentOf({ n1: { type, dynamic: { mode: { selected: 'off' } },
+        values: source === 'stored' ? { 'mode.start': 8 } : {} }, n2: { type } },
+      source === 'wired' ? link('l', ['n2', 'number'], ['n1', 'mode.start']) : {})
+      const session = sessionOf(before)
+      expect(await runPress(session, at('restore'), hostOf())).toMatchObject({ kind: 'done' })
+      const graph = session.doc.graphs['g0']!
+      expect(graph.nodes['n1']!.dynamic?.['mode']?.selected).toBe(source === 'none' ? 'all' : 'range')
+      expect(valuesOf(session)).toEqual(before.graphs['g0']!.nodes['n1']!.values)
+      expect(graph.links).toEqual(before.graphs['g0']!.links)
+      session.undo()
+      expect(session.doc).toEqual(before)
+    }
+  })
+
   it('reads the previous nested choice and writes its local field in the same edit', async () => {
     const type = 'test.nested-choice'
     addSchema(type, [{ kind: 'choice', id: 'window', default: 'on', options: [

@@ -5,7 +5,10 @@ import { isReadOnlyTab, type AppState, type Tab } from './app-state.js'
 export function compactPresetEditor(schema: NodeSchema | undefined, from: string | undefined) {
   if (!from) return undefined
   for (const row of schema?.body ?? []) {
-    if (row.kind === 'editor' && row.widget.options['compactPreset'] === from) return row.id
+    if (row.kind === 'editor' && row.widget.options['compactPreset'] === from) {
+      const sections = row.widget.options['compactPresetOpenSections']
+      return { id: row.id, open: Array.isArray(sections) ? sections.filter((id): id is string => typeof id === 'string' && id.length > 0) : [] }
+    }
   }
 }
 

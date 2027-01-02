@@ -25,6 +25,7 @@
  * Layout is pure and renderer-agnostic; text measurement is injected.
  */
 
+import { sectionPresentation } from './section-presentation.js'
 import {
   constructsOf,
   elaborateInterface,
@@ -252,6 +253,7 @@ export interface DynamicAnnotations {
 
 export interface PortSlot extends DynamicAnnotations {
   readonly portId: string
+  readonly result?: string
   /** The drawn label. */
   readonly label: string
   /** The full name, when the drawn label is shorter: a row inside its member's box. */
@@ -485,6 +487,7 @@ export type LayoutRow = (
       /** Box width when the row shares its line; else the node's width less both insets. */
       readonly width?: number
       readonly noteId: string
+      readonly prominent?: true
       readonly text: string
       /** The text is the note's "while unknown" answer. */
       readonly unknown?: true
@@ -553,6 +556,8 @@ export type LayoutRow = (
       readonly top: number
       /** How many rows a section holds, or how many members a group shows. */
       readonly count: number
+      readonly summary?: string
+      readonly exposedPorts?: true
       /** A group that declares a maximum: that maximum, shown after its count. */
       readonly maxCount?: number
       /**
@@ -1326,8 +1331,8 @@ export interface SizeOverride {
   readonly height: number
 }
 
-/** Key for LayoutOptions.connectedPorts ('in:image', 'out:LATENT'). */
-export const connectedPortKey = (direction: 'in' | 'out', portId: string): string =>
+/** A widget tap and an ordinary output can share the same id. */
+export const connectedPortKey = (direction: 'in' | 'out' | 'tap', portId: string): string =>
   `${direction}:${portId}`
 
 export interface LayoutOptions {
@@ -1369,8 +1374,8 @@ export interface LayoutOptions {
   readonly fieldStatus?: Readonly<Record<string, number>>
   /**
    * Ports with a link/net attached, keyed by connectedPortKey over ELAB
-   * KEYS. A CONNECTED port inside a collapsed section keeps a pin (anchored
-   * on the section header row) so its noodle never dangles; unconnected
+   * KEYS. A connected port inside a collapsed section keeps a pin on the
+   * header or its own output row so its wire never dangles; unconnected
    * hidden ports lose their pins entirely.
    */
   readonly connectedPorts?: ReadonlySet<string>
@@ -1469,7 +1474,7 @@ export function layoutNode(
       : never
     header?: BoxDecl
     growth?: { construct: string; label: string; frames: readonly MaterializeFrame[] }
-    note?: { noteId: string; text: string; unknown?: true; lookup?: NoteLookupLine }
+    note?: { noteId: string; text: string; prominent?: true; unknown?: true; lookup?: NoteLookupLine }
     button?: { buttonId: string; label: string; enabled?: false; icon?: string; tooltip?: string }
     editorSpace?: Omit<Extract<LayoutRow, { kind: 'editorSpace' }>, 'kind' | 'y' | 'inset' | 'width' | 'rowAbove'>
     fieldStatus?: { readonly valueKey: string; readonly height: number }
@@ -1479,12 +1484,7 @@ export function layoutNode(
     row.widget?.label ?? row.note?.text ?? row.button?.label ?? ''
   const pending: PendingRow[] = []
   const editorControlHeights = new Map<string, number>()
-  const outputs: {
-    slot: PortSlot & { index: number }
-    boxes: readonly string[]
-    remove?: MemberRemoval
-    removable?: true
-  }[] = []
+  const outputs: (Pick<PendingRow, 'boxes' | 'remove' | 'removable'> & { slot: PortSlot & { index: number } })[] = []
 
   const elaborated = options.elaborated ?? elaborateInterface(schema, node)
   const items = elaborated.items
@@ -1619,7 +1619,7 @@ export function layoutNode(
     }
   }
 
-  const isConnected = (direction: 'in' | 'out', portId: string): boolean =>
+  const isConnected = (direction: 'in' | 'out' | 'tap', portId: string): boolean =>
     options.connectedPorts?.has(connectedPortKey(direction, portId)) ?? false
 
   /** Ghost/address/materialize annotations shared by every emitted shape. */
@@ -1655,6 +1655,7 @@ export function layoutNode(
   // Wired ports and required wire-only inputs gather on a closed box's row.
   const collapsedPins: ({ sectionId: string; portId: string; label: string; direction: 'in' | 'out'; type: TypeExpr; connected: boolean; optional?: true; maybeAbsent?: true; widgetTap?: true } & DynamicAnnotations)[] = []
   const hiddenPorts = new Map<string, HiddenPort[]>()
+  const presentation = sectionPresentation<PendingRow>(decls, items)
   const hidePort = (at: string, port: HiddenPort): void => {
     hiddenPorts.set(at, [...(hiddenPorts.get(at) ?? []), port])
   }
@@ -1780,6 +1781,7 @@ export function layoutNode(
         continue
       }
     if (item.kind === 'note' || item.kind === 'button') {
+      if (item.kind === 'note' && !item.lookup && presentation.consume(item.id, item.text)) continue
       if (item.adjacentTo === undefined) hold(chain)
       if (isHidden(chain)) continue
       pending.push({
@@ -1788,6 +1790,7 @@ export function layoutNode(
         ...(item.kind === 'note'
           ? { note: {
               noteId: item.id, text: item.text, ...(item.unknown ? { unknown: true as const } : {}),
+              ...(presentation.prominent.has(item.id) ? { prominent: true as const } : {}),
               ...(item.lookup === undefined ? {} : (() => {
                 const line = noteLookupLine(item.lookup, (port) => {
                   const input = items.find((other): other is ElaboratedInput => other.kind === 'input' && other.spec.id === port)
@@ -1811,25 +1814,31 @@ export function layoutNode(
       const spec = item.spec
       if (spec.hidden === true) continue
       holdPort(chain, 'outputs')
-      if (isHidden(chain)) {
-        hidePort(closedAt(chain)!, {
+      const closed = closedAt(chain)
+      const slot = {
+        portId: spec.id, ...rowLabels(item), type: spec.type, index: outputIndex,
+        ...(spec.optional ? { maybeAbsent: true as const } : {}),
+        ...annotate(item),
+      }
+      if (closed !== undefined) {
+        hidePort(closed, {
           ...annotate(item), portId: spec.id, label: displayLabel(spec), direction: 'out', type: spec.type,
           ...(spec.optional ? { maybeAbsent: true as const } : {}),
         })
-        if (isConnected('out', spec.id)) collapsedPins.push({
-          sectionId: closedAt(chain)!, portId: spec.id, label: displayLabel(spec), direction: 'out', type: spec.type,
+        if (!isConnected('out', spec.id)) continue
+        const kept = presentation.ports(chain, closed)
+        if (kept) {
+          kept.rows.push({ kind: 'ports', boxes: kept.boxes, output: slot })
+          outputIndex++
+          continue
+        }
+        collapsedPins.push({
+          sectionId: closed, portId: spec.id, label: displayLabel(spec), direction: 'out', type: spec.type,
           connected: true, ...(spec.optional ? { maybeAbsent: true as const } : {}), ...annotate(item),
         })
         continue
       }
-      const slot = {
-        portId: spec.id,
-        ...rowLabels(item),
-        type: spec.type,
-        index: outputIndex++,
-        ...(spec.optional ? { maybeAbsent: true as const } : {}),
-        ...annotate(item),
-      }
+      outputIndex++
       if (spec.ownRow === true && schema.source !== 'subgraph') {
         pending.push({ kind: 'ports', boxes: chain, output: slot,
           ...rowRemoval(item, chain),
@@ -1875,7 +1884,12 @@ export function layoutNode(
       }
       const inputWired = isConnected('in', spec.id)
       if (!spec.socketless && (inputWired || (asSocket && !spec.optional))) {
-        collapsedPins.push({
+        const kept = asSocket && presentation.ports(chain, at)
+        if (kept) kept.rows.push({
+          kind: 'ports', boxes: kept.boxes,
+          input: { ...annotate(item), portId: spec.id, ...rowLabels(item), type: pinType, ...(spec.optional && { optional: true }) },
+        })
+        else collapsedPins.push({
           sectionId: at, portId: spec.id, label: displayLabel(spec), direction: 'in', type: pinType, connected: inputWired,
           ...(spec.optional ? { optional: true as const } : {}), ...annotate(item),
         })
@@ -1883,7 +1897,7 @@ export function layoutNode(
       // A connected widget tap (the producer affordance of a widget input)
       // keeps its anchor too - otherwise closing the box silently drops the
       // outgoing noodle from the scene.
-      if (widget && !spec.secret && !spec.forceInput && isConnected('out', spec.id)) {
+      if (widget && !spec.secret && !spec.forceInput && isConnected('tap', spec.id)) {
         collapsedPins.push({
           sectionId: at, portId: spec.id, label: displayLabel(spec), direction: 'out', type: pinType, connected: true, widgetTap: true,
           ...annotate(item),
@@ -2008,12 +2022,19 @@ export function layoutNode(
   }
   for (const [id, counts] of portsHeld) held.set(id, (held.get(id) ?? 0) + Math.max(counts.inputs, counts.outputs))
 
-  // Pair outputs into the pin rows of the same box top-down, in the order
-  // written. An output never pairs into a row of another box, so it is
-  // drawn inside the box that holds it.
+  // Reserve a named output at its result note before ordinary same-box pairing.
   const outputsByBox = new Map<string, typeof outputs>()
   for (const output of outputs) {
     const key = chainKey(output.boxes)
+    const at = !presentation.prominent.size ? -1 : pending.findIndex(r => r.note?.prominent && !r.note.lookup &&
+      chainKey(r.boxes) === key && presentation.prominent.get(r.note.noteId) === output.slot.portId)
+    if (at >= 0 && !output.removable) {
+      const text = pending[at]!.note!.text
+      const need = measure(text, 'title') + measure(output.slot.label, 'label') + 2 * (tokens.rowGeometry.portLabelInset + nameInset(output.boxes.length)) + canvasPaintTokens.node.pairedPortGap
+      if (Math.max(tokens.nodeMaxAutoWidth, options.size?.width ?? 0) < need) pending.splice(at + 1, 0, { kind: 'ports', boxes: output.boxes, output: output.slot })
+      else pending[at] = { kind: 'ports', boxes: output.boxes, output: { ...output.slot, result: text } }
+      continue
+    }
     outputsByBox.set(key, [...(outputsByBox.get(key) ?? []), output])
   }
   const optionByConstruct = new Map([...decls.values()]
@@ -2090,6 +2111,8 @@ export function layoutNode(
     positioned.push(row)
     line.push(row)
     lines.set(row, line)
+    // Insert after pairing and ordering so these rows stay with the header.
+    if (row.header) for (const port of presentation.sections.get(row.header.id)?.rows ?? []) emit(port)
     for (const child of adjacentRows.get(row) ?? []) emit(child, line)
   }
   for (const row of pending) if (!attached.has(row)) emit(row)
@@ -2310,6 +2333,8 @@ export function layoutNode(
         }
         const count = decl.kind === 'group' ? decl.members ?? 0 : held.get(decl.id) ?? 0
         const modified = hiddenModified.get(decl.id)
+        const exposedPorts = presentation.sections.get(decl.id)?.rows.length
+        const summary = presentation.summaries.get(decl.id)
         const header = {
           kind: 'section' as const,
           sectionId: decl.id,
@@ -2319,11 +2344,13 @@ export function layoutNode(
           ...(decl.collapsedByDefault === true ? { collapsedByDefault: true as const } : {}),
           inset: outlineX(depth),
           count,
+          ...(summary !== undefined && { summary }),
+          ...(exposedPorts ? { exposedPorts: true as const } : {}),
           ...(decl.kind === 'group' && decl.maxMembers !== undefined ? { maxCount: decl.maxMembers } : {}),
           ...(decl.closed && modified !== undefined ? { hiddenModified: modified } : {}),
           ...(decl.closed && hiddenPorts.has(decl.id) ? { hiddenPorts: hiddenPorts.get(decl.id)! } : {}),
         }
-        if (decl.closed) {
+        if (decl.closed && !exposedPorts) {
           const top = headerTop()
           push({ ...header, y, height: top + closedHeight - y, top }, depth)
           boxes.push({
@@ -2336,7 +2363,7 @@ export function layoutNode(
           slack = 0
           afterOutline = true
           continue
-        } else if (decl.tab) {
+        } else if (decl.tab && !decl.closed) {
           const top = y + box.tabGap - slack
           push({ ...header, y, height: top + box.stroke + box.tabPad - y, top, tab: true }, depth)
           open.push({ decl, top, first: index })
@@ -2344,6 +2371,7 @@ export function layoutNode(
         } else {
           const top = headerTop()
           push({ ...header, y, height: top + box.stroke + headerHeight - y, top }, depth)
+          if (decl.closed) anchorY.set(decl.id, top + closedHeight / 2)
           open.push({ decl, top, first: index })
           y = top + box.stroke + headerHeight
         }
@@ -2458,7 +2486,7 @@ export function layoutNode(
         if (w.unfolded !== true && saveTargetInputs.has(w.inputId)) {
           for (const direction of ['in', 'out'] as const) {
             const connected = saveTargetInputs.get(w.inputId)!.filter((input) =>
-              isConnected(direction, input.spec.id) && (direction === 'in' || input.spec.widget !== undefined && input.spec.sent !== false))
+              isConnected(direction === 'in' ? 'in' : 'tap', input.spec.id) && (direction === 'in' || input.spec.widget !== undefined && input.spec.sent !== false))
             for (const [index, input] of connected.entries()) {
               pins.push({
                 ...histogramPinAt(curveHistogramPin(input), y + tokens.rowHeight / 2 + (index - (connected.length - 1) / 2) * box.clusterPitch.two),
@@ -2571,6 +2599,7 @@ export function layoutNode(
       const inW = row.input ? measure(row.input.label, 'label') + tokens.pinRadius * 2 + canvasPaintTokens.node.portLabelPadding : 0
       const outW = row.output ? measure(row.output.label, 'label') + tokens.pinRadius * 2 + canvasPaintTokens.node.portLabelPadding : 0
       content = inW + outW + (row.input && row.output ? canvasPaintTokens.node.pairedPortGap : 0) + nameInset(depth) * 2
+      if (row.output?.result) content += measure(row.output.result, 'title') + canvasPaintTokens.node.pairedPortGap + tokens.rowGeometry.portLabelInset
     } else if (row.kind === 'section' || row.kind === 'member') {
       // Arrow or grip, the name, and the count or the remove cross.
       content = measure(row.label, 'label') + box.widthPadding + (row.inset - tokens.padX) * 2
@@ -2709,7 +2738,7 @@ export function layoutNode(
       const own = (pin: PinLayout): boolean => fields.has(pin.portId) && pin.direction === direction &&
         (direction === 'in' ? pin.widgetBacked === true && !options.wirelessInputs?.has(pin.portId) : pin.widgetTap === true)
       const members = pins.filter(own)
-      const wired = members.filter((pin) => isConnected(direction, pin.portId))
+      const wired = members.filter((pin) => isConnected(direction === 'in' ? 'in' : 'tap', pin.portId))
       let index = 0
       pins.splice(0, pins.length, ...pins.filter((pin) => !own(pin)), ...members.map((pin) => {
         // A helper drag previews this field's slot without moving existing wires.

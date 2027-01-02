@@ -987,6 +987,8 @@ export interface ChoiceSpec {
   /** False: "none" may be chosen, and then no row exists. */
   readonly required: boolean
   readonly hidden?: true
+  /** A forwarded editor-owned choice hides only its selector, never its children. */
+  readonly selectorHidden?: true
   readonly onEdit?: readonly StepSpec[]
   readonly outer?: OuterScope
   readonly visibleWhen?: readonly ScopedVisibility[]

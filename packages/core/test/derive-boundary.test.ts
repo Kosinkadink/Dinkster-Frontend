@@ -1342,6 +1342,13 @@ describe('whole constructs on the subgraph node', () => {
     )
     const { schema } = deriveBoundarySchema(def, resolve)
     expect(schema!.body[0]).toMatchObject({ kind: 'choice', id: 'look', default: 'a', options: [{ key: 'a', rows: [{ id: 'x', ext: { default: 4 } }] }] })
+    const inner = innerSchemas['ComboNode']!
+    const forwarded = deriveBoundarySchema(def, () => ({ ...inner, body: [
+      { kind: 'editor', id: 'controls', widget: { widgetType: 'TEST', options: { hiddenChoices: ['mode'] } } }, ...inner.body,
+    ] })).schema!
+    const face = elaborateInterface(forwarded, { values: {} })
+    expect(elabInputsOf(face).map(input => [input.spec.id, !!input.spec.hidden])).toEqual([['look', true], ['look.x', false]])
+    expect(face.items.some(item => item.kind === 'box' && item.box === 'option')).toBe(false)
   })
 
   it('refuses two owners of one construct, a row inside a construct shown whole, and a port binding to a construct', () => {
