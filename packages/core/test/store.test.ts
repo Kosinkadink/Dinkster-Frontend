@@ -1159,6 +1159,18 @@ describe('CO2 JSON safety at dispatch', () => {
 })
 
 describe('CO3 id allocation is monotonic across undo', () => {
+  it('rejects a queued insertion when another edit took its wire target', () => {
+    const store = makeStore()
+    const params = { graphId: 'g0', type: 'T', position: { x: 0, y: 0 }, expectedId: 'n100' }
+    expect(store.dispatch({ command: 'node.add', params }).ok).toBe(true)
+    const before = store.doc
+    expect(store.dispatch({ command: 'batch', params: { invocations: [
+      { command: 'node.add', params },
+      { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n100', inputId: 'port', value: 1 } },
+    ] } }).ok).toBe(false)
+    expect(store.doc).toBe(before)
+  })
+
   it('undo of node.add keeps the high-water mark: the next add mints a FRESH id', () => {
     const store = makeStore() // fixture nextOrdinal: 100
     const p = { graphId: 'g0', type: 'T', position: { x: 0, y: 0 } }

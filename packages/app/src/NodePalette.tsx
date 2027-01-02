@@ -10,7 +10,7 @@ import {
   type LinkDropContext, type LinkDoubleClickContext,
 } from '@dinkster/canvas'
 import {
-  t, autoConnectTarget, cardinalityOf, containsRecord, hasKnownLinkDropAnchorType, hintsMatchLinkDrop,
+  t, activeLocale, autoConnectTarget, cardinalityOf, containsRecord, hasKnownLinkDropAnchorType, hintsMatchLinkDrop, type TypeAcceptance,
   hintsMatchPortFilters, isDeprecated, parseSearchFilters, typeProblemWords,
   createNodeSearch, schemaForEditorRole, schemaInputTypes, schemaMatchesLinkDrop,
   schemaMatchesPortFilters, schemaOutputTypes, semanticDesignTokens, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, typeIdOwner, typeListOwners,
@@ -23,6 +23,7 @@ import {
   type ProductSearchGroup, type ProductSearchRow,
 } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
+import { useSignal } from './solid-adapter.js'
 import { SchemaPreview } from './SchemaPreview.js'
 import { searchPlace } from './universal-search.js'
 import { palettePreviewSchema } from './palette-node-preview.js'
@@ -151,6 +152,11 @@ export const typeLabelOf = (type: TypeExpr, names?: TypeDisplayNames): string =>
   return productSearchTypeName(presentedType({ ...defaultTokens, typeDisplayNames: names }, type).label, (kind, type) => t(`palette.type.${kind}`, { type }))
 }
 
+// Keep only the last anchor per direction and schema. A new document can
+// supply different entries even while the catalog schemas stay identical.
+type WireMatch = { key: string; acceptance: TypeAcceptance | undefined; target: AutoConnectTarget | undefined }
+const wireMatches = { in: new WeakMap<NodeSchema, WireMatch>(), out: new WeakMap<NodeSchema, WireMatch>() }
+
 /** The host owns corpus and placement; all browsing state lasts only for this open. */
 export function NodePalette(props: {
   anchor: PaletteAnchor
@@ -160,6 +166,7 @@ export function NodePalette(props: {
   widgetRegistry: WidgetRegistry
   presetPreview?: (entry: PaletteEntry) => Promise<NodeData | undefined>
   typeDisplayNames?: TypeDisplayNames | undefined
+  typeAcceptance?: TypeAcceptance | undefined
   catalogRecovery?: JSX.Element
   replacement?: {
     readonly count: number
@@ -176,6 +183,7 @@ export function NodePalette(props: {
   onClose: () => void
 }) {
   const message = useAppMessage()
+  const locale = useSignal(activeLocale)
   const tokens = () => props.tokens ?? defaultTokens
   const wirePaint = (type: TypeExpr, direction: 'in' | 'out') => ({
     color: presentedType(tokens(), type).color,
@@ -211,14 +219,19 @@ export function NodePalette(props: {
     const drop = props.anchor.linkDrop
     const found = new Map<PaletteEntry, AutoConnectTarget | true>()
     if (drop === undefined) return found
-    const targets = new Map<NodeSchema, AutoConnectTarget | undefined>()
+    const targets = wireMatches[drop.seeking]
+    const key = JSON.stringify([locale().tag, drop.anchorType])
+    const acceptance = props.typeAcceptance
     for (const entry of entries()) {
       if (entry.install !== undefined) continue
       if (entry.kind === 'utility') { found.set(entry, true); continue }
       if (entry.schema !== undefined) {
-        if (!targets.has(entry.schema)) targets.set(entry.schema, autoConnectTarget(entry.schema, drop.anchorType, drop.seeking))
-        const target = targets.get(entry.schema)
-        if (target !== undefined) found.set(entry, target)
+        let match = targets.get(entry.schema)
+        if (match?.key !== key || match.acceptance !== acceptance) {
+          match = { key, acceptance, target: autoConnectTarget(entry.schema, drop.anchorType, drop.seeking) }
+          targets.set(entry.schema, match)
+        }
+        if (match.target !== undefined) found.set(entry, match.target)
       } else if (paletteEntryMatchesLinkDrop(entry, drop)) found.set(entry, true)
     }
     return found

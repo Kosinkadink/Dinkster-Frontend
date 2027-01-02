@@ -23,14 +23,16 @@ function denseDocument() {
     for (let i = 0; i < (g ? 12 : 120); i++) {
       const key = `n${i}`, frame = !g && i >= 105
       const type = frame ? `#g${i - 104}` : !g && i === 7 ? '#closed'
-        : (!g && (i === 1 || (i >= 3 && i <= 5))) || (g === 1 && i === 0) ? 'dinkster.image.preview_image' : 'dinkster.image.empty_image'
+        : !g && i === 1 ? 'dinkster.image.image_invert'
+        : (!g && ((i >= 3 && i <= 5) || (i >= 8 && i < 32))) || (g === 1 && i === 0) ? 'dinkster.image.preview_image' : 'dinkster.image.empty_image'
       nodes[key] = { id: key, type, values: !g && i === 2 ? { width: 0 } : {} }
       positions[key] = { position: { x: 150 + (i % 4) * 470, y: 240 + Math.floor(i / 4) * 560 },
         ...(frame ? { frame: { open: true, width: 900, height: 800 } } : {}) }
     }
     // Both an open and a closed subgraph already receive this fixed output.
-    const links = g ? {} : Object.fromEntries([3, 4, 5, 7, 105].map(i => [`feed${i}`, {
-      id: `feed${i}`, from: { node: 'n0', port: 'IMAGE' }, to: { node: `n${i}`, port: 'images' },
+    // The reverse drop feeds a wired component, not just an isolated sink.
+    const links = g ? {} : Object.fromEntries([3, 4, 5, 7, 105, ...Array.from({ length: 24 }, (_, j) => j + 8)].map(i => [`feed${i}`, {
+      id: `feed${i}`, from: { node: i >= 8 && i < 32 ? 'n1' : 'n0', port: 'IMAGE' }, to: { node: `n${i}`, port: 'images' },
     }]))
     const body = g === 1 ? [{ kind: 'input', id: 'images', binds: { kind: 'port', node: 'n0', port: 'images' } }] : []
     graphs[id] = { id, name: id, nodes, links, nets: {}, reroutes: {}, nextOrdinal: 120, ...(g ? { boundary: { body } } : {}) }
@@ -69,7 +71,7 @@ test('dense frame edits and repeated Run hover bound main-thread work', async ({
     const { x, y } = document.querySelector('canvas.graph-canvas')!.getBoundingClientRect()
     const target = (id: string, direction: string) => {
       const n = scene.nodes.find(n => n.id === id)!
-      const pin = n.layout.pins.find(p => p.direction === direction && p.portId === (direction === 'out' ? 'IMAGE' : 'images'))!
+      const pin = n.layout.pins.find(p => p.direction === direction && p.portId === (direction === 'out' ? 'IMAGE' : 'image'))!
       return { x: x + n.x + (pin.x ?? (direction === 'out' ? n.layout.width : 0)), y: y + n.y + pin.y,
         header: [x + n.x + 80, y + n.y + 12] as [number, number] }
     }
@@ -179,16 +181,17 @@ test('dense frame edits and repeated Run hover bound main-thread work', async ({
       await expect(input).toBeHidden()
       await page.mouse.move(...blank)
       await measure(action, () => page.mouse.click(...blank), 1, 1)
-      const { added, link } = await page.evaluate(ids => {
+      const { added, link, selected } = await page.evaluate(ids => {
         const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!
         const added = Object.values(graph.nodes).find(n => !ids.includes(n.id))
         const link = Object.values(graph.links).find(l => ('node' in l.from && l.from.node === added?.id) || ('node' in l.to && l.to.node === added?.id))
-        return { added, link }
+        return { added, link, selected: [...window.__dinksterTest!.controller!.getSelection()] }
       }, original)
       expect(added?.type).toBe(action === 'connect' ? 'dinkster.image.image_invert' : 'dinkster.image.empty_image')
+      expect(selected).toEqual([added!.id])
       expect(link).toMatchObject(action === 'connect'
         ? { from: { node: 'n0', port: 'IMAGE' }, to: { node: added!.id, port: 'image' } }
-        : { from: { node: added!.id, port: 'IMAGE' }, to: { node: 'n1', port: 'images' } })
+        : { from: { node: added!.id, port: 'IMAGE' }, to: { node: 'n1', port: 'image' } })
       await measure('undo connect', () => page.keyboard.press('Control+z'))
     }
   }

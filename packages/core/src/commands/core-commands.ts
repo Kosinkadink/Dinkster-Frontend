@@ -197,6 +197,10 @@ const nodeAdd: CommandDefinition = {
 
     const graphId = params.graphId as string
     const id = allocateOne(tx, graphId, def, 'n')
+    // A queued wire insertion names this node in the rest of its batch. If
+    // another edit took that ID, refuse rather than wiring the other node.
+    if (params.expectedId !== undefined && params.expectedId !== id)
+      return [err('params.invalid', 'node.add: the predicted node ID is no longer available')]
     if (params.repeatWiring !== undefined) {
       const path = params.instancePath
       if (!region || !isObj(params.repeatWiring) || !Array.isArray(path) || !path.every(part => typeof part === 'string') ||

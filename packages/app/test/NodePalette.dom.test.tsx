@@ -473,6 +473,26 @@ describe('NodePalette shared search', () => {
     } finally { view.dispose() }
   })
 
+  it('reuses wire targets across openings without reusing the entries or reversing compatibility', () => {
+    const catalog = Array.from({ length: 40 }, (_, i) => entry(`image${i}`, `Image ${i}`))
+    const open = (seeking: 'in' | 'out', name: string) => mount(() => catalog, {
+      anchor: { x: 10, y: 10, worldX: 0, worldY: 0, linkDrop: {
+        seeking, anchorType: { kind: 'concrete', name },
+      } as NonNullable<PaletteAnchor['linkDrop']> },
+    })
+    open('in', 'IMAGE').dispose()
+    catalog.unshift(entry('added', 'Added'))
+    const { result: warm, counts } = countWork(() => open('in', 'IMAGE'))
+    try {
+      expect(rows(warm.root).map(row => row.dataset.key)).toContain('entry:added')
+      expect(counts.interfacesFromNothing).toBeLessThan(10)
+    } finally { warm.dispose() }
+    for (const [seeking, name] of [['out', 'IMAGE'], ['in', 'LATENT']] as const) {
+      const view = open(seeking, name)
+      try { expect(rows(view.root)).toHaveLength(0) } finally { view.dispose() }
+    }
+  })
+
   it('names compatible grouped pins by their displayed labels in both wire directions', () => {
     for (const seeking of ['in', 'out'] as const) {
       const grouped = entry('grouped', 'Grouped node')

@@ -3483,6 +3483,7 @@ export function CanvasHost(props: {
       invocation: CommandInvocation,
       destination?: LinkDropContext["destination"],
       reportFailure?: (diagnostics: readonly Diagnostic[]) => void,
+      connected = false,
     ) => {
       const scene = renderer.getScene();
       if (
@@ -3546,7 +3547,10 @@ export function CanvasHost(props: {
           if (growth.length > 0) append(growth);
         }
       }
-      return props.app.dispatchEditTo(tab, invocation, reportFailure);
+      // Keep shell movement and growth in the same edit as the new wires.
+      return connected
+        ? props.app.dispatchEditInBackground(tab, invocation, reportFailure)
+        : props.app.dispatchEditTo(tab, invocation, reportFailure);
     };
     insertRerouteAt = async (context): Promise<CommandOutcome | undefined> => {
       const tab = activeTab();
@@ -7735,6 +7739,7 @@ export function CanvasHost(props: {
         params: {
           graphId,
           type: preset?.plan?.to ?? placement.type,
+          ...(p.linkDrop || p.splice ? { expectedId } : {}),
           ...(preset?.plan || startValues ? { explicitValues: [
             ...Object.keys(startValues ?? {}),
             ...Object.keys(presetRule?.cases[preset?.plan?.caseIndex ?? 0]?.inputs ?? {}),
@@ -7800,6 +7805,7 @@ export function CanvasHost(props: {
           },
           destination,
           logGestureRefusal,
+          connect.length > 0,
         );
         if (outcome.ok)
           setRecentNodeTypes((items) =>
@@ -17333,6 +17339,7 @@ export function CanvasHost(props: {
             widgetRegistry={widgetRegistry()}
             presetPreview={presetPreview}
             typeDisplayNames={(registry() ?? keptRegistry())?.typeDisplayNames}
+            typeAcceptance={(registry() ?? keptRegistry())?.resolve.typeAcceptance?.()}
             catalogRecovery={
               registry()?.schemas.size === 0 && activeTab() !== undefined ? (
                 <Show when={props.app.backendForTab(activeTab()!)} keyed>
