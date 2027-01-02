@@ -2301,6 +2301,15 @@ it('reuses unchanged interfaces without retaining stale file facts or uncloneabl
     expect(reads).toBeLessThan(10)
     const different = { ...equal, right: { value: 2 } }
     expect(memory.canonicalSubgraphSchema(different)).toBe(different)
+
+    // A changed declaration can still produce the same interface. Comparing
+    // the retained results must also visit each shared branch only once.
+    for (const [displayName, options] of [['First', tree], ['Second', otherTree]] as const) {
+      const schema = { ...schemaOf([intInput('value', { widget: { widgetType: 'INT', options: { ...options }, default: 9 } })]), displayName }
+      memory.activate(document, new Map([[schema.type, schema]]))
+      expect(widget(schema)?.default).toBe(9)
+    }
+    expect(reads).toBeLessThan(20)
   } finally {
     memory.dispose()
   }

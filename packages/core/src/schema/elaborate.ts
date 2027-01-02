@@ -1828,7 +1828,7 @@ export class ElaborationMemory {
       }
       let shared: RememberedInterface | undefined
       for (const candidates of entries.values()) {
-        shared = candidates.find((other) => sameInterfaceInput(frame, other.frame))
+        shared = candidates.find((other) => sameInterfaceInput(frame, other.frame, new Map()))
         if (shared !== undefined) break
       }
       const usedFrame = shared?.frame ?? frame
