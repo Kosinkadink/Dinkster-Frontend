@@ -8283,6 +8283,9 @@ export class AppState {
       invocation.command === "node.setValue" &&
       typeof params?.value === "number"
     ) {
+      const lineage = tab.store.doc.lineage;
+      if (this.workflowThreads.hasThread(lineage))
+        this.workflowThreads.threadFor(lineage).pauseComparisonsForNumberEdit();
       const edits =
         this.numberEdits.get(tab.store) ??
         new Map<string, { order: number; value?: number }>();
