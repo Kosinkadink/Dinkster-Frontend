@@ -1657,7 +1657,8 @@ describe('deriveSceneOverlays', () => {
         version: 'test', schemaWire: 2 },
       nodes: Object.fromEntries([
         // fps declares 24 and works out to rate / 4 = 12 while nothing is stored.
-        wire('test.retime', [number('rate', { default: 48 }), number('fps', { default: 24, automatic: { formula: 'rate / 4' } }),
+        wire('test.retime', [number('rate', { default: 48 }),
+          { kind: 'section', id: 'frames', label: 'Frames', rows: [number('fps', { default: 24, automatic: { formula: 'rate / 4' } })] },
           { kind: 'output', id: 'out', type: { kind: 'concrete', types: ['FLOAT'] } }]),
         wire('test.sink', [number('rate', { default: 1 }), { kind: 'output', id: 'out', type: { kind: 'concrete', types: ['FLOAT'] } }]),
       ]),
@@ -1677,9 +1678,13 @@ describe('deriveSceneOverlays', () => {
     const sent = compiled.artifact.prompt['sink']!.inputs['rate']
     expect(sent).toBe(12)
 
-    const built = buildScene({ document: doc, graphId: 'g0', resolve: resolveSchema, tokens: defaultTokens,
-      measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
-    expect(deriveSceneOverlays({ ...base, scene: built, doc, def, resolveSchema }).companions).toEqual({ sink: { rate: { value: sent } } })
+    for (const collapsed of [false, true]) {
+      const document = { ...doc, view: { graphs: { g0: { nodes: { src: { sections: { frames: { collapsed } } } } } } } }
+      const built = buildScene({ document, graphId: 'g0', resolve: resolveSchema, tokens: defaultTokens,
+        measure: (text) => text.length * 6, widgetMeasure: measureNumbers() })
+      expect(built.nodes.find(n => n.id === 'src')!.layout.rows.some(row => row.kind === 'widget' && row.valueKey === 'fps')).toBe(!collapsed)
+      expect(deriveSceneOverlays({ ...base, scene: built, doc: document, def, resolveSchema }).companions).toEqual({ sink: { rate: { value: sent } } })
+    }
   })
 
   it('adds counted document problem tabs without replacing the runtime error badge', () => {

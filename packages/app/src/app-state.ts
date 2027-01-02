@@ -8125,13 +8125,11 @@ export class AppState {
   }
 
   /** Repeated input starts from the newest owned value, not a worker's older document. */
-  pendingStoredValue(
+  visitPendingInputs(
     tab: Tab,
-    graphId: string,
-    nodeId: string,
-    inputId: string,
-  ): Json | undefined {
-    let value = tab.store.doc.graphs[graphId]?.nodes[nodeId]?.values[inputId];
+    command: string,
+    apply: (params: JsonObject) => void,
+  ): void {
     const visit = (invocation: CommandInvocation): void => {
       const params = invocation.params as JsonObject;
       if (invocation.command === "batch") {
@@ -8139,15 +8137,26 @@ export class AppState {
           "invocations"
         ] as unknown as readonly CommandInvocation[])
           visit(child);
-      } else if (
-        invocation.command === "node.setValue" &&
+      } else if (invocation.command === command) apply(params);
+    };
+    for (const invocation of this.journaledInputsFor(tab)) visit(invocation);
+  }
+
+  pendingStoredValue(
+    tab: Tab,
+    graphId: string,
+    nodeId: string,
+    inputId: string,
+  ): Json | undefined {
+    let value = tab.store.doc.graphs[graphId]?.nodes[nodeId]?.values[inputId];
+    this.visitPendingInputs(tab, "node.setValue", (params) => {
+      if (
         params["graphId"] === graphId &&
         params["nodeId"] === nodeId &&
         params["inputId"] === inputId
       )
         value = params["value"];
-    };
-    for (const invocation of this.journaledInputsFor(tab)) visit(invocation);
+    });
     return value;
   }
 

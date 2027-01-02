@@ -743,6 +743,31 @@ documentTest('clicking the section strip collapses; height shrinks; undo re-expa
   await expect.poll(async () => (await sectionState(page, 's0')).viewSections).toBeUndefined()
 })
 
+documentTest('two section clicks before the first commit expand again and undo separately', async ({ page }) => {
+  await openSectionedWorkflow(page)
+  const point = xy(await sectionPoint(page, 's0', 'adv'))
+  const release = await page.evaluateHandle(() => {
+    const app = window.__dinksterTest!.app as unknown as {
+      prepareEditInBackground(tab: unknown, invocation: { command: string }, ...rest: unknown[]): Promise<unknown>
+    }
+    const prepare = app.prepareEditInBackground.bind(app)
+    let resume!: () => void
+    const held = new Promise<void>(resolve => { resume = resolve })
+    app.prepareEditInBackground = async (...args) => {
+      if (args[1].command === 'view.setSectionCollapsed') await held
+      return prepare(...args)
+    }
+    return resume
+  })
+  await page.mouse.click(...point)
+  await page.mouse.click(...point)
+  expect((await sectionState(page, 's0')).viewSections).toBeUndefined()
+  await release.evaluate(resume => resume())
+  await expect.poll(async () => (await sectionState(page, 's0')).viewSections).toEqual({ adv: { collapsed: false } })
+  await page.keyboard.press('Control+z')
+  await expect.poll(async () => (await sectionState(page, 's0')).rowKinds).toEqual(['ports', 'section'])
+})
+
 documentTest('noodle into a collapsed section stays anchored on the header row', async ({ page }) => {
   await openSectionedWorkflow(page)
   await page.mouse.click(...xy(await sectionPoint(page, 's0', 'adv')))
