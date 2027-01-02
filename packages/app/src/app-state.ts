@@ -41,7 +41,7 @@ import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_READERS, WorkflowT
 import { sameExecutionDocument, WorkflowViewWorker, type ViewRead } from "./workflow-view-worker.js"
 import { usedSchemasForDocument } from "./workflow-worker-snapshot.js"
 import { workflowReplacements, type WorkflowReplacementsInput, type WorkflowReplacements } from "./workflow-replacements.js"
-import { storedToggleReplacements } from "@dinkster/core"
+import { isAssetRefValue, storedToggleReplacements, valueKeyOf } from "@dinkster/core"
 import { workflowScenes, type WorkflowScenes, type WorkflowScenesInput } from "./workflow-scenes.js"
 import { receiveWorkflowScenes } from "./workflow-scene-transfer.js"
 import { lastRunListCountChoices, lastRunListCounts } from "./companion-display.js"
@@ -6664,8 +6664,9 @@ export class AppState {
    * storedValueMigrationPending), every stored value its kind does not accept
    * is offered to `migrate`, and each value it returns is stored (one undo
    * step), so the kind's bad-value advisory self-heals on load. A value
-   * `migrate` declines is left alone - the advisory keeps reporting it, and
-   * the value still submits unchanged (value-never-hostage).
+   * `migrate` declines is left alone, except complete asset records misplaced
+   * in scalar fields. Removing those restores the declaration's defaults;
+   * genuine file fields and unrecognized values remain unchanged.
    */
   private async migrateStoredValues(tab: Tab): Promise<void> {
     const registry = this.registryForTab(tab);
@@ -6679,10 +6680,32 @@ export class AppState {
     const mappedFields = new Set(changes.map(({ graphId, nodeId, inputId }) => JSON.stringify([graphId, nodeId, inputId])));
     const widgets = this.widgetRegistryForTab(tab);
     const invocations: CommandInvocation[] = changes.map(params => ({ command: "node.setValue", params }));
+    let migrated = changes.length;
+    let repaired = 0;
     for (const [graphId, graph] of Object.entries(tab.store.doc.graphs))
       for (const node of Object.values(graph.nodes)) {
         const schema = registry.resolve(node.type);
         if (!schema) continue;
+        if (Object.values(node.values).some(isAssetRefValue)) {
+          // Inactive choices retain stored values too. Never replace a valid
+          // edit, a genuine asset field, or a value accepted by its own kind.
+          const unset = new Set<string>();
+          for (const field of elabInputsOf(elaborateInterface(schema, node, undefined, { includeDormant: true }))) {
+            const key = valueKeyOf(field);
+            const value = node.values[key];
+            const widget = field.spec.widget;
+            const stores = widgetValueOf(widget);
+            if (widget === undefined || !isAssetRefValue(value) ||
+                stores === "none" || stores === "file" || stores === "list" ||
+                mappedFields.has(JSON.stringify([graphId, node.id, key]))) continue;
+            const valueSchema = widgets.kind(widget.widgetType)?.valueSchema;
+            if (valueSchema !== undefined && !valueSchema.validate(value, widget)) unset.add(key);
+          }
+          if (unset.size > 0) {
+            invocations.push({ command: "node.setValues", params: { graphId, nodeId: node.id, values: {}, unset: [...unset] } });
+            repaired += unset.size;
+          }
+        }
         for (const item of inputsOf(schema)) {
           const value = node.values[item.id];
           if (item.widget === undefined || value === undefined) continue;
@@ -6705,6 +6728,7 @@ export class AppState {
               value: mapped,
             },
           });
+          migrated++;
         }
       }
     if (invocations.length === 0) return;
@@ -6720,12 +6744,18 @@ export class AppState {
       tab.store === store
     ) {
       this.problems.report(tab.id, [
-        appDiagnostic(
+        ...(migrated === 0 ? [] : [appDiagnostic(
           "info",
           "command",
           "upgrade.storedValue",
-          "diagnostic.storedValuesConverted", { count: invocations.length },
-        ),
+          "diagnostic.storedValuesConverted", { count: migrated },
+        )]),
+        ...(repaired === 0 ? [] : [appDiagnostic(
+          "info",
+          "command",
+          "upgrade.misplacedAsset",
+          "diagnostic.misplacedAssetsRemoved", { count: repaired },
+        )]),
       ]);
     }
   }

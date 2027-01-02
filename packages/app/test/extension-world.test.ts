@@ -735,6 +735,57 @@ describe('submission-owned extension world lifetime', () => {
     expect(values()).toEqual({ old: 'quick', unknown: 'warp', current: 'slow' })
   })
 
+  it('repairs misplaced saved assets in inactive scalar fields without changing valid values, assets or wires', async () => {
+    const asset = { digest: `blake3:${'a'.repeat(64)}`, name: 'fixture.mp4', size: 123,
+      mediaType: 'video/mp4', virtualPath: 'mounts/input/fixture.mp4' }
+    const recorded = buildDinksterRegistry(backend.id, JSON.parse(readFileSync(new URL('../../core/fixtures/recorded-edits-catalog.json', import.meta.url), 'utf8')))
+    app.registerSchemas([recorded.resolve('dinkster.image.resize')!, recorded.resolve('dinkster.image.crop')!, {
+      type: 'RecoverySource', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
+          widget: { widgetType: 'ASSET', options: {}, default: null } },
+        { kind: 'input', id: 'unrecognized', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 7 } },
+        { kind: 'input', id: 'flag', hidden: true, type: { kind: 'concrete', name: 'BOOLEAN' }, optional: false,
+          widget: { widgetType: 'BOOLEAN', options: {}, default: false } },
+        { kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } },
+      ],
+    }])
+    const saved = {
+      format: 'dinkster-workflow' as const, formatVersion: 1 as const, lineage: 'saved-asset-recovery', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nextOrdinal: 3, links: {
+        wire: { id: 'wire', from: { node: 'source', port: 'image' }, to: { node: 'resize', port: 'input' } },
+      }, nets: {}, reroutes: {}, nodes: {
+        source: { id: 'source', type: 'RecoverySource', values: { file: asset, unrecognized: { digest: 'not-an-asset' }, flag: asset } },
+        resize: { id: 'resize', type: 'dinkster.image.resize', values: {
+          to: asset, 'to.width': asset, 'to.height': 832, 'to.fit': asset, 'to.megapixels': 1.5,
+        }, dynamic: { to: { selected: 'megapixels' }, 'to.fit': { selected: 'stretch' } } },
+        crop: { id: 'crop', type: 'dinkster.image.crop', values: {
+          set_by: asset, 'set_by.top': asset, 'set_by.left': 5, rectangle_initialized: asset,
+        } },
+      } } }, view: { graphs: { g0: { nodes: {} } } },
+    }
+    const original = JSON.parse(JSON.stringify(saved))
+    await app.openDocument(saved, 'Saved asset recovery')
+    const recovered = app.activeTab()!
+    await app.settleWorkflow(recovered)
+    const nodes = () => recovered.store.doc.graphs.g0!.nodes
+    await vi.waitFor(() => expect(nodes().resize!.values).toEqual({ 'to.height': 832, 'to.megapixels': 1.5 }))
+    expect(nodes().crop!.values).toEqual({ 'set_by.left': 5, rectangle_initialized: asset })
+    expect(nodes().source!.values).toEqual({ file: asset, unrecognized: { digest: 'not-an-asset' } })
+    expect(recovered.store.doc.graphs.g0!.links).toEqual(saved.graphs.g0.links)
+    expect(saved).toEqual(original)
+    expect(app.problems.get().some(problem => problem.code === 'upgrade.misplacedAsset')).toBe(true)
+    expect(recovered.store.undo()).toBe(true)
+    expect(nodes().resize!.values).toEqual(saved.graphs.g0.nodes.resize.values)
+    expect(nodes().crop!.values).toEqual(saved.graphs.g0.nodes.crop.values)
+    expect(recovered.store.redo()).toBe(true)
+    const repaired = JSON.parse(JSON.stringify(recovered.store.doc))
+    await app.openDocument(repaired, 'Reopened repair')
+    await app.settleWorkflow(app.activeTab()!)
+    expect(app.activeTab()!.store.doc.graphs.g0!.nodes.resize!.values).toEqual({ 'to.height': 832, 'to.megapixels': 1.5 })
+  })
+
   it('resolves pane-owned kinds, validators, views, previews and core fallbacks instead of the shell registry', async () => {
     const register = (host: AppState['extensions'], version: number) => {
       expect(host.register({ id: 'widgets', contributions: [

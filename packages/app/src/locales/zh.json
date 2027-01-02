@@ -4838,5 +4838,6 @@
   "problems.providers.loading": "正在查找节点提供者...",
   "problems.providers.empty": "配置的注册表没有提供此节点的包。",
   "problems.providers.candidates": "请选择要审查的版本。安装仍需您的批准。安装后请检查节点及其选项。",
-  "problems.providers.review": "审查 {pack} {version}"
+  "problems.providers.review": "审查 {pack} {version}",
+  "diagnostic.misplacedAssetsRemoved": "已从保存的字段中移除 {count} 个位置错误的文件引用，以恢复默认值（可一步撤销）。保存后保留修复。"
 }

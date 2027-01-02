@@ -4838,5 +4838,6 @@
   "problems.providers.loading": "Looking up node providers...",
   "problems.providers.empty": "The configured registry has no provider for this node.",
   "problems.providers.candidates": "Choose a release to review. Installation still needs your approval. Check the node and its options after installing.",
-  "problems.providers.review": "Review {pack} {version}"
+  "problems.providers.review": "Review {pack} {version}",
+  "diagnostic.misplacedAssetsRemoved": "Removed {count, plural, one {# misplaced file reference} other {# misplaced file references}} from saved fields so their defaults apply (one undo step). Save to keep the repair."
 }
