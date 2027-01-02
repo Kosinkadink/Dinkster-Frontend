@@ -246,12 +246,13 @@ export function TrimSpace(props: MediaSpaceProps & {
   const lengthPart = () => frames() ? 'frame_count' : 'duration'
   const offset = () => number(props.field(startPart()))
   const start = () => {
-    const value = offset()
-    const length = number(props.field(lengthPart())), count = total()
-    if (value !== undefined && value < 0) return count === undefined ? undefined : Math.max(0, count + value)
+    const value = offset(), count = total()
+    if (value === undefined) return undefined
+    if (value < 0) return count === undefined ? undefined : Math.max(0, count + value)
+    // Only fit a pasted range back into view if its start is outside the source.
+    if (count === undefined || value < count) return value
     const gap = frames() ? 1 : 1 / (fps() ?? 100)
-    const span = length === undefined || length === 0 ? gap : Math.max(gap, Math.min(count ?? Infinity, length))
-    return value === undefined ? undefined : Math.max(0, Math.min((count ?? Infinity) - span, value))
+    return Math.max(0, count - Math.max(gap, number(props.field(lengthPart())) ?? 0))
   }
   const end = () => {
     const length = number(props.field(lengthPart())), from = start(), count = total()

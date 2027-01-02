@@ -86,6 +86,18 @@ it.each(['rectangle', 'edges'])('keeps the free crop axis editable with a wired 
   expect(commit).toHaveBeenCalledWith(mode === 'rectangle' ? { y: 60, height: 160 } : { top: 60, bottom: 180 })
 })
 
+it.each([[-1, 1], [0.75, 0.75]] as const)('clips an overrun without moving the start at %s seconds', (start, resolved) => {
+  const element = root(), commit = vi.fn()
+  const video = { ...source, duration: 2, count: 8, sourceFps: 4, media: { ...source.media, fps: 4 } }
+  dispose = render(() => <TrimSpace source={video} choice={() => 'time'} fixed={() => false}
+    field={part => part === 'start_time' ? start : 1.5} commit={commit} />, element)
+  expect(element.querySelector('[data-handle="start"]')?.getAttribute('aria-valuenow')).toBe(String(resolved))
+  expect(element.querySelector('[data-handle="end"]')?.getAttribute('aria-valuenow')).toBe('2')
+  expect(commit).not.toHaveBeenCalled()
+  drag(element, '[data-handle="end"]', [1000, 0], [750, 0])
+  expect(commit).toHaveBeenCalledWith({ start_time: start, duration: 1.5 - resolved })
+})
+
 it('moves a relative start without overwriting a wired follow-end duration', async () => {
   const element = root(), commit = vi.fn()
   const [duration, resize] = createSignal(6)
