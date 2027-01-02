@@ -313,8 +313,9 @@ values and pin positions are the same with or without it.
   with its grip, and its field or name, and the spare member's, start after
   the grip's room. Dragging a grip moves the member (`dynamic.moveMember`). The cross
   does not remove the member by itself; unused members go with **Remove
-  unused dynamic inputs**. A group that grows by hand ends in an outlined
-  Add row. A group that grows by
+  unused dynamic inputs**. A group that grows by hand ends in a raised
+  Add row. Like a declared button, it changes face on hover and loses its
+  lit edge and shadow while pressed. A group that grows by
   plugging in shows its spare member last with a hollow pin and a dimmed
   name.
 - A choice's dropdown reaches its box's outline and has its own outline; the

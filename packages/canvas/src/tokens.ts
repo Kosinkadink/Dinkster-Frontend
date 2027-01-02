@@ -980,14 +980,11 @@ export interface DesignTokens {
     readonly buttonFill: string
     readonly buttonFillHover: string
     readonly buttonFillPressed: string
-    /** Shared member creation uses the add role's dim fill and label. */
-    readonly addButtonFill: string
-    readonly addButtonFillHover: string
-    readonly addButtonFillPressed: string
-    readonly addButtonText: string
     readonly memberRemove: string
-    /** The existing disabled button face. */
+    /** Raised node actions, including the Add row. */
     readonly buttonFace: string
+    readonly buttonHover: string
+    readonly buttonPressed: string
     /** The lit top edge of a button that is not pressed. */
     readonly buttonLitEdge: string
     /** The dark line under a button that is not pressed. */
@@ -1234,12 +1231,10 @@ export function canvasColorsForTheme(theme: 'dark' | 'light'): DesignTokens['col
     buttonFill: tokens.action.neutralBg,
     buttonFillHover: tokens.action.neutralHover,
     buttonFillPressed: tokens.action.neutralPressed,
-    addButtonFill: tokens.meaning.accent.buttonFill,
-    addButtonFillHover: tokens.meaning.accent.wash,
-    addButtonFillPressed: tokens.meaning.accent.washPressed,
-    addButtonText: tokens.meaning.accent.foreground,
     memberRemove: tokens.meaning.danger.foreground,
     buttonFace: tokens.button.face,
+    buttonHover: tokens.button.faceHover,
+    buttonPressed: tokens.button.facePressed,
     buttonLitEdge: tokens.button.litEdge,
     buttonShade: tokens.button.shade,
   }

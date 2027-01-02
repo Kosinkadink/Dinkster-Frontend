@@ -5964,12 +5964,10 @@ export class CanvasRenderer {
       const closedHeight = t.rowHeight - t.rowGeometry.fieldInsetY * 2
       const boxHovered = (id: string): boolean =>
         this.overlay.hoveredBox?.nodeId === sceneNode.id && this.overlay.hoveredBox.boxId === id
-      // Enabled buttons share the DOM button's dim fill and stronger hover
-      // and pressed steps. Disabled buttons keep their existing paint.
+      // Add rows, declared actions and lookup retries sink while held.
       // A declared button draws its own contents (an icon, or its work) on the face.
       const paintButton = (
         x: number, rowY: number, width: number, height: number, label: string, key: string, enabled: boolean,
-        role: 'add' | 'neutral',
         content?: (chrome: { x: number; y: number; width: number; height: number }, color: string) => void,
       ): void => {
         const paint = canvasPaintTokens.widget.button
@@ -5980,29 +5978,27 @@ export class CanvasRenderer {
         const rowAlpha = ctx.globalAlpha
         if (!enabled) ctx.globalAlpha = rowAlpha * paint.disabledOpacity
         const radius = chrome.radius
-        if (!enabled) {
+        if (!pressed) {
           ctx.fillStyle = t.colors.buttonShade
           ctx.beginPath()
           ctx.roundRect(chrome.x, chrome.y + paint.stroke, chrome.width, chrome.height, radius)
           ctx.fill()
         }
-        ctx.fillStyle = !enabled ? t.colors.buttonFace
-          : role === 'add' ? pressed ? t.colors.addButtonFillPressed : hovered ? t.colors.addButtonFillHover : t.colors.addButtonFill
-          : pressed ? t.colors.buttonFillPressed : hovered ? t.colors.buttonFillHover : t.colors.buttonFill
+        ctx.fillStyle = pressed ? t.colors.buttonPressed : hovered ? t.colors.buttonHover : t.colors.buttonFace
         ctx.beginPath()
         ctx.roundRect(chrome.x, chrome.y, chrome.width, chrome.height, radius)
         ctx.fill()
-        if (!enabled) {
-          const half = paint.stroke / 2
-          const left = chrome.x + half
-          const top = chrome.y + half
-          const right = chrome.x + chrome.width - half
-          const inner = Math.max(0, radius - half)
-          ctx.strokeStyle = t.colors.boxOutline
-          ctx.lineWidth = paint.stroke
-          ctx.beginPath()
-          ctx.roundRect(left, top, right - left, chrome.height - paint.stroke, inner)
-          ctx.stroke()
+        const half = paint.stroke / 2
+        const left = chrome.x + half
+        const top = chrome.y + half
+        const right = chrome.x + chrome.width - half
+        const inner = Math.max(0, radius - half)
+        ctx.strokeStyle = t.colors.boxOutline
+        ctx.lineWidth = paint.stroke
+        ctx.beginPath()
+        ctx.roundRect(left, top, right - left, chrome.height - paint.stroke, inner)
+        ctx.stroke()
+        if (!pressed) {
           // The top line and the upper half of both corners.
           ctx.strokeStyle = t.colors.buttonLitEdge
           ctx.beginPath()
@@ -6012,7 +6008,7 @@ export class CanvasRenderer {
           ctx.arcTo(right, top, right, top + inner, inner)
           ctx.stroke()
         }
-        const color = enabled && role === 'add' ? t.colors.addButtonText : t.colors.value
+        const color = t.colors.value
         if (content !== undefined) content(chrome, color)
         else {
           ctx.fillStyle = color
@@ -6279,7 +6275,7 @@ export class CanvasRenderer {
           ctx.globalAlpha = rowAlpha
         } else if (row.kind === 'growth') {
           // A group that grows by hand ends in an Add button, as wide as a member's box.
-          paintButton(node.x + row.inset, rowY, l.width - row.inset * 2, row.height, `+ ${row.label}`, `growth:${row.construct}`, true, 'add')
+          paintButton(node.x + row.inset, rowY, l.width - row.inset * 2, row.height, `+ ${row.label}`, `growth:${row.construct}`, true)
         } else if (row.kind === 'editorSpace') {
           this.paintEditorSpace(ctx, node.x, rowY, row, l.width)
         } else if (row.kind === 'note') {
@@ -6299,7 +6295,7 @@ export class CanvasRenderer {
             if (retry !== undefined) {
               const inset = t.rowGeometry.fieldInsetY
               paintButton(node.x + retry.x, node.y + retry.y - inset, retry.width, retry.height + inset * 2,
-                '', `lookup:${row.noteId}`, true, 'neutral', (chrome, color) => {
+                '', `lookup:${row.noteId}`, true, (chrome, color) => {
                   const size = canvasPaintTokens.node.lookupNote.retryIconSize
                   paintButtonIcon(ctx, 'rotate-ccw', chrome.x + (chrome.width - size) / 2, chrome.y + (chrome.height - size) / 2, size, color)
                 })
@@ -6309,7 +6305,7 @@ export class CanvasRenderer {
           {
             const paint = this.buttonPaint[sceneNode.id]?.[row.buttonId]
             paintButton(node.x + row.inset, rowY, row.width ?? l.width - row.inset * 2, row.height, row.label, `button:${row.buttonId}`,
-              row.enabled !== false && paint?.kind !== 'off', 'neutral',
+              row.enabled !== false && paint?.kind !== 'off',
               (chrome, color) => this.drawButtonContent(ctx, chrome, rowY + row.height / 2, row, paint, color))
           }
         } else if (row.kind === 'fallback') {

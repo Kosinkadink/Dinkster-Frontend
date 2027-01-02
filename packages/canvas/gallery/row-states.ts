@@ -486,7 +486,7 @@ export function rowStateExamples(
   buttons.push(
     ...(['hoveredButton', 'pressedButton'] as const).map((state) => ({
       id: `button-${state === 'hoveredButton' ? 'hover' : 'pressed'}`,
-      caption: state === 'hoveredButton' ? 'Ready under the pointer. The raised face uses the ordinary hover fill.' : 'Pointer held down. The same Button sinks until release; no second control is introduced.',
+      caption: state === 'hoveredButton' ? 'The neutral face changes on hover and stays raised, like an Add row.' : 'The lit edge and shadow disappear while the button is held down.',
       scene: sceneOf([{ id: 'prepare', schema: buttonNode, x: 0, y: 0 }], [], tokens, measure, widgetMeasure),
       overlay: { [state]: { nodeId: 'prepare', key: 'button:prepare' } },
     })),

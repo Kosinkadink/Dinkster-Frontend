@@ -636,6 +636,12 @@ its own fill, border, icon and words and fades as a whole at the shared
 cursor; no button has its own dimmed look. Pending buttons keep their working fill
 and spinner and fade at the same strength, in dialogs too.
 
+Inside a node body, Add rows, declared buttons and lookup retries use the
+neutral `button.face` tokens instead of app button fills. A lit top edge and
+shadow frame the resting and hovered faces. Pressing keeps the box outline
+but drops both lighting effects. Disabled actions retain the raised face at
+the shared disabled opacity. The member remove cross stays coral.
+
 Each screen and each dialog shows at most one solid coloured button, the one
 that does its main job. Its other actions have dim filled bodies of their role.
 A popover or dialog counts on its own, and so does a confirmation step that

@@ -9,6 +9,7 @@
     "outline": "Dim filled body of its role with no outline. Opens a step or confirmation, or changes nothing saved.",
     "quiet": "Icon, toolbar and transient resource-release controls. Resource release is neutral at rest and coral on hover or keyboard focus, without confirmation."
   },
+  "nodeActions": "Inside a node body, Add rows, declared buttons and lookup retries share a raised neutral face and primary text. Hover changes the face. Pressing removes the lit edge and shadow until release. Disabled actions fade without reacting. Member removal stays coral.",
   "messages": {
     "retry": "ProductRetryButton repeats a failed operation: outlined counterclockwise arrow and Retry, or arrow alone with Retry tooltip inside canvas nodes. Pending keeps message, words and position, blocks another press and replaces the arrow with a spinner. Another failure restores the same action. Refresh with clockwise arrow reads an unbroken list; Check again re-examines the computer. Named operations keep their names.",
     "layout": {
