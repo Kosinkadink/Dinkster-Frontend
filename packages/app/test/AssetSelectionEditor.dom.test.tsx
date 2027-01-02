@@ -3,6 +3,7 @@ import { createSignal } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { RequestFailure, type AssetSelectionOption } from '@dinkster/client'
 import { AssetSelectionEditor } from '../src/editors/AssetSelectionEditor.js'
+import { subscribeFailureDetails } from '../src/request-failure.js'
 
 afterEach(() => document.body.replaceChildren())
 
@@ -62,6 +63,8 @@ it('selects a directory row rather than navigating or inventing a file descripto
 })
 
 it('disables stale picks during refresh, reports errors, and aborts superseded and closed requests', async () => {
+  const details: string[] = []
+  const unsubscribe = subscribeFailureDetails(detail => details.push(detail))
   const [project, setProject] = createSignal('studio')
   const requests: { signal: AbortSignal; resolve: (options: readonly AssetSelectionOption[]) => void; reject: (error: Error) => void }[] = []
   const connection = { listAssetSelections: vi.fn((_kind: string, signal?: AbortSignal) =>
@@ -117,6 +120,13 @@ it('disables stale picks during refresh, reports errors, and aborts superseded a
   expect(button('Refresh')).toBeUndefined()
   expect(root.querySelector('.asset-editor-body')).toBeNull()
   button('Retry').click()
+  requests[5]!.reject(new DOMException('Unexpected abort', 'AbortError'))
+  await vi.waitFor(() => expect(details.join(' ')).toContain('Unexpected abort'))
+  button('Retry').click()
   unmount()
-  expect(requests[5]!.signal.aborted).toBe(true)
+  expect(requests[6]!.signal.aborted).toBe(true)
+  requests[6]!.reject(requests[6]!.signal.reason)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  unsubscribe()
+  expect(details).toEqual(['Could not load assets. Unexpected abort'])
 })

@@ -4258,19 +4258,18 @@ async function rejectionDetails(
           ];
         })
       : [];
-  // A refusal over secrets names the node and input of each secret it refused.
-  const secretRefusals =
-    res.status === 409 &&
-    payload?.["error"] === "secrets-not-ready" &&
-    Array.isArray(payload["problems"])
+  // Preflight problems carry the same node and input anchors as validation.
+  const preflightProblems =
+    (res.status === 400 || (res.status === 409 && payload?.["error"] === "secrets-not-ready")) &&
+    Array.isArray(payload?.["problems"])
       ? payload["problems"]
       : [];
   // Structured diagnostics (validation-shaped errors), anchored via provenance.
   const rawDiags =
     nameRefusals.length > 0
       ? nameRefusals
-      : secretRefusals.length > 0
-        ? secretRefusals
+      : preflightProblems.length > 0
+        ? preflightProblems
         : payload?.["diagnostics"];
   if (Array.isArray(rawDiags) && rawDiags.length > 0) {
     return {

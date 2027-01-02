@@ -49,6 +49,8 @@ export function AssetSelectionEditor(props: {
         if (authority !== props.authority?.()) throw new DOMException('Source authority changed', 'AbortError')
         return { options, authority }
       } catch (reason) {
+        abort.signal.throwIfAborted()
+        if (authority !== props.authority?.()) throw reason
         throw pageLoadFailure(reason, message('panel.assetsLoadFailed'))
       }
     }))

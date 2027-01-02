@@ -4317,9 +4317,12 @@ test("GLSL editor missing-data and refused-preview states preserve editing and d
   await expect(editor.getByRole("alert")).toContainText(
     english["assets.picker.previewFailed"],
   );
-  expect(await page.evaluate(() => window.__dinksterTest!.app.logs.get().some(
-    (entry) => entry.message === "Preview image u_image0 is unavailable",
-  ))).toBe(true);
+  expect(await page.evaluate(() => window.__dinksterTest!.app.logs.get())).toContainEqual(
+    expect.objectContaining({
+      source: "Actions",
+      message: `${english["assets.picker.previewFailed"]} Preview image u_image0 is unavailable`,
+    }),
+  );
   await expect(editor.getByText("u_float0", { exact: true })).toBeVisible();
   await capture("preview-unavailable");
   await editor.getByRole("button", { name: "Cancel", exact: true }).click();

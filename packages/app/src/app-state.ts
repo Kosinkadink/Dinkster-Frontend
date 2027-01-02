@@ -12100,7 +12100,7 @@ export class AppState {
     signal?: AbortSignal,
   ): Promise<boolean> {
     const intent = this.beginDocumentOpen();
-    const stillWanted = () => intent() && contextCurrent();
+    const stillWanted = () => !signal?.aborted && intent() && contextCurrent();
     const backend = this.ownedLibraryBackend(owner);
     if (!backend) return false;
     try {
@@ -12493,17 +12493,13 @@ export class AppState {
           : refs.map((ref) => ({ ...entry, refs: [ref] }));
       });
     batch(() => {
-      this.problems.update((problems) =>
-        problems.filter(
-          (entry) =>
-            entry.owner !== tab.id ||
-            entry.origin !== "environment" ||
-            ![
-              "env.node-missing",
-              "env.node-drift",
-              "env.pack-updated",
-            ].includes(entry.code),
-        ),
+      // Keep unchanged objects so a catalog refresh is not another Log event.
+      this.problems.keep((entry) =>
+        entry.owner !== tab.id || entry.origin !== "environment" ||
+        !["env.node-missing", "env.node-drift", "env.pack-updated"].includes(entry.code) ||
+        drift.some((next) => next.code === entry.code && next.message === entry.message &&
+          next.refs?.[0]?.graphId === entry.refs?.[0]?.graphId &&
+          next.refs?.[0]?.nodeId === entry.refs?.[0]?.nodeId),
       );
       this.problems.report(tab.id, drift);
     });

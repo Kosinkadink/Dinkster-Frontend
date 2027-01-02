@@ -43,7 +43,7 @@ describe('activity log state', () => {
     appFailure(failure)
     appFailure(new RequestFailure('POST', '/api/credentials', 403, 'secret token diagnostic'))
     appFailure(new RuntimeSettingsError(400, { error: 'invalid-settings', category: 'memory', message: 'private settings diagnostic' }))
-    expect(app.logs.get()).toMatchObject([{ source: 'Actions', severity: 'error', message: 'Private decoding diagnostic' }])
+    expect(app.logs.get()).toMatchObject([{ source: 'Actions', severity: 'error', message: 'Could not decode the preview. Private decoding diagnostic' }])
     app.dispose()
     failureMessage(new Error('After the app closed'))
     expect(app.logs.get()).toHaveLength(1)

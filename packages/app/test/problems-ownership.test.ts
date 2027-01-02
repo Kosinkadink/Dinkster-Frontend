@@ -883,7 +883,9 @@ describe('workflow asset presence', () => {
     await backend.fileFacts.ensure(first.digest)
     expect(metadata).toHaveBeenCalledTimes(failedReads)
     expect(backend.fileFacts.reason(first.digest)).toBe(english['request.fileReadFailed'])
-    expect(app.logs.get().some((entry) => entry.message === 'This file is no longer readable in this library.')).toBe(true)
+    expect(app.logs.get()).toContainEqual(expect.objectContaining({
+      source: 'Actions', message: `${english['request.fileReadFailed']} This file is no longer readable in this library.`,
+    }))
   })
 
   it('exports last-known paths per occurrence and displays them read-only after reopen on an empty library', async () => {
