@@ -10,6 +10,7 @@
  * - header/body: click = select (Ctrl toggles, Shift adds the connected
  *   range); drag = move selection, ONE move command on release
  * - out pin: drag = new link, ghost + compatible input pins highlighted
+ * - mouse click on a socket: keep that wire until a compatible click or Escape
  * - in pin (free): drag = new link seeking an output
  * - fresh link drag dropped on EMPTY canvas: host.onLinkDropOnEmpty
  *   (compatible-node search); rewires dropped on empty still disconnect
@@ -1976,6 +1977,9 @@ export class InteractionController {
   private readonly drivenInputs = new WeakMap<Scene, Set<string>>()
   private unchecked: Pick<UncheckedTargets, 'sockets' | 'distant'> | undefined
   private lastLinkMove: PointerEvent | undefined
+  // A click releases pointer capture, not the wire. A subsequent press can
+  // navigate instead of dropping, without replacing the link gesture.
+  private clickWire: { press?: { lastX: number; lastY: number; panning: boolean } } | undefined
   private linkPanTime: number | undefined
   private linkPanned = false
   private lastLinkPoint: { x: number; y: number } | undefined
@@ -2116,7 +2120,7 @@ export class InteractionController {
       e.preventDefault()
       e.stopImmediatePropagation()
       onPointerDown(e)
-      suppressPanClick = this.gesture.kind === 'pan'
+      suppressPanClick = this.isPanning()
     }
     const onNavigationClick = (e: MouseEvent) => {
       // Keyboard activation has no pointer press and must remain available.
@@ -2134,7 +2138,7 @@ export class InteractionController {
       this.recoverRepressedGesture(e)
       const wasIdle = this.gesture.kind === 'idle'
       this.onPointerDown(e)
-      this.renderer.setViewportGesture(this.gesture.kind === 'pan' || this.touchNav !== undefined)
+      this.renderer.setViewportGesture(this.isPanning() || this.touchNav !== undefined)
       if (wasIdle && this.gesture.kind !== 'idle')
         this.pointerTrace.recordGesture(this.gesture.kind, 'start', 'pointerdown')
       // A press that captured the pointer but started no gesture (badge
@@ -2458,6 +2462,10 @@ export class InteractionController {
         })
       }
     })
+    const detachViewport = renderer.onViewportChange?.(() => {
+      // Zoom and edge pan can move a socket under a stationary wire.
+      if (!this.clickWire?.press && this.lastLinkMove) this.processPointerMove(this.lastLinkMove)
+    })
     surface.addEventListener('pointerdown', onNavigationDown, true)
     surface.addEventListener('click', onNavigationClick, true)
     surface.addEventListener('auxclick', onNavigationClick, true)
@@ -2482,6 +2490,7 @@ export class InteractionController {
       this.clearPendingDragMove()
       controlKey.dispose()
       detachScene()
+      detachViewport?.()
       surface.removeEventListener('pointerdown', onNavigationDown, true)
       surface.removeEventListener('click', onNavigationClick, true)
       surface.removeEventListener('auxclick', onNavigationClick, true)
@@ -2506,9 +2515,13 @@ export class InteractionController {
     }
   }
 
+  private isPanning(): boolean {
+    return this.gesture.kind === 'pan' || this.clickWire?.press?.panning === true
+  }
+
   private updateNavigationCursor(): void {
     const surface = this.host.navigationSurface
-    const hand = this.gesture.kind === 'pan' ? 'grabbing' : this.spaceDown ? 'grab' : undefined
+    const hand = this.isPanning() ? 'grabbing' : this.spaceDown ? 'grab' : undefined
     if (surface === undefined) this.canvas.style.cursor = hand ?? ''
     else if (hand === undefined) delete surface.dataset['canvasHand']
     else surface.dataset['canvasHand'] = hand
@@ -2578,6 +2591,8 @@ export class InteractionController {
     const previous = this.linkPanTime
     this.linkPanTime = undefined
     if (!e || g.kind !== 'link' || previous === undefined) return
+    // setViewport cancels smooth zoom. Its final frame will recheck the edge.
+    if (this.renderer.hasActiveZoomAnimation()) return
     const rect = this.canvas.getBoundingClientRect()
     const axis = (position: number, size: number): number => {
       const band = Math.min(56, size / 4)
@@ -2590,18 +2605,20 @@ export class InteractionController {
     // Capture routes moves through panels too. Only exposed canvas can pan.
     if (this.canvas.ownerDocument.elementFromPoint(e.clientX, e.clientY) !== this.canvas) return
     const now = performance.now()
-    // CSS pixels per second, independent of zoom. Bound diagonal speed and stalls.
-    const step = 800 * Math.min(40, now - previous) / 1000 / Math.max(1, Math.hypot(dx, dy))
+    // Keep the gentle onset, adding speed near the rim up to 1200 CSS px/s.
+    const speed = 800 + 400 * Math.max(Math.abs(dx), Math.abs(dy))
+    const step = speed * Math.min(40, now - previous) / 1000 / Math.max(1, Math.hypot(dx, dy))
     const { x, y, scale } = this.renderer.getViewport()
     this.linkPanned = true
     this.linkPanTime = now
     this.renderer.setViewportGesture(true)
     this.renderer.setViewport({ x: x + dx * step, y: y + dy * step, scale })
-    // Reproject the held endpoint and refresh snapping even without a physical move.
-    this.processPointerMove(e)
   }
 
-  private endLinkMove(): void {
+  private clearGesture(): void {
+    this.gesture = { kind: 'idle' }
+    this.gestureGraphId = undefined
+    this.clickWire = undefined
     this.renderer.cancelBeforePaint?.(this.panLink)
     this.lastLinkMove = undefined
     this.linkPanTime = undefined
@@ -2609,23 +2626,16 @@ export class InteractionController {
   }
 
   cancelGesture(reason: PointerTraceReason = 'pointercancel-cancel'): void {
-    this.endLinkMove()
+    const kind = this.gesture.kind
+    this.clearGesture()
     this.clearPendingDragMove()
     this.lineDrop = undefined
     this.hoveredLine = undefined
     this.hoveredTextEdge = undefined
     this.hoveredPreviewEdge = undefined
     this.canvas.style.cursor = ''
-    const pointerId = this.activePointerId
-    const kind = this.gesture.kind
-    this.activePointerId = undefined
-    this.activeButtonMask = undefined
-    this.activePointerType = undefined
-    this.gestureGraphId = undefined
-    this.lastGesturePoint = undefined
-    this.releasePointer(pointerId)
+    this.releaseGesturePointer()
     if (reason !== 'escape') this.spaceDown = false
-    this.gesture = { kind: 'idle' }
     this.updateNavigationCursor()
     if (kind === 'idle') {
       this.pushOverlay()
@@ -2686,9 +2696,8 @@ export class InteractionController {
    * gesture's captures belong to.
    */
   private capturePointer(e: PointerEvent): void {
-    // Hover visuals are idle affordances. Clear them exactly once when a
-    // gesture takes ownership; owned moves never churn them back on.
-    this.setAffordanceHover(undefined)
+    // A second click may be choosing a socket from the open folded list.
+    if (!this.clickWire) this.setAffordanceHover(undefined)
     // Owned moves do not update the idle pointer, so the pre-gesture
     // position is stale by the time the gesture ends. Drop it: a scene
     // rebuild right after a commit must not re-announce hover at wherever
@@ -2709,6 +2718,14 @@ export class InteractionController {
     } catch {
       // Continue uncaptured.
     }
+  }
+
+  private releaseGesturePointer(pointerId = this.activePointerId): void {
+    this.activePointerId = undefined
+    this.activeButtonMask = undefined
+    this.activePointerType = undefined
+    this.lastGesturePoint = undefined
+    this.releasePointer(pointerId)
   }
 
   private releasePointer(pointerId: number | undefined): void {
@@ -3010,6 +3027,13 @@ export class InteractionController {
     // A second pointer (other mouse button mid-drag, second touch) never
     // steals or restarts the gesture the first pointer owns.
     if (this.activePointerId !== undefined) return
+    if (this.clickWire && e.pointerType !== 'mouse') this.cancelGesture('touch-nav-takeover')
+    if (this.clickWire && (e.button === 0 || e.button === 1)) {
+      e.preventDefault()
+      this.clickWire = { press: { lastX: e.clientX, lastY: e.clientY, panning: e.button === 1 || this.spaceDown } }
+      this.capturePointer(e)
+      return
+    }
     // Navigation outranks every hit, including expanded lists and overlays.
     if (e.button === 1 || (e.button === 0 && this.spaceDown)) {
       e.preventDefault()
@@ -4645,6 +4669,7 @@ export class InteractionController {
     w: { x: number; y: number },
     row?: WidgetRow,
   ): boolean {
+    if (this.clickWire) return false
     // A frame takes a wire only on its own fields, as a node's field does.
     if (node.frame !== undefined) return row !== undefined
     if (node.layout.minimized) return true
@@ -4689,6 +4714,7 @@ export class InteractionController {
 
   /** The boundary panel under a body-like hit; a field on the Inputs panel counts as its body. */
   private boundaryOfBodyHit(hit: Hit): SceneBoundaryNode | undefined {
+    if (this.clickWire) return undefined
     return hit.kind === 'boundary-body' || hit.kind === 'boundary-header' || hit.kind === 'widget' ? hit.bnode : undefined
   }
 
@@ -4921,11 +4947,27 @@ export class InteractionController {
 
   // -- gesture progress ------------------------------------------------------
 
+  private panByPointer(pan: { lastX: number; lastY: number }, e: PointerEvent): void {
+    const { x, y, scale } = this.renderer.getViewport()
+    this.renderer.setViewport({ x: x + e.clientX - pan.lastX, y: y + e.clientY - pan.lastY, scale })
+    pan.lastX = e.clientX
+    pan.lastY = e.clientY
+  }
+
   private onPointerMove(e: PointerEvent): void {
     this.trackClickMovement(e)
     if (this.handleTouchNavMove(e)) return
     const ownedGesture =
       this.activePointerId === e.pointerId && this.gesture.kind !== 'idle'
+    const press = this.clickWire?.press
+    if (ownedGesture && press && (press.panning || this.clickMoved)) {
+      if (!press.panning) {
+        press.panning = true
+        this.renderer.setViewportGesture(true)
+        this.updateNavigationCursor()
+      }
+      this.panByPointer(press, e)
+    }
     this.processPointerMove(e)
     if (
       ownedGesture &&
@@ -5094,17 +5136,14 @@ export class InteractionController {
       this.processPointerMove(e)
       return
     }
-    if (g.kind === 'link' && g.framePinPress !== undefined && passed) {
+    if (g.kind === 'link' && g.framePinPress !== undefined && (passed || this.clickWire)) {
       g = this.wallFaceAt(g, this.renderer.getScene(), this.renderer.toWorld(sx, sy))
       this.gesture = g
     }
 
     switch (g.kind) {
       case 'pan': {
-        const { x, y, scale } = this.renderer.getViewport()
-        this.renderer.setViewport({ x: x + e.clientX - g.lastX, y: y + e.clientY - g.lastY, scale })
-        g.lastX = e.clientX
-        g.lastY = e.clientY
+        this.panByPointer(g, e)
         if (passed) g.moved = true
         return
       }
@@ -5175,7 +5214,7 @@ export class InteractionController {
         const hovered = hoveredNodeAt(scene, w.x, w.y)?.id
         this.setHover(undefined, hovered, undefined)
         const fanMove = g.moveSource ?? g.boundaryMoveSource
-        if (g.moved && (e.buttons & (this.activeButtonMask ?? 0)) !== 0) {
+        if (!this.clickWire && g.moved && (e.buttons & (this.activeButtonMask ?? 0)) !== 0) {
           this.linkPanTime ??= performance.now()
           this.renderer.scheduleBeforePaint?.(this.panLink)
         }
@@ -5197,7 +5236,7 @@ export class InteractionController {
         }
         // The same hit test as the drop, so a field's output pin under the
         // pointer takes the wire's end at its center like any output pin.
-        const list = this.lineListAt(w)
+        const list = this.lineListAt(w, !!this.clickWire)
         const hit = this.frameBindingHit(scene, (list !== undefined ? this.lineListPin(list, g.seeking) : undefined) ?? hitTest(scene, w.x, w.y, this.hitOptions({
           widgetTaps: this.widgetTapHits(scene, g.dropTargets),
           pinRevealed: this.pinRevealed(scene, g.dropTargets),
@@ -5395,6 +5434,20 @@ export class InteractionController {
     if (this.endTouchPointer(e, 'pointerup')) return
     // Only the owning pointer can complete the gesture.
     if (this.activePointerId !== undefined && e.pointerId !== this.activePointerId) return
+    if (this.clickWire && !this.clickWire.press) return
+    if (this.gesture.kind === 'link' && this.activePointerType === 'mouse') {
+      const keepWire = this.clickWire
+        ? this.clickWire.press?.panning || this.clickMoved
+        : !this.gesture.moved && !this.clickMoved
+      if (keepWire) {
+        this.clickWire = {}
+        this.releaseGesturePointer()
+        this.renderer.setViewportGesture(false)
+        this.updateNavigationCursor()
+        this.processPointerMove(e)
+        return
+      }
+    }
     const { sx, sy } = this.toScreen(e)
     this.commitGesture(
       e.pointerId,
@@ -5425,6 +5478,11 @@ export class InteractionController {
   ): void {
     this.flushPendingDragMove()
     const g = this.gesture
+    const click = this.clickWire
+    if (click && reason !== 'pointerup') {
+      this.cancelGesture(reason)
+      return
+    }
     // After auto-pan the camera, not the user, may have moved a target under
     // the pointer. Never infer a drop from capture loss or platform cancel.
     if (this.linkPanned && (requireLegalLinkTarget || reason === 'pointercancel-release' ||
@@ -5432,22 +5490,17 @@ export class InteractionController {
       this.cancelGesture(reason === 'lostpointercapture-commit' ? 'lostpointercapture-cancel' : 'pointercancel-cancel')
       return
     }
-    this.endLinkMove()
     const gestureGraphId = this.gestureGraphId
-    this.gesture = { kind: 'idle' }
+    if (!click) this.clearGesture()
     this.renderer.setViewportGesture(false)
-    this.activePointerId = undefined
-    this.activeButtonMask = undefined
-    this.activePointerType = undefined
-    this.gestureGraphId = undefined
-    this.lastGesturePoint = undefined
-    this.releasePointer(pointerId)
+    this.releaseGesturePointer(pointerId)
     this.updateNavigationCursor()
     if (g.kind === 'idle') return
     const scene = this.renderer.getScene(g.kind === 'group' || (g.kind === 'node' && g.groupIds.length > 0))
     // Belt-and-braces behind the scene-replacement hook: captured ids must
     // never commit into a graph other than the one they were captured on.
     if (g.kind !== 'pan' && gestureGraphId !== undefined && scene.graphId !== gestureGraphId) {
+      if (click) this.clearGesture()
       this.pointerTrace.recordGesture(g.kind, 'cancel', 'scene-replaced')
       this.pushOverlay()
       return
@@ -5829,10 +5882,18 @@ export class InteractionController {
         return
       }
       case 'link': {
+        if (click) delete click.press
         const finish = (): void => {
           const allowEmptyMoveSourceDisconnect =
-            reason === 'pointerup' || reason === 'synthetic-buttons0' || reason === 'mouseup-fallback'
-          const strictRejected = this.completeLink(g, scene, w, requireLegalLinkTarget, allowEmptyMoveSourceDisconnect) === false
+            !click && (reason === 'pointerup' || reason === 'synthetic-buttons0' || reason === 'mouseup-fallback')
+          const strictRejected = this.completeLink(g, scene, w, !!click || requireLegalLinkTarget, allowEmptyMoveSourceDisconnect) === false
+          if (click) {
+            if (strictRejected) {
+              if (this.lastLinkMove) this.processPointerMove(this.lastLinkMove)
+              return
+            }
+            this.clearGesture()
+          }
           if (strictRejected) {
             this.pointerTrace.recordGesture(
               g.kind,
@@ -5851,7 +5912,8 @@ export class InteractionController {
         const asking = under === undefined ? undefined : this.askReplacements(g, scene, under)
         if (asking === undefined) finish()
         else void asking.then(() => {
-          if (this.gesture.kind === 'idle' && this.renderer.getScene() === scene) finish()
+          // A newer click or Escape supersedes a pending socket check.
+          if ((click ? this.clickWire === click : this.gesture.kind === 'idle') && this.renderer.getScene() === scene) finish()
           else this.pointerTrace.recordGesture(g.kind, 'cancel', 'scene-replaced')
         })
         return
@@ -6057,7 +6119,7 @@ export class InteractionController {
     selectedPin?: PinHit,
   ): false | void {
     g = this.wallFaceAt(g, scene, w)
-    if (g.framePinPress?.inactive) return
+    if (g.framePinPress?.inactive) return false
     // ONE hitTest resolves the drop with the SAME priority as hover (pins
     // and node bodies beat reroute dots): a junction hidden behind a node
     // can never silently steal a drop aimed at the visible surface.
@@ -6074,12 +6136,13 @@ export class InteractionController {
           graphId: scene.graphId, itemId: g.boundarySource.item!,
           node: sceneNodeTarget(scene, rawHit.node).nodeId, port: rawHit.row.selector.construct,
         } })
-      }
+      } else return false
       return
     }
     if (selectedPin === undefined && list?.row === undefined &&
         ((rawHit.kind === 'pin' && rawHit.direction === g.seeking) || (rawHit.kind === 'widgetTap' && g.seeking === 'out')) &&
         this.showFoldedLine(rawHit)) {
+      if (this.clickWire) return false
       this.lineDrop = g
       return
     }
@@ -7226,7 +7289,7 @@ export class InteractionController {
   private onDblClick(e: MouseEvent): void {
     // Every input except the navigating fingers is inert while two-finger
     // navigation owns the canvas.
-    if (this.touchNav !== undefined) {
+    if (this.touchNav !== undefined || this.clickWire) {
       e.preventDefault()
       return
     }
@@ -7277,11 +7340,9 @@ export class InteractionController {
 
   private onWheel(e: WheelEvent, controlKeyDown: boolean): void {
     e.preventDefault()
-    // A scroll with no buttons held while a mouse-typed gesture is active
-    // proves the release was dropped: recover before navigating. Mouse-typed
-    // only: a wheel's buttons snapshot may not reflect a held pen tip, so a
-    // trackpad scroll must not end a pen drag (pens recover via re-press).
-    if (this.gesture.kind !== 'idle' && this.activePointerType === 'mouse' && e.buttons === 0)
+    // Chromium can report wheel.buttons === 0 during a held wire. Leave
+    // release recovery to pointer/mouse events for links, as for pen drags.
+    if (this.gesture.kind !== 'idle' && this.gesture.kind !== 'link' && this.activePointerType === 'mouse' && e.buttons === 0)
       this.recoverMissedRelease('wheel-buttons0')
     const { sx, sy } = this.toScreen(e)
     const mode = this.host.wheelNavigationMode?.() ?? 'zoom'
