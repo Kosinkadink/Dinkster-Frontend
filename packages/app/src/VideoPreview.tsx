@@ -1298,9 +1298,9 @@ export function VideoPreview(props: {
         <div class="video-preview-controls" on:gotpointercapture={() => setCaptured(true)}
           on:lostpointercapture={() => { setCaptured(false); reveal() }}>
           <Show when={fullscreenFailed()}><ProductFieldError>{message('videoPreview.fullscreenFailed')}</ProductFieldError></Show>
-          <ProductSlider variant="media" ariaLabel={message('videoPreview.position')} min={0} max={total()} step={0.01} repeatBoundaryInput
-            value={local.display() ?? display() ?? position()} disabled={busy() || total() <= 0} onInput={(value) => seek(`${value}s`)} />
           <VideoControls playing={playing()} disabled={!canPlay() || busy()} target={steps.target()}
+            seekBar={<ProductSlider variant="media" ariaLabel={message('videoPreview.position')} min={0} max={total()} step={0.01} repeatBoundaryInput
+              value={local.display() ?? display() ?? position()} disabled={busy() || total() <= 0} onInput={(value) => seek(`${value}s`)} />}
             fullscreen={fullscreen()} onFullscreen={document.fullscreenEnabled ? toggleFullscreen : undefined}
             position={position()} duration={total()} precise={inspecting()} frame={inspecting() ? shownFrame() : undefined}
             inspection={!inspecting() && (boundedPreview() || buffering()) ? undefined : inspection()}

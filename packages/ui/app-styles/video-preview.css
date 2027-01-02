@@ -44,7 +44,8 @@
 .video-preview-labels .media-player-time { flex: none; margin: 0; }
 .video-preview-label[data-clock="true"] { order: -1; }
 .media-player-row[data-stacked="false"] .media-player-gap { display: none; }
-.video-preview-controls .media-player-row[data-stacked="true"] { flex-wrap: wrap; height: auto; }
+.video-preview-controls .media-player-row[data-stacked] { flex-wrap: wrap; height: auto; row-gap: 0; }
+.video-preview-controls .media-player-row > .product-slider { flex: 0 0 100%; }
 .media-player-row[data-stacked="true"] .video-preview-timing { order: -1; flex-basis: 100%; }
 .media-player-row[data-stacked="true"] .video-preview-labels { max-width: 100%; flex-wrap: wrap; overflow-wrap: anywhere; }
 .media-player-row[data-stacked="true"] .media-player-time { max-width: 100%; white-space: normal; }

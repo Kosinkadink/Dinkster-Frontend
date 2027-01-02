@@ -154,6 +154,25 @@ test('timeline seeks retain play or pause intent through dragging and delayed vi
   }
   await expect(video).toHaveJSProperty('readyState', 4)
   await host.hover()
+  const picture = host.locator('.video-preview-picture')
+  const row = host.locator('.media-player-row')
+  const seekRail = slider.locator('.product-slider-rail')
+  await expect(row).toHaveAttribute('data-stacked', 'false')
+  const railInset = async () => {
+    const box = (await picture.boundingBox())!
+    return box.y + box.height - (await seekRail.boundingBox())!.y
+  }
+  const wideInset = await railInset()
+  await picture.screenshot({ path: info.outputPath('wide.png') })
+  await host.evaluate(element => { element.style.width = '280px' })
+  await picture.hover()
+  await expect(row).toHaveAttribute('data-stacked', 'true')
+  await picture.screenshot({ path: info.outputPath('narrow.png') })
+  const timing = (await host.locator('.video-preview-timing').boundingBox())!
+  expect(timing.y + timing.height).toBeLessThanOrEqual((await seekRail.boundingBox())!.y)
+  expect(await railInset()).toBeCloseTo(wideInset, 0)
+  await host.evaluate(element => { element.style.width = '640px' })
+  await expect(row).toHaveAttribute('data-stacked', 'false')
   await play.click()
   await advancing()
   await clickAt(0.5)
