@@ -81,8 +81,8 @@ test('held wires reach offscreen inputs and cancelled rewires keep the connectio
   const { canvas, pin, links, viewport } = wiring(page)
   const box = (await canvas.boundingBox())!
   const edge = box.x + box.width - 6
-  const zoom = async (delta: number, scale: number) => {
-    await page.mouse.wheel(0, delta)
+  const zoom = async (delta: number, scale: number, ticks = 1) => {
+    for (let i = 0; i < ticks; i++) await page.mouse.wheel(0, delta)
     await expect.poll(async () => (await viewport()).scale, { intervals: [25] }).toBeCloseTo(scale, 10)
     await page.evaluate(() => new Promise(requestAnimationFrame))
   }
@@ -102,7 +102,7 @@ test('held wires reach offscreen inputs and cancelled rewires keep the connectio
     // A real wheel can report zero buttons even though the mouse is still down.
     // Smooth zoom must finish and stationary edge pan must then resume.
     const original = await links()
-    await zoom(100, Math.exp(-0.12))
+    await zoom(125, Math.exp(-0.9), 6)
     const settled = await viewport()
     await expect.poll(async () => (await viewport()).x, { intervals: [25] }).toBeLessThan(settled.x - 15)
     const tip = await page.evaluate(() => {
@@ -111,7 +111,7 @@ test('held wires reach offscreen inputs and cancelled rewires keep the connectio
     })
     expect(tip).toBeCloseTo(edge - box.x, 0)
     await page.mouse.move(edge - 140, box.y + 420)
-    await zoom(2300, Math.exp(-2.88))
+    await zoom(1650, Math.exp(-2.88))
     expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getDetailLevel())).toBe('overview')
     expect(await links()).toEqual(original)
     expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getOverlay().ghostLink)).toBeDefined()

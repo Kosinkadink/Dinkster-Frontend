@@ -2605,8 +2605,8 @@ export class InteractionController {
     // Capture routes moves through panels too. Only exposed canvas can pan.
     if (this.canvas.ownerDocument.elementFromPoint(e.clientX, e.clientY) !== this.canvas) return
     const now = performance.now()
-    // Keep the gentle onset, adding speed near the rim up to 1160 CSS px/s.
-    const speed = 800 + 360 * Math.max(Math.abs(dx), Math.abs(dy))
+    // Keep the gentle onset, adding speed near the rim up to 1200 CSS px/s.
+    const speed = 800 + 400 * Math.max(Math.abs(dx), Math.abs(dy))
     const step = speed * Math.min(40, now - previous) / 1000 / Math.max(1, Math.hypot(dx, dy))
     const { x, y, scale } = this.renderer.getViewport()
     this.linkPanned = true
