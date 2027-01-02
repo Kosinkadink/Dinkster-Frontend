@@ -3486,6 +3486,7 @@ export function CanvasHost(props: {
       connected = false,
     ) => {
       const scene = renderer.getScene();
+      let checksExistingNodes = connected;
       if (
         activeTab() === tab &&
         sceneBuildInput !== undefined &&
@@ -3498,7 +3499,11 @@ export function CanvasHost(props: {
           // A root insertion unrelated to a frame cannot grow it. A drop on
           // the shell still needs its measured bounds to clear the wall.
           if (destination?.frameId === undefined && destination?.outside === undefined) {
-            const affected = rootInsertionScope(prepared, reg?.resolve)?.after.get(prepared.document.root);
+            const scope = rootInsertionScope(prepared, reg?.resolve);
+            // A fixed output with another consumer needs only the new node's
+            // checks. Avoid a worker round trip when staging proved that.
+            if (scope?.before.size === 0) checksExistingNodes = false;
+            const affected = scope?.after.get(prepared.document.root);
             if (affected && !scene.nodes.some(node => node.frame && affected.has(node.id))) return;
           }
           const resolve = documentResolver(
@@ -3548,7 +3553,7 @@ export function CanvasHost(props: {
         }
       }
       // Keep shell movement and growth in the same edit as the new wires.
-      return connected
+      return checksExistingNodes
         ? props.app.dispatchEditInBackground(tab, invocation, reportFailure)
         : props.app.dispatchEditTo(tab, invocation, reportFailure);
     };
