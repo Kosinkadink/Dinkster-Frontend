@@ -1,4 +1,4 @@
-import { formatMediaDimensions } from './media-dimensions.js'
+import { formatMediaDimensions, mediaDimensions } from './media-dimensions.js'
 import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup, useContext } from 'solid-js'
 import { containRect, type NodePreview } from '@dinkster/canvas'
 import { fetchMediaBlob, type RenditionResult, type videoWindows } from '@dinkster/client'
@@ -485,7 +485,6 @@ export function VideoPreview(props: {
     trackPresentation()
     const dimensions = { width: element.videoWidth, height: element.videoHeight }
     setRendered(dimensions)
-    props.onDimensions?.(dimensions)
   }
   const finishWindow = () => {
     const end = segment!.end
@@ -940,12 +939,15 @@ export function VideoPreview(props: {
     }
   }
   createEffect(() => { if (total() > 0) props.onDuration?.(total()) })
-  // The original size when the engine reports it, else the size the browser decoded.
+  // A fallback or bounded stream may be smaller than the media it represents.
   createEffect(() => {
     const known = inspection()
-    const size = !canPlay() ? undefined : known?.width !== undefined && known.height !== undefined ? known : rendered()
+    const file = (props.media as VideoNodePreview).videoSource
+    const direct = playbackSource() ? file?.originalUrl : props.media.download?.previewOnly ? undefined : props.media.src
+    const size = mediaDimensions(known) ?? (direct && src() === direct ? mediaDimensions(rendered()) : undefined)
+    if (size) props.onDimensions?.(size)
     props.onFacts?.([
-      size === undefined || !(size.width! > 0) || !(size.height! > 0) ? undefined : formatMediaDimensions(size.width!, size.height!),
+      size === undefined ? undefined : formatMediaDimensions(size.width, size.height),
       known?.fps === undefined ? undefined : message('videoPreview.fps', { rate: Number(known.fps.toFixed(3)) }),
     ].filter((part) => part !== undefined).join(', ') || undefined)
   })

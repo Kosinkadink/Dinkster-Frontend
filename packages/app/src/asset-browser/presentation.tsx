@@ -40,8 +40,9 @@ export function AssetEntryContent(props: { readonly entry: CollectionEntry; read
   return <>
     <AssetImage entry={props.entry} assetAccess={(digest) => props.assetAccess(digest)} place="collection" alt="" fallback={<AssetEntryFallback entry={props.entry} />}
       onError={() => setDimensions(undefined)} onLoad={(event) => {
-        const image = event.currentTarget
-        if (image.naturalWidth > 0 && image.naturalHeight > 0) setDimensions(formatMediaDimensions(image.naturalWidth, image.naturalHeight))
+        const { naturalWidth, naturalHeight } = event.currentTarget
+        setDimensions(image() && assetItemOf(props.entry)?.mediaType !== 'image/gif' && naturalWidth > 0 && naturalHeight > 0
+          ? formatMediaDimensions(naturalWidth, naturalHeight) : undefined)
       }} />
     <div class="collection-text">
       <div class="asset-entry-heading">

@@ -6,6 +6,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } 
 import { fetchPeekRendition, type PeekCandidate } from './peek-preview.js'
 import { createFrameSteps, type FrameTarget } from './frame-steps.js'
 import type { LocalVideoWindow } from './media-before-run.js'
+import { mediaDimensions } from './media-dimensions.js'
 
 export type VideoPreferences = NonNullable<NodeViewState['video']>
 export const DEFAULT_VIDEO_PREFERENCES: VideoPreferences = { loop: true, muted: true, autoplay: false }
@@ -1155,6 +1156,7 @@ export type VideoNodePreview = NodePreview & {
   /** Resolve only while a player is mounted; distant canvas nodes need just their poster. */
   readonly videoSource?: {
     readonly deferred?: boolean
+    readonly originalUrl?: string
     readonly edited?: boolean
     readonly local?: { window: LocalVideoWindow; original: NonNullable<VideoNodePreview['videoSource']> }
     windows?(signal: AbortSignal, duration: number, switchTo: (src: string) => void, failed: () => void): ReturnType<typeof videoWindows>
@@ -1185,6 +1187,7 @@ export function fileVideoSource(url: string, mime: string, fetchFn?: FetchLike, 
     ...(mime !== 'image/gif' && typeof MediaSource !== 'undefined' && {
       windows: (signal, duration, switchTo, failed) => videoWindows(url, fetchFn, lifetime(signal), duration, switchTo, failed),
     }),
+    ...(mime !== 'image/gif' && { originalUrl: url }),
     load: mime === 'image/gif' ? playback : (signal, _, __, smallPreview = false) => resolveVideoSource(url, mime, { fetchFn, signal: lifetime(signal), smallPreview }),
     fallback: playback,
     poster: async (signal) => (await fetchMediaBlob(assetRenditionUrl(url, 'thumbnail'), { fetchFn, signal: lifetime(signal) })).blob,
@@ -1198,7 +1201,7 @@ type VideoFacts = Parameters<typeof fileVideoInspection>[0]
 /** Keep a still for canvas and picker; resolving the original can consume the entire file. */
 export async function originalVideoPreview(url: string, mime: string, facts: VideoFacts | Promise<VideoFacts>,
   fetchFn?: FetchLike, signal = new AbortController().signal,
-  poster?: (signal: AbortSignal) => Promise<Blob>): Promise<VideoNodePreview & { image?: ImageBitmap }> {
+  poster?: (signal: AbortSignal) => Promise<Blob>): Promise<VideoNodePreview & { image?: ImageBitmap; pendingFacts?: Promise<VideoFacts> }> {
   signal.throwIfAborted()
   const videoSource = { ...fileVideoSource(url, mime, fetchFn), ...(poster && { poster }), deferred: true }
   const source = { url: assetRenditionUrl(url, 'video'), ...(fetchFn && { fetch: fetchFn }) }
@@ -1220,12 +1223,13 @@ export async function originalVideoPreview(url: string, mime: string, facts: Vid
   if (signal.aborted) { image?.close(); signal.throwIfAborted() }
   if (gifFacts?.frames === 1) return {
     kind: 'image', src: assetRenditionUrl(url, 'thumbnail'),
-    ...(image && { image, width: gifFacts.width ?? image.width, height: gifFacts.height ?? image.height }),
+    ...(image && { image }), ...mediaDimensions(gifFacts),
   }
   const playback = mime === 'image/gif' ? { src: assetRenditionUrl(url, 'video'), mime: 'video/mp4' } : { src: url, mime }
   const videoInspection = currentInspection()
+  const size = mediaDimensions(videoInspection)
   return { kind: 'video', ...playback, videoSource, videoInspection, currentInspection,
-    ...(image && { image, width: videoInspection.width ?? image.width, height: videoInspection.height ?? image.height }) }
+    ...(image && { image }), ...size, ...(!size && facts instanceof Promise && { pendingFacts: facts }) }
 }
 
 // An HTTP disconnect does not release the decoder's reader immediately. Share

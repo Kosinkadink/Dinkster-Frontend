@@ -391,6 +391,28 @@ describe('input preview recovery', () => {
   })
 })
 
+it('omits poster dimensions and refreshes folded video captions when file facts arrive', async () => {
+  let finish!: (size: { width: number; height: number }) => void
+  const facts = new Promise<{ width: number; height: number }>(resolve => { finish = resolve })
+  let folded: NodePreview | undefined
+  const poster = { width: 256, height: 144 }
+  vi.stubGlobal('createImageBitmap', async () => poster)
+  const loader = createPreviewLoader({
+    assetUrlForExecution: () => '', assetUrlForInput: mediaUrl, inputVideoAvailable: async () => true,
+    inputImage: () => ({ scope: 'clip', load: async () => new Blob(), thumbnail: async () => new Blob() }),
+    fileFacts: () => facts, onDecoded: () => { folded = loader.resolve(source, 'load', true) },
+  })
+  const source = loader.inputAssetSource!('clip', 'video/mp4', 'video')!
+  try {
+    loader.resolve(source)
+    await vi.waitFor(() => expect(folded?.image).toBe(poster))
+    expect(folded?.width).toBeUndefined()
+    expect(folded?.height).toBeUndefined()
+    finish({ width: 3840, height: 2160 })
+    await vi.waitFor(() => expect(folded).toMatchObject({ width: 3840, height: 2160, image: poster }))
+  } finally { loader.dispose(); vi.unstubAllGlobals() }
+})
+
 it('defers the original when Frames keeps the whole clip and keeps a changed window sequential', async () => {
   const requests: URL[] = []
   const picture = { width: 160, height: 90 }
@@ -707,7 +729,8 @@ describe('sourceFor', () => {
       await vi.waitFor(() => expect(l.resolve(source)?.image).toBeInstanceOf(FakeImage))
       const loaded = l.resolve(source)!
       expect(loaded.image).toBeInstanceOf(FakeImage)
-      expect(loaded).toMatchObject({ width: 12, height: 8 })
+      expect(loaded.width).toBeUndefined()
+      expect(loaded.height).toBeUndefined()
       expect(fetchRecordedOutput).toHaveBeenCalledExactlyOnceWith(`http://backend/api/assets/${encodeURIComponent(previewDigest)}`, { method: 'GET', expectedStatuses: [], signal: expect.any(AbortSignal) })
       expect(loaded.download).toMatchObject({ src: mediaUrl(originalDigest), name: 'frame-64.exr' })
       expect(loaded.download?.previewOnly).toBeUndefined()
