@@ -98,18 +98,39 @@ it.each([[-1, 1], [0.75, 0.75]] as const)('clips an overrun without moving the s
   expect(commit).toHaveBeenCalledWith({ start_time: start, duration: 1.5 - resolved })
 })
 
+it('labels a through-end cut from the current source without writing the resolved span', () => {
+  const element = root(), commit = vi.fn(), preview = vi.fn()
+  const [picture, change] = createSignal<MediaPictureSource>()
+  const [unit, select] = createSignal('time')
+  const [duration, set] = createSignal(0)
+  dispose = render(() => <TrimSpace videoEdits singleRange source={picture()} choice={unit} fixed={() => false}
+    field={part => ({ start_time: 1.25, duration: duration(), start_frame: 7, frame_count: 0, last_duration: 9 })[part]}
+    preview={preview} commit={commit} />, element)
+  expect(preview).toHaveBeenLastCalledWith(undefined, { part: 'duration', text: 'To End' })
+  change(source)
+  expect(preview).toHaveBeenLastCalledWith(undefined, { part: 'duration', text: '4.75 s (To End)' })
+  change({ ...source, duration: 3, count: 72 })
+  expect(preview).toHaveBeenLastCalledWith(undefined, { part: 'duration', text: '1.75 s (To End)' })
+  set(1.75)
+  expect(preview).toHaveBeenLastCalledWith(undefined)
+  select('frames')
+  expect(preview).toHaveBeenLastCalledWith(undefined, { part: 'frame_count', text: '65 (To End)' })
+  expect(commit).not.toHaveBeenCalled()
+})
+
 it('moves a relative start without overwriting a wired follow-end duration', async () => {
-  const element = root(), commit = vi.fn()
+  const element = root(), commit = vi.fn(), preview = vi.fn()
   const [duration, resize] = createSignal(6)
   const [offset, save] = createSignal(-2)
   dispose = render(() => <TrimSpace source={{ ...source, duration: duration() }} choice={() => 'time'}
     field={part => part === 'start_time' ? offset() : 0} fixed={part => part === 'duration'}
-    wireHint={part => part === 'duration' ? 'duration' : undefined}
+    preview={preview} wireHint={part => part === 'duration' ? 'duration' : undefined}
     commit={values => { commit(values); save(values.start_time!) }} />, element)
   drag(element, '[data-handle="start"]', [667, 0], [833, 0])
   expect(commit).toHaveBeenCalledWith({ start_time: -1 })
   await Promise.resolve()
   resize(10)
+  expect(preview).toHaveBeenLastCalledWith(undefined, { part: 'duration', text: '1 s (To End)' })
   expect(element.querySelector('[data-handle="start"]')?.getAttribute('aria-valuenow')).toBe('9')
   expect(element.querySelector('[data-handle="end"]')?.getAttribute('aria-valuenow')).toBe('10')
 })

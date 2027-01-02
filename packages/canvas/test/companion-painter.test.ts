@@ -144,6 +144,15 @@ const registry: WidgetRegistry = {
 
 describe('companion value painting', () => {
 
+  it('uses the editor label for a wired number without hiding an absent input', () => {
+    for (const state of ['expected', 'nothing'] as const) {
+      const { ctx, calls } = fakeCtx()
+      createRegistryPainter(registry)(argsWith(ctx, { connected: true, companion: { state, value: 0 },
+        editorSummary: { text: '53 (To End)' } }))
+      expect(calls.map(call => call.text)).toContain(state === 'nothing' ? 'Nothing' : '53 (To End)')
+    }
+  })
+
   it('aligns absence words on seed rows with ordinary numeric rows, without reserving the hidden controller', () => {
     for (const painter of [defaultWidgetPainter, createRegistryPainter(registry)]) {
       for (const state of ['nothing', 'expected'] as const) {

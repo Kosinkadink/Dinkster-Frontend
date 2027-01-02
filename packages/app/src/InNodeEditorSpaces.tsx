@@ -155,6 +155,16 @@ export function wiredEditorSummaries(nodes: readonly {
   return Object.fromEntries(nodes.flatMap((node) => {
     const summaries = Object.fromEntries(node.layout.rows.flatMap((row): [string, EditorSummary][] => {
       if (row.kind !== 'widget') return []
+      // A folded picture has no mounted timeline to supply the selected span.
+      if (row.viewId === 'core.trim' && !row.unfolded && row.spec.options?.['audio'] !== true) {
+        const writes = row.parts?.writes
+        return node.layout.rows.flatMap((field): [string, EditorSummary][] => {
+          if (field.kind !== 'widget' || (field.valueKey !== writes?.['duration'] && field.valueKey !== writes?.['frame_count'])) return []
+          const value = wires.wired(node.id, field.inputId) ? wires.carried(node.id, field.valueKey)
+            : node.node?.values?.[field.valueKey] ?? effectiveWidgetDefault(field.spec)
+          return value === 0 ? [[field.valueKey, { text: t('inNodeTrim.toEnd') }]] : []
+        })
+      }
       const saveParts = saveTargetParts(node, row, wires)
       if (saveParts !== undefined) {
         const value = saveTargetFromParts({ mount: saveParts.mount.value, name: saveParts.name.value })
