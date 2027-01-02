@@ -86,6 +86,9 @@ function transferEditorChoice(schema: NodeSchema, rule: ReplacementRule): Replac
       const dynamic = Object.fromEntries(Object.entries(variants).map(([path, selected]) => [path, { selected }]))
       const choice = declaredChoiceAt(schema, target, dynamic)
       if (choice?.kind !== 'choice' || choice.leader) return [branch]
+      // Only expand the default template. Explicit non-default cases also
+      // serve compiled graphs and must not each multiply into every option.
+      if (choice.default !== undefined && match.value !== choice.default) return [branch]
       return choice.options.map(({ key }) => ({ ...branch,
         when: { kind: 'all' as const, of: guards.map(g => g === match ? { ...match, value: key } : g) },
         slotVariants: { ...variants, [target]: key },

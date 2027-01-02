@@ -1,4 +1,4 @@
-import { initialValuesOf, graphAtInstancePath, type AssetRef, type CommandInvocation, type Json, type JsonObject, type MessageParams, type NodeSchema, type WorkflowDocument, inputsOf, type InputSpec, widgetValueOf } from '@dinkster/core'
+import { initialValuesOf, graphAtInstancePath, type AssetRef, type CommandInvocation, type Json, type JsonObject, type MessageParams, type NodeSchema, type WorkflowDocument, inputsOf, type InputSpec, searchVisibilityOf, widgetValueOf } from '@dinkster/core'
 import { readLatentMetadata, type LatentMetadata } from './latent-metadata.js'
 import { mediaAcceptsFile } from './asset-browser/helpers.js'
 import { EMBEDDED_DINKSTER_WORKFLOW_KEY, readEmbeddedWorkflow } from './embedded-workflow.js'
@@ -297,6 +297,7 @@ export function dropLoader(schemas: Iterable<NodeSchema>, mediaType: string, nam
   const family = mediaType.slice(0, mediaType.indexOf('/'))
   const kind = ['image', 'audio', 'video'].includes(family) ? `media/${family}` : undefined
   for (const schema of schemas) {
+    if (searchVisibilityOf(schema) !== 'normal') continue
     const matching = inputsOf(schema).filter((item) => {
       if (!visibleAssetField(item) || item.widget.place === true || item.widget.selection === true) return false
       if (kind !== undefined && item.widget.kind !== undefined && item.widget.kind !== kind) return false
@@ -314,6 +315,7 @@ export function dropLoader(schemas: Iterable<NodeSchema>, mediaType: string, nam
 /** The loader whose one visible folder field reads files of this type, as several dropped pictures become. */
 export function dropFolderLoader(schemas: Iterable<NodeSchema>, mediaType: string): DropLoader | undefined {
   for (const schema of schemas) {
+    if (searchVisibilityOf(schema) !== 'normal') continue
     const matching = inputsOf(schema).filter((item) => visibleAssetField(item) &&
       item.widget.place === true && mediaAcceptsFile(assetAccept(item) ?? [], mediaType, ''))
     if (matching.length === 1) return { schema, input: matching[0]! }
