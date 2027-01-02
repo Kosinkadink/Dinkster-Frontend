@@ -1452,7 +1452,7 @@ export async function videoInspectionFor(
       ...(typeof result.video?.descriptor.meta?.container === 'string' ? { container: result.video.descriptor.meta.container } : {}),
       index, count,
       ...(result.playback || window ? { playback: {
-        ...(window && { deferred: true, window }),
+        ...(window && { deferred: !result.playback, window }),
         load: (signal: AbortSignal) => playback(signal),
         fallback: (signal: AbortSignal) => playback(signal, true),
         poster: async (signal: AbortSignal) => {

@@ -603,7 +603,7 @@ export function VideoPreview(props: {
     const controller = new AbortController()
     sourceRequest = controller
     const clip = saved.local, known = inspection()
-    if (saved.window && !fitsVideoRendition(known?.duration)) { loadWindow(position()); return }
+    if (saved.window && saved.deferred && !fitsVideoRendition(known?.duration)) { loadWindow(position()); return }
     if (clip && known?.fps) {
       const fps = known.fps
       setMotion({ src: props.media.src!, file: { ...clip.original, fallback: saved.fallback }, local: clip.window, sourceBox: clip.window.box,
