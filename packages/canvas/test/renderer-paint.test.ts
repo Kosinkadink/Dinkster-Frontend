@@ -3440,7 +3440,7 @@ const FLOATC = typeColor(defaultTokens, 'FLOAT')
 const SEL = defaultTokens.colors.selection
 
 describe('node chrome paint on the live renderer', () => {
-  it('uses add and remove action colors for shared member controls without recoloring ordinary buttons', () => {
+  it('raises Add and declared buttons until pressed and keeps Remove distinct', () => {
     const schema: NodeSchema = { type: 'Members', displayName: 'Members', category: 'test', source: 'v3', isOutputNode: false,
       body: [
         { kind: 'group', id: 'items', grows: 'button', minMembers: 0, maxMembers: 4, addLabel: 'Add item',
@@ -3463,15 +3463,18 @@ describe('node chrome paint on the live renderer', () => {
           ...(state === 'idle' ? {} : { hoveredButton: { nodeId: 'n', key: 'growth:items' } }),
           ...(state === 'pressed' ? { pressedButton: { nodeId: 'n', key: 'growth:items' } } : {}),
         }))
-        expect(calls.find((call) => call.method === 'fillText' && call.args[0] === '+ Add item')?.fillStyle)
-          .toBe(roles.meaning.accent.foreground)
-        const fill = state === 'pressed' ? roles.meaning.accent.washPressed
-          : state === 'hover' ? roles.meaning.accent.wash : roles.meaning.accent.buttonFill
-        expect(calls.some((call) => call.method === 'fill' && call.fillStyle === fill)).toBe(true)
+        const fill = state === 'pressed' ? roles.button.facePressed
+          : state === 'hover' ? roles.button.faceHover : roles.button.face
+        for (const label of ['+ Add item', 'Reset']) {
+          const index = calls.findIndex((call) => call.method === 'fillText' && call.args[0] === label)
+          expect(calls[index]?.fillStyle).toBe(roles.text.primary)
+          const paint = calls.slice(0, index).reverse()
+          const face = paint.find((call) => call.method === 'fill')
+          expect(face?.fillStyle).toBe(label === 'Reset' ? roles.button.face : fill)
+          const edge = paint.find((call) => call.method === 'stroke')
+          expect(edge?.strokeStyle).toBe(label === 'Reset' || state !== 'pressed' ? roles.button.litEdge : roles.border.box)
+        }
         expect(calls.some((call) => call.method === 'stroke' && call.strokeStyle === roles.meaning.danger.foreground)).toBe(true)
-        expect(calls.find((call) => call.method === 'fillText' && call.args[0] === 'Reset')?.fillStyle)
-          .toBe(roles.text.primary)
-        expect(calls.some((call) => call.method === 'fill' && call.fillStyle === roles.action.neutralBg)).toBe(true)
       }
     }
   })
