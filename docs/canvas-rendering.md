@@ -140,26 +140,20 @@ layout changes retain the full scene-build path. Each increment still commits
 its own document command and history entry. Document edits do not enumerate
 cleanup file lists or wait for cleanup acknowledgments.
 
-Canvas-only compilation for resident availability and preview recipe comparison
-waits until after a painted frame and a 100 ms editing pause. New edits replace
-the pending comparison rather than queueing old revisions. Unproven previews
-remain stale until the current comparison is ready; old compile diagnostics
-are not presented as current. View-only changes reuse a proven comparison.
-Queue actions still validate the current workflow independently.
+After an accepted numeric edit, the [workflow thread](../packages/app/src/workflow-thread.ts)
+holds unsent availability, live recipe, full scope and display companion work
+for 150 ms. Another step restarts that pause. This lets the editor cancel
+superseded work before it competes with the next scene. Work already running
+cannot yield. The [no-worker comparison fallback](../packages/app/src/compile-previews.ts)
+uses an animation frame and a 100 ms timer. Unproven previews remain stale;
+queue actions still validate the current workflow independently.
 
 ## Frame-rate readout
 
 Settings > Diagnostics > Show frame rate adds a readout to the status bar.
-It is off by default and persists across reloads. Each one-second sample
-reports page animation-frame callbacks per second and the slowest interval
-between those callbacks. Idle pages still receive callbacks; the readout
-does not force canvas paints or measure GPU presentation rate, canvas draw
-time, or input latency. Uncapped browser runs can report callback rates above
-the display refresh rate.
-
-Sampling runs only while the readout is enabled, the status bar is shown,
-and the document is visible.
-Hiding the tab discards its incomplete sample; returning starts a fresh
-sample, excluding the background pause. Turning the setting off removes the
-readout and its animation-frame callback. The existing status-bar visibility
-setting still controls whether the bar is shown.
+It is off by default and persists across reloads. The [readout](../packages/app/src/FrameRateStatus.tsx)
+samples painted canvas frames, reporting their cadence, slowest interval
+and peak callback work. It publishes about once a second during activity
+and holds the last reading at idle without running its own frame loop.
+It includes stalls during held gestures and excludes hidden-tab gaps.
+For input latency, measure the [first changed frame](performance.md) separately.

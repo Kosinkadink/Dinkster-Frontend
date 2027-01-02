@@ -1,5 +1,7 @@
 # Testing
 
+See the [performance index](performance.md) for work-count checks, manual browser timings and the fixtures each covers.
+
 ## Fast pull-request checks
 
 `.github/workflows/ci.yml` runs product screenshots and source checks on
