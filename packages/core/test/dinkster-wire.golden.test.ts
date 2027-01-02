@@ -367,6 +367,8 @@ describe('Dinkster schema wire', () => {
     ['COMBO', 'COMBO', true],
     ['COMBO', 'STRING', true],
     ['INT', 'INT', true],
+    ['MOUNT', 'MOUNT', true],
+    ['MOUNT', 'STRING', false],
     ['COMBO', 'INT', false],
     ['STRING', 'COMBO', false],
     ['INT', 'FLOAT', false],

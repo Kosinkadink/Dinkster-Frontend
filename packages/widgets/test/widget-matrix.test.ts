@@ -64,6 +64,21 @@ describe('registered widget disposition inventory', () => {
     ]) expect(kind.valueSchema.validate(value)).toBe(false)
   })
 
+  it('shows the current place name without exposing the stored mount id', () => {
+    const view = registry.viewsFor('MOUNT').find((entry) => entry.id === 'core.mount')!
+    const drawn = (names?: Record<string, string>) => {
+      let run: string | undefined
+      view.drawCompact({ rect: () => {}, hitRegion: () => {}, text: (_x, _y, text, style) => {
+        if (style['role'] === 'widgetValue') run = text
+      } }, 'p-123', { widgetType: 'MOUNT', options: {} }, { focused: false, connected: false, readonly: false,
+        hostFacts: names ? { SAVE_TARGET: { ready: Object.keys(names), names } } : {} })
+      return run
+    }
+    expect(drawn()).toBe(t('mountWidget.loading'))
+    expect(drawn({ 'p-123': 'Portraits' })).toBe('Portraits')
+    expect(drawn({})).toBe(t('mountWidget.notAvailable'))
+  })
+
   it('draws a closed save target with the mount Project default means here and a missing mount struck through', () => {
     const view = registry.viewsFor('SAVE_TARGET').find((entry) => entry.id === 'core.saveTarget')!
     const spec: WidgetSpec = { widgetType: 'SAVE_TARGET', options: {}, default: { prefix: 'ComfyUI' } }

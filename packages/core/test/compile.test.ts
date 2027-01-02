@@ -826,6 +826,13 @@ const dynSchemas: Record<string, NodeSchema> = {
     isOutputNode: false,
   },
   MountSrc: dynSchemaOf('MountSrc', [{ kind: 'output', id: 'mount', type: { kind: 'concrete', name: 'MOUNT' } }]),
+  Mount: {
+    ...dynSchemaOf('Mount', [
+      dynInput('value', { type: { kind: 'concrete', name: 'MOUNT' }, optional: true, widget: { widgetType: 'MOUNT', options: {} } }),
+      { kind: 'output', id: 'mount', type: { kind: 'concrete', name: 'MOUNT' }, knownValue: { input: 'value' } },
+    ]),
+    isOutputNode: false,
+  },
   MountSink: dynSchemaOf('MountSink', [dynInput('mount', {
     type: { kind: 'concrete', name: 'MOUNT' },
     optional: true,
@@ -3220,6 +3227,17 @@ describe('Primitive and Switch as ordinary nodes', () => {
     if (!result.ok) return
     expect(Object.keys(result.artifact.prompt)).toEqual(['sink'])
     expect(result.artifact.prompt['sink']!.inputs).toEqual({ sampler: 'dpm' })
+  })
+
+  it.each(['p-123', null])('passes the exact mount identity %s rather than the stored destination', (value) => {
+    const result = dynCompile(dynDoc({
+      nodes: { source: { type: 'Mount', values: { value } }, sink: { type: 'MountSink', values: { mount: 'archive' } } },
+      links: [[['source', 'mount'], ['sink', 'mount']]],
+    }))
+    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+    if (!result.ok) return
+    expect(Object.keys(result.artifact.prompt)).toEqual(['sink'])
+    expect(result.artifact.prompt['sink']!.inputs).toEqual({ mount: value })
   })
 
   it('runs a Primitive typed by a type variable instead of baking its value', () => {

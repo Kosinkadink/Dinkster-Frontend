@@ -1074,7 +1074,7 @@ export const mountView: WidgetView<Json> = {
     // A mount is a choice among mounts, so it is drawn as a choice row.
     ctx.rect(1, 0, 0, 1, { role: 'comboChevron' })
     compactRow(ctx, (spec.options['display_name'] as string | undefined) ?? '',
-      typeof value === 'string' ? value : t('mountWidget.default'), state, 'widget.edit')
+      typeof value === 'string' ? mountName(saveTargetFacts(state.hostFacts), value) : t('mountWidget.default'), state, 'widget.edit')
   },
 }
 export const load3dView: WidgetView<Json> = {
@@ -1193,6 +1193,10 @@ const saveTargetFacts = (facts: Readonly<Record<string, Json>> | undefined): Sav
     ...(isJsonObject(names) ? { names: Object.fromEntries(Object.entries(names).filter((row): row is [string, string] => typeof row[1] === 'string')) } : {}) }
 }
 
+function mountName(facts: SaveTargetFacts | undefined, id: string): string {
+  return facts?.names?.[id] ?? t(facts === undefined ? 'mountWidget.loading' : 'mountWidget.notAvailable')
+}
+
 /**
  * The closed save target row names the destination folder, or shows loading
  * until the host knows it. An unavailable folder keeps its warning without
@@ -1207,7 +1211,7 @@ export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
     const facts = saveTargetFacts(state.hostFacts)
-    const name = (id: string) => facts?.names?.[id] ?? t(facts === undefined ? 'mountWidget.loading' : 'mountWidget.notAvailable')
+    const name = (id: string) => mountName(facts, id)
     const projectMount = facts?.projectMount !== undefined ? name(facts.projectMount) : t(facts === undefined ? 'mountWidget.loading' : 'saveTargetWidget.noOutputMount')
     const declared = isSaveTarget(spec.default) || isProjectDefaultTarget(spec.default) ? spec.default : undefined
     const shown: SaveTarget | ProjectDefaultTarget | null = value === null && declared !== undefined ? { prefix: declared.prefix } : value
