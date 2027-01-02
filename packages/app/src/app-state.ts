@@ -8285,7 +8285,7 @@ export class AppState {
     ) {
       const lineage = tab.store.doc.lineage;
       if (this.workflowThreads.hasThread(lineage))
-        this.workflowThreads.threadFor(lineage).pauseComparisonsForNumberEdit();
+        this.workflowThreads.threadFor(lineage).pausePreviewsForEdit();
       const edits =
         this.numberEdits.get(tab.store) ??
         new Map<string, { order: number; value?: number }>();

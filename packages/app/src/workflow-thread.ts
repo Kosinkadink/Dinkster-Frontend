@@ -67,18 +67,17 @@ export class WorkflowThread {
   private readonly timers = new Map<number, ReturnType<typeof setTimeout>>()
   private deferredFrame: number | undefined
   private deferredTimer: ReturnType<typeof setTimeout> | undefined
-  private numberEditTimer: ReturnType<typeof setTimeout> | undefined
+  private editTimer: ReturnType<typeof setTimeout> | undefined
+  private editPending = false
 
   constructor(private readonly spawn: () => Worker) {}
 
-  // A running comparison cannot yield to the next displayed scene. Leave
-  // these requests cancellable between steps, without delaying an actual run.
-  pauseComparisonsForNumberEdit(): void {
-    clearTimeout(this.numberEditTimer)
-    this.numberEditTimer = setTimeout(() => {
-      this.numberEditTimer = undefined
-      this.scheduleDeferredFlush()
-    }, 150)
+  // Comparisons and offscreen scenes cannot yield once posted. Give the next
+  // edit a chance to supersede them without delaying an actual run.
+  pausePreviewsForEdit(): void {
+    clearTimeout(this.editTimer)
+    this.editPending = true
+    this.scheduleDeferredFlush()
   }
 
   onReset(listener: () => void): () => void {
@@ -111,7 +110,10 @@ export class WorkflowThread {
     if (worker !== undefined) {
       if (priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) {
         this.clearDeferredFlush()
+        if (this.editTimer !== undefined) this.pausePreviewsForEdit()
         this.flushDisplayedSlot(slot)
+      } else if (kind === 'selectionScopes' && priority === WORKFLOW_PRIORITY_READERS) {
+        this.pausePreviewsForEdit()
       } else {
         this.scheduleDeferredFlush()
       }
@@ -302,7 +304,7 @@ export class WorkflowThread {
   }
 
   private scheduleDeferredFlush(): void {
-    if (this.disposed || !this.hasUnsentDeferredTasks() || this.hasDisplayedTaskInFlight()) return
+    if (this.disposed || (!this.editPending && !this.hasUnsentDeferredTasks()) || this.hasDisplayedTaskInFlight()) return
     if (this.deferredFrame !== undefined || this.deferredTimer !== undefined) return
     if (typeof requestAnimationFrame === 'undefined') {
       this.deferredTimer = setTimeout(() => {
@@ -322,12 +324,21 @@ export class WorkflowThread {
 
   private flushDeferredTasks(): void {
     if (this.disposed || this.worker === undefined || this.hasDisplayedTaskInFlight()) return
+    // Start after the frame, so drawing it doesn't consume the input window.
+    if (this.editPending) {
+      this.editPending = false
+      this.editTimer = setTimeout(() => {
+        this.editTimer = undefined
+        this.scheduleDeferredFlush()
+      }, 150)
+    }
     const unsent = [...this.pending.entries()]
       .filter(([, task]) => !task.sent && !task.cancelled)
       .sort(([idA, a], [idB, b]) => (a.priority - b.priority) || (idA - idB))
     for (const [id, task] of unsent) {
       if (this.hasDisplayedTaskInFlight()) return
-      if (this.numberEditTimer !== undefined && (task.kind === 'scopeClosure' || task.kind === 'liveRecipe' ||
+      if (this.editTimer !== undefined && ((task.kind === 'selectionScopes' && task.priority === WORKFLOW_PRIORITY_READERS) ||
+        task.kind === 'scenes' || task.kind === 'scopeClosure' || task.kind === 'liveRecipe' ||
         task.kind === 'availabilityStands' || task.kind === 'displayCompanion')) continue
       this.dispatchTask(id, task)
     }
@@ -472,7 +483,7 @@ export class WorkflowThread {
   dispose(): void {
     this.disposed = true
     this.clearDeferredFlush()
-    clearTimeout(this.numberEditTimer)
+    clearTimeout(this.editTimer)
     for (const frame of this.frames.values()) cancelAnimationFrame(frame)
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.frames.clear()

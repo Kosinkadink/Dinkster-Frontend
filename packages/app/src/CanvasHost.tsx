@@ -6798,6 +6798,10 @@ export function CanvasHost(props: {
         selectedNetViews,
       });
       if (invocation === undefined) return;
+      // Do not dispatch the old selection while the command worker prepares Delete.
+      const lineage = tab.store.doc.lineage;
+      if (props.app.workflowThreads.hasThread(lineage))
+        props.app.workflowThreads.threadFor(lineage).pausePreviewsForEdit();
       const target = captureLifecycleTarget(tab, currentGraphId(tab));
       const selectionVersion = selVersion();
       try {
@@ -11762,6 +11766,8 @@ export function CanvasHost(props: {
     createEffect(
       on([selVersion, docTick], () => {
         // A hover belongs to this selection/document, not the next one.
+        const tab = activeTab();
+        if (tab) props.app.compilePreviews.releaseObsoleteSelectionScopes(tab);
         hoveredToolboxButtonId = undefined;
         renderer.setScopeHighlight(undefined);
       }),

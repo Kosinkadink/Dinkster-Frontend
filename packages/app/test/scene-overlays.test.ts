@@ -7,7 +7,7 @@ import { DinksterNormalizer, asPromptId } from '@dinkster/core'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays as deriveOverlays, drawnUpstreamRegions, lastRunAutomaticDiagnostics, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
 import { lastRunListCounts } from '../src/companion-display.js'
-import { WORKFLOW_PRIORITY_COMPILES, WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_READERS, WorkflowThreadPool } from '../src/workflow-thread.js'
+import { WORKFLOW_PRIORITY_COMPILES, WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_OTHER_SCENES, WORKFLOW_PRIORITY_READERS, WorkflowThreadPool } from '../src/workflow-thread.js'
 import { WorkflowThreadServer, type WorkflowThreadInboundMessage } from '../src/workflow-thread-server.js'
 import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
 import { displayCompanionSources, pendingCompanions, type DisplayCompanionInput } from '../src/display-companion-sources.js'
@@ -3046,7 +3046,7 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
     }
   })
 
-  it('keeps comparisons cancellable between numeric steps without holding a queued run', () => {
+  it('keeps comparisons and offscreen pictures cancellable between edits without holding a queued run', () => {
     vi.useFakeTimers()
     const sent: number[] = []
     const pool = new WorkflowThreadPool(() => ({
@@ -3058,17 +3058,22 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
       const thread = pool.threadFor(document.lineage)
       const input = { document, schemas: new Map<string, NodeSchema>() }
       const callbacks = { onResult() {}, onError() {} }
-      thread.pauseComparisonsForNumberEdit()
+      const selection = thread.submit('toolbox', 'selectionScopes', WORKFLOW_PRIORITY_READERS, input, undefined, callbacks)
       const obsolete = thread.submit('preview', 'scopeClosure', WORKFLOW_PRIORITY_READERS, input, undefined, callbacks)
+      const picture = thread.submit('other', 'scenes', WORKFLOW_PRIORITY_OTHER_SCENES, input, undefined, callbacks)
       vi.advanceTimersByTime(100)
-      thread.pauseComparisonsForNumberEdit()
+      thread.pausePreviewsForEdit()
+      thread.cancel(selection)
       thread.cancel(obsolete)
+      thread.cancel(picture)
       const latest = thread.submit('preview', 'scopeClosure', WORKFLOW_PRIORITY_READERS, input, undefined, callbacks)
+      const restored = thread.submit('other', 'scenes', WORKFLOW_PRIORITY_OTHER_SCENES, input, undefined, callbacks)
+      const validate = thread.submit('check', 'selectionScopes', WORKFLOW_PRIORITY_COMPILES, input, undefined, callbacks)
       const run = thread.submit('run', 'queueCompile', WORKFLOW_PRIORITY_COMPILES, input, undefined, callbacks)
       vi.advanceTimersByTime(100)
-      expect(sent).toEqual([run])
+      expect(sent).toEqual([validate, run])
       vi.runAllTimers()
-      expect(sent).toEqual([run, latest])
+      expect(sent).toEqual([validate, run, restored, latest])
     } finally {
       pool.dispose()
       vi.useRealTimers()

@@ -1111,14 +1111,24 @@ export class CompilePreviews
     }
   }
 
+  releaseObsoleteSelectionScopes(tab: Tab): void {
+    const cached = this.selectionScopePreviews.get(tab);
+    if (cached && !sameExecutionDocument(cached.document, tab.store.doc))
+      this.releaseSelectionScopes(tab);
+  }
+
+  private releaseSelectionScopes(tab: Tab): void {
+    for (const key of this.selectionScopePreviews.get(tab)?.keys ?? [])
+      this.selectionScopesWorker.release(key);
+    this.selectionScopePreviews.delete(tab);
+  }
+
   /** A tab id that no longer names this session stops its work on the workflow threads. */
   sessionReleased(id: string, tab: Tab): void {
     this.comparisonCompileWorker.release(id);
     this.availabilityStandsWorker.release(id);
     this.scopeClosureWorker.release(id);
-    for (const key of this.selectionScopePreviews.get(tab)?.keys ??
-      [])
-      this.selectionScopesWorker.release(key);
+    this.releaseSelectionScopes(tab);
   }
 
   /** A tab whose backend now answers for another signed-in person keeps no comparison or availability preview. */
