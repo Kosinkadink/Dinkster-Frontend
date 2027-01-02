@@ -2284,6 +2284,23 @@ it('reuses unchanged interfaces without retaining stale file facts or uncloneabl
     memory.activate(document, new Map([[replacement.type, replacement]]))
     expect(widget(replacement)?.default).toBe(7)
     expect(widget(resolved)?.default).toBe(2)
+
+    // Shared subgraph declarations must not be walked once per path to a leaf.
+    let reads = 0
+    const shared = () => {
+      let branch: object = { get value() { reads++; return 1 } }
+      for (let depth = 0; depth < 12; depth++) branch = { left: branch, right: branch }
+      return branch
+    }
+    const tree = shared()
+    const first = { ...declared, left: tree, right: tree }
+    const otherTree = shared()
+    const equal = { ...declared, left: otherTree, right: otherTree }
+    expect(memory.canonicalSubgraphSchema(first)).toBe(first)
+    expect(memory.canonicalSubgraphSchema(equal)).toBe(first)
+    expect(reads).toBeLessThan(10)
+    const different = { ...equal, right: { value: 2 } }
+    expect(memory.canonicalSubgraphSchema(different)).toBe(different)
   } finally {
     memory.dispose()
   }
