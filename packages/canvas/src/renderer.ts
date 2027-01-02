@@ -1552,7 +1552,7 @@ export class CanvasRenderer {
     const local = new Set<keyof OverlayState>([
       'selection', 'dragOffsets', 'groupDragOffset', 'receivingGroups', 'resizePreview',
       'marquee', 'ghostLink', 'ghostLinks', 'groupResizeGhost', 'placementGhost', 'hoveredLine',
-      'bodyDropNode', 'dropRow', 'hoveredNode', 'hoveredPin', 'hoveredWidget', 'hoveredBox',
+      'bodyDropNode', 'dropRow', 'hoveredNode', 'hoveredPin', 'hoveredWidget',
       'hoveredButton', 'pressedButton', 'hoveredMember', 'hoveredGrip', 'memberDrag',
       'hoveredBadge', 'hoveredMinimize', 'textBoxLines', 'pictureHeight', 'textBoxEdge',
       'hoveredPreviewCaption', 'previewEdge',
@@ -1569,6 +1569,16 @@ export class CanvasRenderer {
       if (before === after) continue
       // Keyboard rings and toolbox hover paint above retained node imagery.
       if (key === 'focusedTarget' || key === 'hoveredToolboxButton') continue
+      // Box hover paints inside the node without changing any attached wire.
+      if (key === 'hoveredBox') {
+        for (const box of [previous.hoveredBox, overlay.hoveredBox]) {
+          if (!box) continue
+          const node = this.scene.nodes.find(n => n.id === box.nodeId)
+          if (node) this.invalidateGraphBounds(this.staticNodePaintBounds(node))
+          else nodes.add(box.nodeId)
+        }
+        continue
+      }
       if (key === 'hoveredLine' &&
           previous.hoveredLine !== undefined && overlay.hoveredLine !== undefined &&
           previous.hoveredLine.nodeId === overlay.hoveredLine.nodeId &&
@@ -3601,7 +3611,9 @@ export class CanvasRenderer {
     this.animateRunningNodes = animateNodes && !this.reducedMotion
     const tileGraph = !this.regionPaint && typeof OffscreenCanvas !== 'undefined' &&
       !animateCarry && !animateNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size
-    const retainGraph = tileGraph && !dynamicFrameActive &&
+    // A short fold would rebuild tiles along every attached wire twice: once
+    // to lift the node out and once to put it back. Keep the drag path intact.
+    const retainGraph = tileGraph && !dynamicFrameActive && (!this.folds.size || this.overlay.dragOffsets !== undefined) &&
       typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function'
     // The core grid is one pattern fill and can compose behind graph pixels.
     // Pack layers retain their source-over draw order on the direct path.

@@ -3261,6 +3261,24 @@ describe('node-body link drops', () => {
       return scene
     }
 
+    it('resolves a rapid second press against the refreshed box, never its replacement', () => {
+      const harness = interactionHarness(closedScene(true))
+      const refreshed = closedScene(true)
+      Object.assign(refreshed.nodes[1]!.layout.rows[0]!, { collapsed: false })
+      harness.fire('pointerdown', 250, 35)
+      harness.replaceScene(refreshed)
+      harness.fire('pointerup', 250, 35)
+      const replaced = closedScene(true)
+      Object.assign(replaced.nodes[1]!.layout.rows[0]!, { sectionId: 'another' })
+      harness.fire('pointerdown', 250, 35)
+      harness.replaceScene(replaced)
+      harness.fire('pointerup', 250, 35)
+      expect(harness.dispatched).toEqual([{
+        command: 'view.setSectionCollapsed',
+        params: { graphId: refreshed.graphId, nodeId: 'n2', sectionId: 'sampling', collapsed: true },
+      }])
+    })
+
     it.each(['click', 'drag'])('wires the first free field inside that fits and names it on the row (%s)', (mode) => {
       const harness = interactionHarness(closedScene(true))
       if (mode === 'click') harness.clickSocket(110, 32)
