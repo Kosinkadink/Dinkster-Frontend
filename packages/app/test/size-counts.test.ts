@@ -723,12 +723,20 @@ it('updates video Auto fields when file facts arrive after the first picture', a
   const base = { document, schemas: usedSchemasForMap(document, schemas), typeDisplayNames: undefined, typeAcceptance, locale: 'en-US' }
   try {
     // Reopening starts cold. A reconnect can retire a read and supply a new answer.
-    for (const [lookupGeneration, frames, fps] of [[0, 0, 0], [1, 60, 30], [2, 0, 0], [3, 48, 24]] as const) {
-      const show = () => harness.displayedScenes.snapshot('displayed', { ...base, seedControllerEnabled: true, schemasPending: false,
-        live: true, onlyCurrent: true, widgetMeasureKey: 'test', lookupGeneration, current: { path: [], graphId: document.root, presentation: {} } }, String(lookupGeneration),
+    for (const [lookupGeneration, frames, fps] of [[0, 0, 0], [1, 60, 30], [2, 0, 0], [19, 48, 24]] as const) {
+      const show = (generation: number = lookupGeneration) => harness.displayedScenes.snapshot('displayed', { ...base, seedControllerEnabled: true, schemasPending: false,
+        live: true, onlyCurrent: true, widgetMeasureKey: 'test', lookupGeneration: generation, current: { path: [], graphId: document.root, presentation: {} } }, String(generation),
         query => query.method === 'representations' ? builtInWidgetLooks(query.args[0] as WidgetSpec)
-          : query.method === 'file' && frames ? { width: 640, height: 480, frames, fps } : undefined)
-      await show().completion
+          : query.method === 'file' && frames ? { width: 640, height: 480, frames: generation === lookupGeneration ? frames : 120, fps } : undefined)
+      if (lookupGeneration === 19) {
+        // A burst of file answers can obsolete many pictures before the first finishes.
+        const { counts } = await countWorkUntilDone(() => {
+          for (let i = 3; i < lookupGeneration; i++) show(i)
+          return show().completion
+        })
+        // One already posted, then the final picture and its host-read retry.
+        expect(counts.scenes).toBeLessThanOrEqual(3)
+      } else await show().completion
       const node = show().result![0]!.scene.nodes.find(node => node.id === 'frames')!
       const values = node.layout.rows.flatMap(row => row.kind === 'widget' && (row.inputId === 'frame_count' || row.inputId === 'fps') ? [row.automatic?.value] : [])
       expect(values).toEqual([frames, fps])

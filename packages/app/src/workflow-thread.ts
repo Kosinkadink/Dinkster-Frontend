@@ -100,7 +100,7 @@ export class WorkflowThread {
     if (worker !== undefined) {
       if (priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) {
         this.clearDeferredFlush()
-        this.dispatchTask(id, task)
+        this.flushDisplayedSlot(slot)
       } else {
         this.scheduleDeferredFlush()
       }
@@ -255,6 +255,16 @@ export class WorkflowThread {
     })
   }
 
+  // A posted picture runs synchronously before the worker can read its cancel.
+  // Keep replacements here, where another edit can still retire them for free.
+  private flushDisplayedSlot(slot: string): void {
+    for (const [id, task] of this.pending) {
+      if (task.slot !== slot || task.priority > WORKFLOW_PRIORITY_DISPLAYED_SCENE) continue
+      if (task.sent && task.cancelled) return
+      if (!task.sent) this.dispatchTask(id, task)
+    }
+  }
+
   private hasDisplayedTaskInFlight(): boolean {
     for (const task of this.pending.values()) {
       if (!task.cancelled && task.priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) return true
@@ -370,6 +380,7 @@ export class WorkflowThread {
       if (task === undefined) return
       if (data.cancelled) {
         this.pending.delete(data.id)
+        if (task.priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) this.flushDisplayedSlot(task.slot)
         this.scheduleDeferredFlush()
         this.notifyIdleListeners()
         return
@@ -399,6 +410,7 @@ export class WorkflowThread {
           task.callbacks.onResult(data.id, decoded, data.dependencies)
         }
       }
+      if (task.cancelled && task.priority <= WORKFLOW_PRIORITY_DISPLAYED_SCENE) this.flushDisplayedSlot(task.slot)
       this.scheduleDeferredFlush()
       this.notifyIdleListeners()
     }
