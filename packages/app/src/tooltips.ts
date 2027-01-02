@@ -272,15 +272,18 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const schema = context.resolveSchema?.(t.hit.node.node.type)
     const input = portSpecOf(schema, t.hit.node.node, 'input', row.inputId)
     const saveTarget = row.viewId === 'core.saveTarget'
+    // Keep examples and exceptions in the opening paragraph with the value.
+    const [help, ...extended] = saveTarget && t.connected ? [] : input?.tooltip?.trim().split(/\r?\n\s*\r?\n/) ?? []
     const detail = [
       ...['min', 'max', 'step'].filter((key) => options[key] !== undefined).map((key) => translate(`canvas.hover.widget.${key}`, { value: String(options[key]) })),
-      ...(!saveTarget && input?.tooltip ? [input.tooltip] : []),
+      ...extended,
     ]
     const note = t.keptNumberNote === undefined ? undefined
       : isIntegerWidgetValue(value) ? storedNumberNote(row.spec, value) ?? t.keptNumberNote : t.keptNumberNote
     const measure = context.measureLine ?? (() => 1)
     const room = (context.tooltipLines ?? Infinity) - measure(row.name ?? row.label) -
       (note === undefined ? 0 : measure(note)) -
+      (help ? measure(help) : 0) -
       (opts.detailed ? detail.reduce((sum, line) => sum + measure(line), 0) : 0)
     const state = t.companion?.state ?? (t.companion?.stale ? 'stale' : t.companion ? 'expected' : undefined)
     const absence = state === 'nothing' ? translate('canvas.hover.widget.nothing')
@@ -317,8 +320,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     return {
       title: row.name ?? row.label,
       ...(note === undefined ? {} : { note }),
-      lines: [...incoming, ...stored, ...(!t.connected && saveTarget ? [
-        ...(input?.tooltip ? [input.tooltip] : []),
+      lines: [...incoming, ...stored, ...(help ? [help] : []), ...(!t.connected && saveTarget ? [
         typeof options['suffix'] === 'string' && options['suffix'].trim() !== ''
           ? translate('saveTargetWidget.namingWithSuffix', { suffix: options['suffix'].trim() })
           : translate('saveTargetWidget.naming'),
