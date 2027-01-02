@@ -14,7 +14,7 @@ import { displayCompanionSources, pendingCompanions, type DisplayCompanionInput 
 import { receiveWorkflowScenes, WorkflowSceneSender } from '../src/workflow-scene-transfer.js'
 import type { WorkflowDependencies, WorkflowDependenciesInput } from '../src/workflow-asset-locations.js'
 import type { WorkflowScenes, WorkflowScenesInput } from '../src/workflow-scenes.js'
-import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
+import { WorkflowThreadSender, WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
 import { deriveProblemProjection, executionProblemDiagnostics } from '../src/problem-display.js'
 import { executionAtIterations } from '../src/region-iteration.js'
 import type { PreviewLoader, PreviewSource } from '../src/node-previews.js'
@@ -3072,6 +3072,36 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
     } finally {
       pool.dispose()
       vi.useRealTimers()
+    }
+  })
+
+  it('keeps queued work behind a displayed scene waiting for measurements, then resumes on cancellation', () => {
+    const turns: (() => void)[] = []
+    vi.stubGlobal('MessageChannel', class {
+      port1 = { onmessage: () => {}, close() {} }
+      port2 = { postMessage: () => turns.push(this.port1.onmessage), close() {} }
+    })
+    const replies: number[] = []
+    const server = new WorkflowThreadServer(reply => replies.push((reply as { id: number }).id))
+    try {
+      const sender = new WorkflowThreadSender()
+      const port = { postMessage: (message: WorkflowThreadInboundMessage) => server.handleMessage(structuredClone(message)) }
+      const document = boundarySample(1)
+      const input: WorkflowScenesInput = {
+        document, schemas: new Map(), typeDisplayNames: undefined, typeAcceptance: undefined,
+        locale: 'en', seedControllerEnabled: false, schemasPending: false, live: false,
+        onlyCurrent: true, current: { graphId: document.root, path: [], presentation: {} },
+      }
+      sender.send(port, 1, 'other', 'scenes', WORKFLOW_PRIORITY_READERS, input)
+      sender.send(port, 2, 'displayed', 'scenes', WORKFLOW_PRIORITY_DISPLAYED_SCENE, input)
+      turns.shift()!()
+      expect(replies).toEqual([2])
+      server.handleMessage({ id: 2, cancel: true })
+      turns.shift()!()
+      expect(replies).toEqual([2, 2, 1])
+    } finally {
+      server.dispose()
+      vi.unstubAllGlobals()
     }
   })
 

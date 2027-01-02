@@ -1,9 +1,10 @@
 import type { NodeSchema, WorkflowDocument } from "@dinkster/core";
 import { checkBuildAsset404 } from "./shell-route.js";
-import type {
-  WorkflowTaskKind,
-  WorkflowThread,
-  WorkflowThreadPool,
+import {
+  WORKFLOW_PRIORITY_DISPLAYED_SCENE,
+  type WorkflowTaskKind,
+  type WorkflowThread,
+  type WorkflowThreadPool,
 } from "./workflow-thread.js";
 import { WorkflowWorkerSender } from "./workflow-worker-snapshot.js";
 
@@ -392,6 +393,22 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
             const settle = slot.settle;
             slot.settle = undefined;
             if (decoded !== undefined) {
+              // Keep a deleted node's hidden-row questions for one more picture.
+              // Undo can then supply fresh validation without a second layout.
+              const before = slot.completed?.input.document?.graphs;
+              const after = finished.input.document?.graphs;
+              if (
+                this.threadBinding?.kind === "scenes" &&
+                this.threadBinding.priority === WORKFLOW_PRIORITY_DISPLAYED_SCENE &&
+                before && after && before !== after
+              ) {
+                const removed = slot.reads?.filter(({ method, args }) => {
+                  if (method !== "problem") return false;
+                  const [graph, , row] = args as readonly [string, unknown, { nodeId: string }];
+                  return before[graph]?.nodes[row.nodeId] && !after[graph]?.nodes[row.nodeId];
+                });
+                if (removed?.length) dependencies = [...(dependencies ?? []), ...removed];
+              }
               slot.result = decoded;
               slot.completed = finished;
               slot.completedId = completedId;

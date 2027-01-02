@@ -709,6 +709,32 @@ function createInProcessWorkflowPool() {
   return { pool, sentDeclarationsByLineage, serveAllOpenQuestions, dispose, displayedScenes, companions, liveCompiles, fileRequests }
 }
 
+it('restores a deleted node in one displayed pass with current hidden-field validation', async () => {
+  const harness = createInProcessWorkflowPool()
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'restore', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'root', nextOrdinal: 2, nets: {}, reroutes: {}, links: {}, nodes: {
+      n: { id: 'n', type: 'dinkster.latent.vae_decode', values: { tiles: false, tile_size: 512 } },
+    } } }, view: { graphs: {} },
+  }).document!
+  const table = usedSchemasForMap(document, schemas)
+  const show = (doc: WorkflowDocument, invalid: boolean) => harness.displayedScenes.snapshot('displayed', {
+    document: doc, schemas: table, typeDisplayNames: undefined, typeAcceptance, locale: 'en-US', seedControllerEnabled: true,
+    schemasPending: false, live: true, onlyCurrent: true, widgetMeasureKey: 'test', current: { path: [], graphId: doc.root, presentation: {} },
+  }, String(invalid), query => query.method === 'problem' ? invalid : undefined)
+  const hasTile = (invalid: boolean) => show(document, invalid).result![0]!.scene.nodes[0]!.layout.rows
+    .some(row => row.kind === 'widget' && row.inputId === 'tile_size')
+  try {
+    await show(document, true).completion
+    expect(hasTile(true)).toBe(true)
+    await show({ ...document, graphs: { g0: { ...document.graphs.g0!, nodes: {} } } }, false).completion
+    const { counts } = await countWorkUntilDone(() => show(document, false).completion)
+    expect(hasTile(false)).toBe(false)
+    expect(counts.scenes).toBe(1)
+  } finally {
+    harness.dispose()
+  }
+})
+
 it('updates video Auto fields when file facts arrive after the first picture', async () => {
   const harness = createInProcessWorkflowPool()
   const file = { digest: `blake3:${'a'.repeat(64)}`, name: 'clip.mp4', size: 42, mediaType: 'video/mp4', virtualPath: '' }
