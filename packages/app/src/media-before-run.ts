@@ -1,5 +1,5 @@
 import { assetRenditionUrl } from '@dinkster/client'
-import { allRowsOf, asNodeId, asPortId, buildGraphConnectivity, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, mirroredInput, parseTypedLiteralWire, type AssetRef, type CompanionSource, type ElaboratedEditor, type ElaboratedInterface, type Json, type OccurrenceNode, type OccurrencePlace, type OccurrenceWalker, type OutputRepresents, valueKeyOf } from '@dinkster/core'
+import { allRowsOf, asNodeId, asPortId, buildGraphConnectivity, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, mirroredInput, parseTypedLiteralWire, supportsOutputRepresentation, type AssetRef, type CompanionSource, type ElaboratedEditor, type ElaboratedInterface, type Json, type OccurrenceNode, type OccurrencePlace, type OccurrenceWalker, type OutputRepresents, valueKeyOf } from '@dinkster/core'
 
 /**
  * The picture of a file chosen upstream, before any run: a node whose output
@@ -177,6 +177,7 @@ function tracePicture(walker: OccurrenceWalker, at: MediaPlace): MediaBeforeRun 
   }
   const edits: MediaEdit[] = []
   const visited = new Set<string>()
+  let imageRendition: 'decoded-image' | 'decoded-image-rgb' | undefined
   let place: OccurrencePlace = { graphId: at.graphId, instancePath: at.instancePath }
   let current: { readonly nodeId: string } & ({ readonly inputId: string } | { readonly outputId: string }) = at
   for (;;) {
@@ -185,8 +186,8 @@ function tracePicture(walker: OccurrenceWalker, at: MediaPlace): MediaBeforeRun 
       : { node: asNodeId(current.nodeId), port: asPortId(current.outputId) } })
     if (source?.kind === 'literal') {
       const value = parseTypedLiteralWire(source.value)?.value ?? source.value
-      return isAssetRefValue(value) && (value.mediaType.startsWith('image/') || value.mediaType.startsWith('video/'))
-        ? { asset: value as unknown as AssetRef, rendition: value.mediaType.startsWith('video/') ? 'video' : 'image', edits: edits.reverse() }
+      return isAssetRefValue(value) && (value.mediaType.startsWith('image/') || (!imageRendition && value.mediaType.startsWith('video/')))
+        ? { asset: value as unknown as AssetRef, rendition: imageRendition ?? (value.mediaType.startsWith('video/') ? 'video' : 'image'), edits: edits.reverse() }
         : undefined
     }
     if (source?.kind !== 'producer') return undefined
@@ -248,6 +249,14 @@ function tracePicture(walker: OccurrenceWalker, at: MediaPlace): MediaBeforeRun 
     if (represents !== undefined && typeof represents.rendition === 'string') {
       if (represents.applies !== undefined && !Object.entries(represents.applies).every(([id, choices]) =>
         choices.includes(choice(id) ?? ''))) return undefined
+      if (supportsOutputRepresentation(represents)) {
+        // Keep cannot recover alpha discarded anywhere along the wire.
+        if (imageRendition !== 'decoded-image-rgb') imageRendition = represents.rendition
+        place = at
+        current = { nodeId: producer.id, inputId: represents.input }
+        continue
+      }
+      if (imageRendition !== undefined) return undefined
       // A file row can instead carry a wired VIDEO. Follow that editor source
       // upstream without falling back to the dormant file behind the wire.
       const file = represents.input === input ? value : literal(at, producer.id, represents.input)
@@ -255,7 +264,7 @@ function tracePicture(walker: OccurrenceWalker, at: MediaPlace): MediaBeforeRun 
       if (represents.input !== input) return undefined
     }
     if (input === undefined) return undefined
-    if (isAssetRefValue(value)) return { asset: value as unknown as AssetRef,
+    if (isAssetRefValue(value) && !imageRendition) return { asset: value as unknown as AssetRef,
       rendition: value.mediaType.startsWith('video/') ? 'video' : 'image', edits: edits.reverse() }
     place = at
     current = { nodeId: producer.id, inputId: input }
