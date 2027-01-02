@@ -98,6 +98,7 @@ export interface ProductSearchChip {
   readonly direction?: 'takes' | 'gives'
   /** The wire's paint, supplied by the caller from its type palette. */
   readonly color?: string
+  readonly slices?: readonly { color: string; startAngle: number; endAngle: number }[]
   readonly shape?: 'circle' | 'diamond'
   readonly removeLabel: string
   readonly onRemove: () => void
@@ -142,6 +143,7 @@ export function ProductSearchTypeLabel(props: {
   label: string | JSX.Element
   direction: 'takes' | 'gives'
   color?: string | undefined
+  slices?: ProductSearchChip['slices']
   shape?: 'circle' | 'diamond' | undefined
   owner?: string | undefined
   pinAtEnd?: boolean
@@ -149,8 +151,13 @@ export function ProductSearchTypeLabel(props: {
   const pinAtEnd = () => props.pinAtEnd ?? props.direction === 'gives'
   const dot = () => (
     <svg class="dinkster-search-chip-dot" data-shape={props.shape ?? 'circle'} viewBox="0 0 8 8" aria-hidden="true">
-      <Show when={props.shape === 'diamond'} fallback={<circle cx="4" cy="4" r="4" fill={props.color ?? 'currentColor'} />}>
-        <path d="M4 0 8 4 4 8 0 4Z" fill={props.color ?? 'currentColor'} />
+      <Show when={(props.slices?.length ?? 0) > 1} fallback={
+        <circle cx="4" cy="4" r="4" fill={props.slices?.[0]?.color ?? props.color ?? 'currentColor'} />
+      }>
+        <For each={props.slices}>{({ color, startAngle, endAngle }) => {
+          const point = (angle: number) => `${4 + 4 * Math.cos(angle)} ${4 + 4 * Math.sin(angle)}`
+          return <path fill={color} d={`M4 4 L${point(startAngle)} A4 4 0 0 1 ${point(endAngle)} Z`} />
+        }}</For>
       </Show>
     </svg>
   )
@@ -619,7 +626,7 @@ export function ProductSearch(props: {
             {(chip) => (
               <span class="dinkster-search-chip" role="group" aria-label={chip.name} data-tooltip-label={chip.name}>
                 <Show when={chip.direction} fallback={<span>{chip.label}</span>}>
-                  {(direction) => <ProductSearchTypeLabel label={chip.label} direction={direction()} color={chip.color} shape={chip.shape} />}
+                  {(direction) => <ProductSearchTypeLabel label={chip.label} direction={direction()} color={chip.color} slices={chip.slices} shape={chip.shape} />}
                 </Show>
                 <button
                   type="button"
