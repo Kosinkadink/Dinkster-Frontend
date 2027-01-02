@@ -140,9 +140,11 @@ layout changes retain the full scene-build path. Each increment still commits
 its own document command and history entry. Document edits do not enumerate
 cleanup file lists or wait for cleanup acknowledgments.
 
-After an accepted numeric edit, the [workflow thread](../packages/app/src/workflow-thread.ts)
-holds unsent availability, live recipe, full scope and display companion work
-for 150 ms. Another step restarts that pause. This lets the editor cancel
+After a numeric edit, a selection preview request or Delete,
+the [workflow thread](../packages/app/src/workflow-thread.ts) holds
+unsent offscreen scenes, selection previews, availability, live recipe, full
+scope and display companion work for 150 ms after the frame. A displayed
+scene requested during that pause restarts it. This lets the editor cancel
 superseded work before it competes with the next scene. Work already running
 cannot yield. The [no-worker comparison fallback](../packages/app/src/compile-previews.ts)
 uses an animation frame and a 100 ms timer. Unproven previews remain stale;
