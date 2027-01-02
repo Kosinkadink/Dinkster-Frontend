@@ -6210,7 +6210,7 @@ export class CanvasRenderer {
             if (clip !== undefined) ctx.restore()
             continue
           }
-          if (hovered && !row.collapsed) {
+          if (hovered && (!row.collapsed || row.exposedPorts)) {
             const inner = boxPaint.radius - boxPaint.stroke
             ctx.fillStyle = t.colors.boxHover
             ctx.beginPath()
@@ -6232,6 +6232,19 @@ export class CanvasRenderer {
             const text = fitText(ctx, target, (right - left) / 2)
             paintCenteredText(ctx, text, textRight, cy, t.fontSize)
             textRight -= ctx.measureText(text).width + boxPaint.dotGap
+          } else if (row.summary !== undefined && !row.subgraphMark) {
+            const dot = row.hiddenModified !== undefined ? boxPaint.dotRadius * 2 + boxPaint.dotGap : 0
+            const room = textRight - arrowX - boxPaint.arrow.halfWidth - boxPaint.labelGap - ctx.measureText(row.label).width - boxPaint.dotGap - dot
+            if (room > 0 && row.summary) {
+              ctx.save()
+              ctx.font = `${boxPaint.countFontSize}px ${t.fontFamily}`
+              ctx.fillStyle = t.colors.boxCount
+              ctx.textAlign = 'right'
+              const hint = fitText(ctx, row.summary.replace(/[\r\n]+/g, ' '), room)
+              paintCenteredText(ctx, hint, textRight, cy, boxPaint.countFontSize)
+              textRight -= ctx.measureText(hint).width + boxPaint.dotGap
+              ctx.restore()
+            }
           } else if (row.collapsed || row.box === 'group') {
             ctx.font = `${boxPaint.countFontSize}px ${t.fontFamily}`
             ctx.fillStyle = t.colors.boxCount
@@ -6288,7 +6301,13 @@ export class CanvasRenderer {
           const rows = row.lookup === undefined ? 1 : noteLookupRows(row.lookup, row.unknown)
           const unit = row.height / rows
           const showText = !(row.unknown && row.lookup?.tone === 'warning')
+          if (row.prominent) {
+            ctx.save()
+            ctx.font = `bold ${t.fontSize}px ${t.fontFamily}`
+            ctx.fillStyle = t.colors.title
+          }
           if (showText) ctx.fillText(fitText(ctx, row.text.replace(/[\r\n]+/g, ' '), Math.max(0, room)), textX, rowY + unit / 2)
+          if (row.prominent) ctx.restore()
           if (row.lookup !== undefined) {
             const retry = noteLookupRetryRect(row, l.width)
             const statusRoom = room - (retry === undefined ? 0 : retry.width + canvasPaintTokens.node.lookupNote.textGap)
@@ -6389,6 +6408,16 @@ export class CanvasRenderer {
               : node.x + l.width - row.crossInset - boxPaint.cross.size - boxPaint.cross.fieldGap
             const labelWidth = mark?.kind === 'widget'
               ? right - node.x - mark.inset - mark.width! - t.padX : t.nodeMinWidth
+            if (row.output.result) {
+              const left = node.x + t.rowGeometry.portLabelInset + (row.nameInset ?? 0)
+              const room = right - left - measureWidth(ctx, row.output.label) - canvasPaintTokens.node.pairedPortGap
+              ctx.save()
+              ctx.font = `bold ${t.fontSize}px ${t.fontFamily}`
+              ctx.textAlign = 'left'
+              ctx.fillStyle = t.colors.title
+              ctx.fillText(fitText(ctx, row.output.result, Math.max(0, room)), left, rowY + row.height / 2)
+              ctx.restore()
+            }
             paintPinLabel(ctx, t, panel === undefined ? row.output.label : fitText(ctx, row.output.label, labelWidth), right, rowY + row.height / 2, 'right')
             ctx.globalAlpha = rowAlpha
           }

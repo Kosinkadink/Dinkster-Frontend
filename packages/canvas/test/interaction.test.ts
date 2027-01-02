@@ -3364,7 +3364,7 @@ describe('link drops on a field row', () => {
       })) }],
     }
     const layout = layoutNode(schema, node.node, defaultTokens, (text) => text.length * 6, measureNumbers(), {
-      connectedPorts: new Set(['out:seed']),
+      connectedPorts: new Set(['tap:seed']),
     })
     const harness = interactionHarness({ ...scene, nodes: [scene.nodes[0]!, { ...node, layout }] })
     const row = layout.rows[0] as Extract<LayoutRow, { kind: 'widget' }>

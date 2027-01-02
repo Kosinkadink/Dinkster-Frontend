@@ -222,6 +222,7 @@ export function CropSpace(props: MediaSpaceProps) {
 
 export function TrimSpace(props: MediaSpaceProps & {
   thumbnailCache?: CanvasThumbnailCache
+  summarized?: boolean
   videoEdits?: boolean
   singleRange?: boolean
   settleUnit?: () => Promise<unknown>
@@ -391,7 +392,7 @@ export function TrimSpace(props: MediaSpaceProps & {
       <Show when={trimming() && (offset() ?? 0) < 0 && start() !== undefined}>
         <CanvasMediaSummary incoming={message('inNodeTrim.relative', { offset: format(-(draftValues()?.[startPart()] ?? offset()!)), position: format(from()) })} kept="" />
       </Show>
-      <Show when={trimming()}><CanvasMediaSummary incoming={total() === undefined || frames() && props.source?.inspection?.frameCountKind !== 'exact'
+      <Show when={trimming() && !props.summarized}><CanvasMediaSummary incoming={total() === undefined || frames() && props.source?.inspection?.frameCountKind !== 'exact'
         ? '' : message('inNodeTrim.incoming', { value: format(total()!) })} kept={note().kept} compact={note().compact} /></Show>
       {crop()?.summary()}
     </Show></CanvasEditorControls>

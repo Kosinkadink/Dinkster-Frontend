@@ -7769,8 +7769,11 @@ export function CanvasHost(props: {
                     ...placement.imports,
                     addInvocation, ...connect,
                     ...(foldedEditor ? [{ command: "view.setEditorUnfolded",
-                      params: { graphId, nodeId: expectedId, valueKey: foldedEditor, unfolded: false },
-                    }] : []),
+                      params: { graphId, nodeId: expectedId, valueKey: foldedEditor.id, unfolded: false },
+                    }, ...foldedEditor.open.map(sectionId => ({
+                      command: "view.setSectionCollapsed",
+                      params: { graphId, nodeId: expectedId, sectionId, collapsed: false },
+                    }))] : []),
                   ],
                 } as unknown as Json,
               };
@@ -16724,6 +16727,9 @@ export function CanvasHost(props: {
                                 fallback={
                                   <TrimSpace
                                     source={pictureSource()}
+                                    summarized={!!item() && paintedNodeFor(item()!.nodeId)?.layout.rows.some(
+                                      row => row.kind === "section" && row.sectionId === "trim" && !!row.summary,
+                                    ) === true}
                                     videoEdits={item()?.field.spec.options?.["videoEdits"] === true}
                                     singleRange={item()?.field.spec.options?.["singleRange"] === true}
                                     settleUnit={() => props.app.settleWorkflow(valueTarget()!.tab)}

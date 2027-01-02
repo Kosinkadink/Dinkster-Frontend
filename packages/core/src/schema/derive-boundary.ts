@@ -39,7 +39,7 @@ import { subgraphDefIdOf } from '../invariants.js'
 import { rerouteBoundaryInput, rerouteInputTargets, rerouteOutputSource } from '../reroute.js'
 import { typesCompatible, typesDirectlyCompatible } from './type-relations.js'
 import { buildGraphConnectivity, describedEntries, elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY, type Connectivity } from './elaborate.js'
-import { applyUse, choiceScopeRows, framesNamesOf, isRowId, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf, scopeNamesOf } from './body.js'
+import { applyUse, choiceScopeRows, framesNamesOf, hiddenChoiceSelectors, isRowId, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf, scopeNamesOf } from './body.js'
 import { Formula, FormulaRefused, type FormulaScope } from '../mirror/formula.js'
 import { allRowsOf, canonicalTypeIdOf, inputsOf, isNumberWidget, scopeRowsOf, typeExprFromTypeId, typeChoiceDomain } from './model.js'
 import { solveGraphTypes } from './solve.js'
@@ -1237,6 +1237,9 @@ function deriveBoundarySchemaFromNothing(
       if (otherRow.kind === 'group') groupTargets.push({ row: otherRow, node: target.node, path: other.port as string })
     }
     let derived: BodyRow = withStoredDefaults(freshenRow(row, binds.node, typeBindingsFor(node, route)), prefix, node)
+    if (derived.kind === 'choice' && hiddenChoiceSelectors(scopeRowsOf(resolveNode(node)!.body)).has(path)) {
+      derived = { ...derived, selectorHidden: true }
+    }
     if (derived.kind === 'group' && row.kind === 'group') {
       const occupied = groupTargets.map((target) => ({
         row: target.row,

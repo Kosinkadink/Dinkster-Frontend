@@ -996,6 +996,7 @@ type Action =
       readonly choices: readonly { readonly construct: string; readonly selected: string | undefined }[]
     }
   | { readonly kind: 'value'; readonly path: string; readonly value: Json | undefined }
+  | { readonly kind: 'choice'; readonly path: string; readonly option: string }
   | { readonly kind: 'mode'; readonly path: string; readonly mode: ControllerMode }
   | {
       readonly kind: 'materialize'
@@ -1035,6 +1036,12 @@ function invocationsOf(action: Action, doc: WorkflowDocument, target: StepPlace,
     case 'listCount':
     case 'read':
       return []
+    case 'choice': {
+      const into = constructOwnerOf(doc, target, action.path, host)
+      return [{ command: 'dynamic.selectOption', params: {
+        graphId: into.graphId, nodeId: into.nodeId, construct: into.valueKey, option: action.option,
+      } }]
+    }
     case 'value':
       return [action.value === undefined
         ? { command: 'node.setValues', params: { graphId, nodeId, values: {}, unset: [path] } }
@@ -1474,11 +1481,32 @@ class Press {
         }
         return
       }
-      case 'set':
+      case 'set': {
         if (this.options.onEdit === true && this.context.scope.inputs?.has(step.field) &&
           inputAt(this.view, this.pathOf(step.field)) === undefined) return
-        this.stage(this.write(step.field, await this.value(step.value)))
+        const value = await this.value(step.value)
+        const { path, field } = this.fieldOf(step.field)
+        if (!this.options.onEdit && field.origin.kind === 'selector' && field.spec.hidden && typeof value === 'string') {
+          for (const item of this.view.elaborated.items) {
+            if (item.kind !== 'editor') continue
+            const { hiddenChoices, restoreChoiceOptions } = item.widget.options
+            if (!Array.isArray(hiddenChoices) || !hiddenChoices.includes(path)) continue
+            // Restore a compatible branch only on explicit press, never on open or fold.
+            const variants = (restoreChoiceOptions as JsonObject | undefined)?.[path]
+            if (!variants || typeof variants !== 'object' || Array.isArray(variants)) continue
+            const saved = Object.entries(variants).find(([, keys]) => Array.isArray(keys) && keys.some(key =>
+              typeof key === 'string' && (Object.hasOwn(this.view.node.values, key) || this.view.connectivity.isInputConnected(key) ||
+                this.view.connectivity.isWidgetTapConnected?.(key))))
+            const option = saved?.[0] ?? value
+            fieldValue(field, option, path)
+            this.retainRead(path)
+            this.stage([{ kind: 'choice', path, option }])
+            return
+          }
+        }
+        this.stage(this.write(step.field, value))
         return
+      }
       case 'toggle': {
         const { path } = this.fieldOf(step.field)
         if (this.wired(path)) return this.skip(path)
@@ -1896,6 +1924,8 @@ class Press {
           this.skip(action.path)
           continue
         }
+        written.add(action.path)
+      } else if (action.kind === 'choice') {
         written.add(action.path)
       } else if (action.kind === 'materialize') {
         if (action.adds !== undefined && view.node.dynamic?.[action.adds.group]?.members?.includes(action.adds.member) === true) {

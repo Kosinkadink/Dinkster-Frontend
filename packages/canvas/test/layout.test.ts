@@ -132,7 +132,7 @@ describe('pairing', () => {
         { kind: 'row', rows: [widget('first'), middle, widget('last')] },
         widget('after'), output('first'),
       ]), nodeData, defaultTokens, measure, widgetMeasure, {
-        connectedPorts: new Set(['in:first', 'in:last', 'out:middle']),
+        connectedPorts: new Set(['in:first', 'in:last', 'tap:middle']),
       })
       const height = doLayout([middle]).rows[0]!.height
       const [first, second, last, after] = layout.rows
@@ -221,7 +221,7 @@ describe('pairing', () => {
     ]
     const lay = (opts: Parameters<typeof layoutNode>[5] = {}) =>
       layoutNode(schemaOf(line), nodeData, defaultTokens, measure, widgetMeasure, opts)
-    const wired = { connectedPorts: new Set(['in:on', 'in:strength', 'out:name']) }
+    const wired = { connectedPorts: new Set(['in:on', 'in:strength', 'tap:name']) }
 
     it('starts folded: one row, and a pin only for each wired field, gathered at the middle of each end', () => {
       const l = lay(wired)
@@ -1617,7 +1617,7 @@ describe('sections', () => {
   it('keeps connected Advanced sockets as collapsed disclosure proxies', () => {
     const schema = schemaOf([section('advanced', [input('socket'), widget('value')], { displayName: 'Advanced', collapsedByDefault: true })])
     const l = layoutNode(schema, nodeData, defaultTokens, measure, widgetMeasure, {
-      connectedPorts: new Set(['in:socket', 'in:value', 'out:value']),
+      connectedPorts: new Set(['in:socket', 'in:value', 'tap:value']),
     })
     expect(l.rows).toMatchObject([{ kind: 'section', collapsed: true }])
     const center = (l.rows[0] as { top: number }).top + (defaultTokens.rowHeight - defaultTokens.rowGeometry.fieldInsetY * 2) / 2
@@ -1667,6 +1667,53 @@ describe('sections', () => {
     expect(collapsed.boxes).toMatchObject([{ id: 'advanced', closed: true }])
   })
 
+  it('keeps chosen required sockets and connected outputs in the opted-in section', () => {
+    const schema = schemaOf([
+      { kind: 'editor', id: 'controls', widget: { widgetType: 'TEST', options: {
+        sectionPresentation: { more: { connectedPorts: true, summaryNote: 'hint' } }, prominentNote: 'result',
+      } } },
+      section('more', [{ kind: 'note', id: 'hint', text: 'Encoded' }, { kind: 'choice', id: 'format', required: true, shared: [],
+        options: [{ key: 'encoded', rows: [input('codec'), output('data'), output('unused')] }],
+      }], { collapsedByDefault: true }),
+      { kind: 'note', id: 'result', text: 'Ready' },
+    ])
+    const l = layoutNode(schema, nodeData, defaultTokens, measure, widgetMeasure, {
+      connectedPorts: new Set(['out:format.data', 'tap:format.unused']),
+    })
+    expect(l.rows).toMatchObject([
+      { kind: 'widget' },
+      { kind: 'section', collapsed: true, summary: 'Encoded' },
+      { input: { portId: 'format.codec' } },
+      { output: { portId: 'format.data' } },
+      { kind: 'note', text: 'Ready', prominent: true },
+    ])
+    expect(l.boxes).toMatchObject([{ id: 'more', first: 1, last: 3 }])
+  })
+
+  it('keeps the named output beside its result or immediately below it before expanded outputs', () => {
+    const schema = schemaOf([
+      { kind: 'editor', id: 'controls', widget: { widgetType: 'TEST', options: { prominentNote: 'result', prominentOutput: 'video' } } },
+      { kind: 'note', id: 'result', text: '320 x 192 / ~17 frames / 2.25 fps' },
+      section('more', [output('images')]), output('video'),
+    ])
+    const rows = (nodeMaxAutoWidth: number) => layoutNode(schema, nodeData, { ...defaultTokens, nodeMaxAutoWidth }, measure, widgetMeasure, { size: { width: 160, height: 100 } }).rows.slice(1)
+    expect(rows(320)).toMatchObject([{ output: { portId: 'video', result: '320 x 192 / ~17 frames / 2.25 fps' } }, { kind: 'section' }, { output: { portId: 'images' } }])
+    expect(rows(160)).toMatchObject([{ kind: 'note', prominent: true }, { output: { portId: 'video' } }, { kind: 'section' }, { output: { portId: 'images' } }])
+  })
+
+  it('hides a compatibility selector and its outline without flattening stored paths or exposing dormant fields', () => {
+    const schema = schemaOf([
+      { kind: 'editor', id: 'controls', widget: { widgetType: 'TEST', options: { hiddenChoices: ['mode'] } } },
+      { kind: 'choice', id: 'mode', required: true, shared: [], options: [
+        { key: 'off', rows: [] }, { key: 'old', rows: [section('selection', [widget('range')])] },
+      ] },
+    ])
+    const layout = (selected: string) => layoutNode(schema, { ...nodeData, values: { 'mode.range': 3 }, dynamic: { mode: { selected } } }, defaultTokens, measure, widgetMeasure)
+    expect(layout('off').rows).toHaveLength(1)
+    expect(layout('old').boxes).toMatchObject([{ id: 'mode.selection' }])
+    expect(layout('old').rows).toMatchObject([{ kind: 'widget' }, { kind: 'section' }, { inputId: 'mode.range' }])
+  })
+
   it('keeps Advanced bounds aligned when a primary text row is resized', () => {
     const schema = schemaOf([
       widget('prompt', { widget: { widgetType: 'STRING', options: { multiline: true } } }),
@@ -1711,7 +1758,7 @@ describe('sections', () => {
     ], { collapsedByDefault: true })])
     for (const wired of [false, true]) {
       const closed = layoutNode(schema, nodeData, defaultTokens, measure, widgetMeasure, {
-        connectedPorts: new Set(wired ? ['in:optional', 'in:field', 'out:field', 'out:result'] : []),
+        connectedPorts: new Set(wired ? ['in:optional', 'in:field', 'tap:field', 'out:result'] : []),
       })
       expect(closed.pins.map((pin) => `${pin.direction}:${pin.portId}`).sort()).toEqual(wired
         ? ['in:field', 'in:optional', 'in:required', 'out:field', 'out:result']
@@ -1886,7 +1933,7 @@ describe('secret rows', () => {
     for (const closed of [false, true]) {
       const layout = layoutNode(schema, nodeData, defaultTokens, measure, widgetMeasure, {
         sectionOverrides: { credentials: closed },
-        connectedPorts: new Set(['out:key', 'out:caption']),
+        connectedPorts: new Set(['tap:key', 'tap:caption']),
       })
       expect(layout.pins.filter((pin) => pin.portId === 'key')).toEqual([])
       expect(layout.pins.filter((pin) => pin.portId === 'caption')).toMatchObject([{ direction: 'out', widgetTap: true }])

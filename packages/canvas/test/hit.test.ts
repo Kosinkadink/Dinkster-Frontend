@@ -69,7 +69,7 @@ describe('hitTest', () => {
         type: { kind: 'concrete', name: 'INT' }, optional: false, widget: { widgetType: 'INT', options: {} } })) }],
     }
     const layout = layoutNode(schema, { ...n0.node, values: {} }, defaultTokens, measure, widgetMeasure,
-      { connectedPorts: new Set(['in:first', 'in:last', 'out:first', 'out:last']) })
+      { connectedPorts: new Set(['in:first', 'in:last', 'tap:first', 'tap:last']) })
     const node = { ...n0, layout }
     const folded = { ...scene, nodes: [node] }
     const pins = layout.pins.filter((pin) => pin.direction === 'in' && !pin.lineHidden)
