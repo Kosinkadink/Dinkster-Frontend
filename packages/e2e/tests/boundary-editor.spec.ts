@@ -605,6 +605,8 @@ test('an entered outer counter replaces an inner counter through an open frame w
   })
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .some((node) => node.source?.nodeId === 'int'))).toBe(true)
+  // The wide Boundary panel from setup persists across reload and covers the inner frame.
+  await page.getByTestId('rail-resize').press('Home')
   await identityViewport(page)
   const before = await activeDoc(page)
   const points = await page.evaluate(() => {
@@ -617,6 +619,8 @@ test('an entered outer counter replaces an inner counter through an open frame w
     return { from: { x: rect.left + inputs.x + inputs.layout.width, y: rect.top + inputs.y + counter.y },
       to: { x: rect.left + int.x, y: rect.top + int.y + value.y } }
   })
+  await expect.poll(() => page.getByTestId('graph-canvas').evaluate((canvas, pins) =>
+    pins.every(({ x, y }) => document.elementFromPoint(x, y) === canvas), [points.from, points.to])).toBe(true)
   await page.mouse.move(points.from.x, points.from.y)
   await page.mouse.down()
   await page.mouse.move(points.to.x, points.to.y, { steps: 20 })
