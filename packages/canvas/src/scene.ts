@@ -1396,17 +1396,8 @@ export function buildSceneKept(input: BuildSceneInput, prior: SceneKeep | undefi
   return { scene, keep }
 }
 
-/**
- * Measure rendered bounds only for the subset of items `only` requests when
- * their geometry does not depend on full-graph frame projection. Test builds
- * also measure via a full picture build and fail on any difference.
- */
-export function measureGroupItemGeometry(
-  input: BuildSceneInput,
-  only: GroupGeometryRequest,
-  build: (input: BuildSceneInput) => Scene = buildScene,
-  compare = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__,
-): readonly GroupItemGeometry[] {
+// Undefined requests a full picture when geometry depends on frame projection or other scene-wide inputs.
+function measureNodeLayouts(input: BuildSceneInput, only: GroupGeometryRequest) {
   const onlyNodes = only.nodes
   const nodeCount = onlyNodes?.size ?? 0
   const rerouteCount = only.reroutes?.size ?? 0
@@ -1420,7 +1411,7 @@ export function measureGroupItemGeometry(
       input.occurrence !== undefined ||
       input.fileFacts !== undefined || input.listCountEstimateOf !== undefined ||
       input.listCountChoices !== undefined || input.listCountFallback !== undefined) {
-    return groupItemGeometry(build(input))
+    return undefined
   }
   let needsFallbackPos = false
   let hasSubgraphNode = false
@@ -1431,7 +1422,7 @@ export function measureGroupItemGeometry(
     if ((nv?.frame?.open === true && nv.collapsed !== true) ||
         node.region !== undefined || node.virtual === true ||
         (node.dynamic?.slotTypes !== undefined && Object.keys(node.dynamic.slotTypes).length > 0)) {
-      return groupItemGeometry(build(input))
+      return undefined
     }
     if (nv?.position === undefined) needsFallbackPos = true
     if (subgraphDefIdOf(node.type) !== undefined) hasSubgraphNode = true
@@ -1517,7 +1508,7 @@ export function measureGroupItemGeometry(
   }
 
   const subgraphCounts = hasSubgraphNode ? subgraphOccurrenceCounts(input.document) : undefined
-  const items: GroupItemGeometry[] = []
+  const items: { id: string; x: number; y: number; layout: NodeLayout }[] = []
 
   for (const id of onlyNodes!) {
     if (!Object.hasOwn(def.nodes, id)) continue
@@ -1612,16 +1603,33 @@ export function measureGroupItemGeometry(
           input.document.environment?.nodes[node.type]?.inputLabels,
         )
 
-    items.push({
-      kind: 'nodes',
-      id: node.id,
-      x: pos.x,
-      y: pos.y,
-      width: baseLayout.width,
-      height: baseLayout.height,
-    })
+    items.push({ id: node.id, x: pos.x, y: pos.y, layout: baseLayout })
   }
+  return items
+}
 
+export function measureNodeMinHeight(input: BuildSceneInput, id: string, build: (input: BuildSceneInput) => Scene): number | undefined {
+  const full = () => build(input).nodes.find((node) => node.id === id)?.layout.minHeight
+  const measured = measureNodeLayouts(input, { nodes: new Set([id]) })
+  if (measured === undefined) return full()
+  const height = measured[0]?.layout.minHeight
+  if (typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__ && height !== uncounted(full))
+    throw new Error(`Measured minimum height differs for '${id}' in graph '${input.graphId}'`)
+  return height
+}
+
+export function measureGroupItemGeometry(
+  input: BuildSceneInput,
+  only: GroupGeometryRequest,
+  build: (input: BuildSceneInput) => Scene = buildScene,
+  compare = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__,
+): readonly GroupItemGeometry[] {
+  const measured = measureNodeLayouts(input, only)
+  if (measured === undefined) return groupItemGeometry(build(input))
+  if (!measured.length) return []
+  const items: GroupItemGeometry[] = measured.map(({ id, x, y, layout }) => ({
+    kind: 'nodes', id, x, y, width: layout.width, height: layout.height,
+  }))
   if (compare) {
     const full = uncounted(() => groupItemGeometry(build(input)))
     const fullNodes = new Map<string, GroupItemGeometry>()
