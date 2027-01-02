@@ -3601,9 +3601,10 @@ export class CanvasRenderer {
     this.animateRunningNodes = animateNodes && !this.reducedMotion
     const tileGraph = !this.regionPaint && typeof OffscreenCanvas !== 'undefined' &&
       !animateCarry && !animateNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size
-    // A short fold would rebuild tiles along every attached wire twice: once
-    // to lift the node out and once to put it back. Keep the drag path intact.
-    const retainGraph = tileGraph && !dynamicFrameActive && (!this.folds.size || this.overlay.dragOffsets !== undefined) &&
+    // Avoid rebuilding tiles twice along attached wires. Isolated folds can reuse neighboring tiles.
+    const wiredFold = this.folds.size > 0 && !this.overlay.dragOffsets && this.scene.links.some(link =>
+      this.folds.has(sceneEndId(link.from)) || this.folds.has(sceneEndId(link.to)))
+    const retainGraph = tileGraph && !dynamicFrameActive && !wiredFold &&
       typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function'
     // The core grid is one pattern fill and can compose behind graph pixels.
     // Pack layers retain their source-over draw order on the direct path.
