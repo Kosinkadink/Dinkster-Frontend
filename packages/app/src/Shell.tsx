@@ -499,7 +499,16 @@ export function Shell(props: {
     installation: ProjectInstallation,
     run: number,
   ): Promise<void> => {
-    if (sameInstallation(openInstallation, installation)) return;
+    if (sameInstallation(openInstallation, installation)) {
+      // Home keeps its selection after Stop; only a live engine can be reused.
+      const status = await recovery.read(readHomeStatus);
+      if (run !== attempt) return;
+      recovery.observeStatus(status);
+      if (
+        (status?.state === "ready" || status?.state === "starting") &&
+        sameInstallation(status.open, installation)
+      ) return;
+    }
     loadedInstallation = undefined;
     const answer = await recovery.read(async () =>
       run === attempt
@@ -804,6 +813,13 @@ export function Shell(props: {
       sameInstallation(editorInstallation, openInstallation) &&
       sameInstallation(editorInstallation, installation)
     ) {
+      try {
+        await openInstallationEngine(installation, run);
+      } catch (error) {
+        if (run === attempt)
+          setOpening(failedOpening({ projectId, line: message("shell.opening.here") }, installation, error));
+        return;
+      }
       await captureRunTarget(installation);
       if (run !== attempt) return;
       setOpening(undefined);
