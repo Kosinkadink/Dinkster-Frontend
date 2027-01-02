@@ -67,8 +67,19 @@ export class WorkflowThread {
   private readonly timers = new Map<number, ReturnType<typeof setTimeout>>()
   private deferredFrame: number | undefined
   private deferredTimer: ReturnType<typeof setTimeout> | undefined
+  private numberEditTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(private readonly spawn: () => Worker) {}
+
+  // A running comparison cannot yield to the next displayed scene. Leave
+  // these requests cancellable between steps, without delaying an actual run.
+  pauseComparisonsForNumberEdit(): void {
+    clearTimeout(this.numberEditTimer)
+    this.numberEditTimer = setTimeout(() => {
+      this.numberEditTimer = undefined
+      this.scheduleDeferredFlush()
+    }, 150)
+  }
 
   onReset(listener: () => void): () => void {
     this.resetListeners.add(listener)
@@ -316,6 +327,8 @@ export class WorkflowThread {
       .sort(([idA, a], [idB, b]) => (a.priority - b.priority) || (idA - idB))
     for (const [id, task] of unsent) {
       if (this.hasDisplayedTaskInFlight()) return
+      if (this.numberEditTimer !== undefined && (task.kind === 'scopeClosure' || task.kind === 'liveRecipe' ||
+        task.kind === 'availabilityStands' || task.kind === 'displayCompanion')) continue
       this.dispatchTask(id, task)
     }
   }
@@ -459,6 +472,7 @@ export class WorkflowThread {
   dispose(): void {
     this.disposed = true
     this.clearDeferredFlush()
+    clearTimeout(this.numberEditTimer)
     for (const frame of this.frames.values()) cancelAnimationFrame(frame)
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.frames.clear()

@@ -7,7 +7,7 @@ import { DinksterNormalizer, asPromptId } from '@dinkster/core'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays as deriveOverlays, drawnUpstreamRegions, lastRunAutomaticDiagnostics, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
 import { lastRunListCounts } from '../src/companion-display.js'
-import { WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_READERS, WorkflowThreadPool } from '../src/workflow-thread.js'
+import { WORKFLOW_PRIORITY_COMPILES, WORKFLOW_PRIORITY_DISPLAYED_SCENE, WORKFLOW_PRIORITY_READERS, WorkflowThreadPool } from '../src/workflow-thread.js'
 import { WorkflowThreadServer, type WorkflowThreadInboundMessage } from '../src/workflow-thread-server.js'
 import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
 import { displayCompanionSources, pendingCompanions, type DisplayCompanionInput } from '../src/display-companion-sources.js'
@@ -3043,6 +3043,35 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
       ;(globalThis as { Worker?: unknown }).Worker = previousWorker
       ;(globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = previousRaf
       ;(globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame = previousCancelRaf
+    }
+  })
+
+  it('keeps comparisons cancellable between numeric steps without holding a queued run', () => {
+    vi.useFakeTimers()
+    const sent: number[] = []
+    const pool = new WorkflowThreadPool(() => ({
+      postMessage({ id }: { id: number }) { sent.push(id) },
+      terminate() {},
+    }) as unknown as Worker)
+    try {
+      const document = boundarySample(1)
+      const thread = pool.threadFor(document.lineage)
+      const input = { document, schemas: new Map<string, NodeSchema>() }
+      const callbacks = { onResult() {}, onError() {} }
+      thread.pauseComparisonsForNumberEdit()
+      const obsolete = thread.submit('preview', 'scopeClosure', WORKFLOW_PRIORITY_READERS, input, undefined, callbacks)
+      vi.advanceTimersByTime(100)
+      thread.pauseComparisonsForNumberEdit()
+      thread.cancel(obsolete)
+      const latest = thread.submit('preview', 'scopeClosure', WORKFLOW_PRIORITY_READERS, input, undefined, callbacks)
+      const run = thread.submit('run', 'queueCompile', WORKFLOW_PRIORITY_COMPILES, input, undefined, callbacks)
+      vi.advanceTimersByTime(100)
+      expect(sent).toEqual([run])
+      vi.runAllTimers()
+      expect(sent).toEqual([run, latest])
+    } finally {
+      pool.dispose()
+      vi.useRealTimers()
     }
   })
 
