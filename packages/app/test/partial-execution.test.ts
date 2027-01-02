@@ -158,6 +158,9 @@ describe('directed partial-execution scopes', () => {
     const scopes = app.compilePreviews.selectionExecutionScopes(basic, ['n0'])!
     expect(scopes.analysis.first).toEqual(['n0'])
     expect(scopes.analysis.last).toEqual(['n0'])
+    expect(scopes.upToHighlight?.nodes).toEqual(new Set(['n0']))
+    expect(scopes.fromOnwardsHighlight?.nodes).toEqual(new Set(['n0', 'n1']))
+    expect(scopes.betweenHighlight).toBeUndefined()
     expect(scopes.upTo).toEqual({
       kind: 'partial',
       targets: [{ instancePath: [], node: asNodeId('n0') }],
@@ -197,6 +200,7 @@ describe('directed partial-execution scopes', () => {
   it('maps between to direct in-selection sinks for a contiguous range', () => {
     const scopes = app.compilePreviews.selectionExecutionScopes(basic, ['n0', 'n1'])!
     expect(scopes.analysis.sinks).toEqual(['n1'])
+    expect(scopes.betweenHighlight?.nodes).toEqual(new Set(['n0', 'n1']))
     expect(scopes.betweenReason).toBeUndefined()
     expect(scopes.between).toEqual({
       kind: 'partial',

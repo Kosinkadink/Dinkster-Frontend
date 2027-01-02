@@ -492,7 +492,10 @@ interface DinksterTestBridge {
       tab: DinksterBridgeTab,
     ): readonly import("@dinkster/client").ExecutionState[];
     closeTab(id: string): void;
-    adjustments: { adjustmentNotices: { get(): ReadonlyMap<string, unknown> } };
+    adjustments: {
+      adjustmentNotices: { get(): ReadonlyMap<string, unknown> };
+      undoAdjustments(id: string): boolean;
+    };
     dispatchTo(
       tab: DinksterBridgeTab,
       invocation: { command: string; params: unknown },
@@ -1131,6 +1134,7 @@ interface DinksterTestBridge {
       groupIds?: Iterable<string>,
     ): void;
   };
+  countWorkUntilDone: typeof import("@dinkster/core").countWorkUntilDone;
   syntheticWorkflow(options: {
     chains: number;
     chainLength: number;
