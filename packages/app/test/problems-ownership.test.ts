@@ -26,6 +26,13 @@ const nodesPayload: DinksterNodesPayload = {
         { kind: 'output', id: 'sum', type: INT },
       ],
     },
+    FileInputs: {
+      displayName: 'Files', category: 'test',
+      body: [
+        { kind: 'input', id: 'a', type: { kind: 'concrete', types: ['ASSET'] }, widget: { type: 'ASSET', accept: ['image/*'] } },
+        { kind: 'input', id: 'b', type: { kind: 'list', element: { kind: 'concrete', types: ['ASSET'] } } },
+      ],
+    },
   },
 }
 
@@ -664,7 +671,7 @@ describe('workflow asset presence', () => {
   const document = {
     ...CHAIN_DOC,
     graphs: { g0: { ...CHAIN_DOC.graphs.g0, nodes: {
-      n0: { ...CHAIN_DOC.graphs.g0.nodes.n0, values: { a: first, b: [other, first] } },
+      n0: { ...CHAIN_DOC.graphs.g0.nodes.n0, type: 'FileInputs', values: { a: first, b: [other, first] } },
     }, links: {} } },
   }
 
@@ -939,7 +946,7 @@ describe('workflow asset presence', () => {
         left: { id: 'left', type: '#child', values: {} }, right: { id: 'right', type: '#child', values: {} },
       }, links: {} },
       child: { ...CHAIN_DOC.graphs.g0, id: 'child', nodes: {
-        reader: { id: 'reader', type: 'std.math.add_ints', values: { a: first } },
+        reader: { id: 'reader', type: 'FileInputs', values: { a: first } },
       }, links: {} },
     }, view: { graphs: {} } }, 'Nested missing asset'))).toEqual([])
     const tab = app.activeTab()!
