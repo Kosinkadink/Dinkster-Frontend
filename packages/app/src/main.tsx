@@ -1,6 +1,6 @@
 import { render } from 'solid-js/web'
 import { createEffect, createRoot, createSignal, onCleanup } from 'solid-js'
-import { syntheticWorkflow, t } from '@dinkster/core'
+import { countWorkUntilDone, syntheticWorkflow, t } from '@dinkster/core'
 import { fetchMediaBlob } from '@dinkster/client'
 import { ProductRetryButton, ProductWaitClock, setCanvasMediaBlobLoader } from '@dinkster/ui'
 import { App } from './App.js'
@@ -86,6 +86,7 @@ declare global {
     __dinksterTest?: {
       app: AppState
       semanticDerivations: number
+      countWorkUntilDone: typeof countWorkUntilDone
       syntheticWorkflow: typeof syntheticWorkflow
     } & Partial<CanvasTestHandles>
   }
@@ -226,7 +227,7 @@ async function startEditor(
   // Browser tests reach the app as soon as it exists; they wait for
   // readiness through it, not for the kept node tables below.
   if (import.meta.env.MODE === 'test') {
-    window.__dinksterTest = { app, semanticDerivations: 0, syntheticWorkflow }
+    window.__dinksterTest = { app, semanticDerivations: 0, syntheticWorkflow, countWorkUntilDone }
     app.pages.register((await import('../test/fixtures/note-document.js')).testNotes)
   }
   const [projectOpening, setProjectOpening] = createSignal(options.restoreProject === true)
