@@ -1305,17 +1305,21 @@ const retainInterface = (
     skipObjects,
   )
 
-function sameInterfaceInput(a: unknown, b: unknown): boolean {
+function sameInterfaceInput(a: unknown, b: unknown, pairs?: Map<object, object>): boolean {
   if (Object.is(a, b)) return true
   if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
+  // Nested declarations share branches. Revisit a branch only if its counterpart
+  // differs. A mismatch ends this entire comparison and discards the map.
+  if (pairs?.get(a) === b) return true
+  pairs?.set(a, b)
   if (a instanceof DeferredValues || b instanceof DeferredValues || a instanceof LazyValues || b instanceof LazyValues) {
     if (!(a instanceof DeferredValues || a instanceof LazyValues) || !(b instanceof DeferredValues || b instanceof LazyValues)) return false
     if (!sameInterfaceInput(a instanceof LazyValues ? a.deferredNames() : a.names,
-      b instanceof LazyValues ? b.deferredNames() : b.names)) return false
+      b instanceof LazyValues ? b.deferredNames() : b.names, pairs)) return false
   }
   if (a instanceof Map || b instanceof Map) {
     if (!(a instanceof Map && b instanceof Map) || a.size !== b.size) return false
-    for (const [key, value] of a) if (!b.has(key) || !sameInterfaceInput(value, b.get(key))) return false
+    for (const [key, value] of a) if (!b.has(key) || !sameInterfaceInput(value, b.get(key), pairs)) return false
     return true
   }
   if (a instanceof Set || b instanceof Set) {
@@ -1325,12 +1329,12 @@ function sameInterfaceInput(a: unknown, b: unknown): boolean {
   }
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!(Array.isArray(a) && Array.isArray(b)) || a.length !== b.length) return false
-    for (let index = 0; index < a.length; index++) if (!sameInterfaceInput(a[index], b[index])) return false
+    for (let index = 0; index < a.length; index++) if (!sameInterfaceInput(a[index], b[index], pairs)) return false
     return true
   }
   const keys = Object.keys(a)
   return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) &&
-    sameInterfaceInput((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
+    sameInterfaceInput((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key], pairs))
 }
 
 let interfaceMemory: ElaborationMemory | undefined
@@ -1586,7 +1590,7 @@ export class ElaborationMemory {
       state.equalSubgraphSchemas.set(schema, schema)
       return schema
     }
-    const match = bucket.find((candidate) => candidate === schema || sameInterfaceInput(candidate, schema))
+    const match = bucket.find((candidate) => candidate === schema || sameInterfaceInput(candidate, schema, new Map()))
     if (match !== undefined) {
       state.equalSubgraphSchemas.set(schema, match)
       return match
@@ -1704,7 +1708,7 @@ export class ElaborationMemory {
       reads.every((read) => sameInterfaceInput(read.answer, readCurrent(read.source, read.name, read.args)))
     const matchesSchema = (candidate: RememberedInterface): boolean => {
       const ok = candidate.schema === schema || this.equalSchemas.get(candidate.schema)?.has(schema) === true ||
-        sameInterfaceInput(candidate.schema, schema)
+        sameInterfaceInput(candidate.schema, schema, new Map())
       if (ok && candidate.schema !== schema) {
         let equivalents = this.equalSchemas.get(candidate.schema)
         if (equivalents === undefined) this.equalSchemas.set(candidate.schema, equivalents = new WeakSet())
