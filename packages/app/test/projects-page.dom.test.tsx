@@ -522,7 +522,7 @@ it("shows recorded history newest first and keeps current generations, imports a
   expect(document.body.textContent).not.toContain(
     "No recorded installation history",
   );
-  expect(document.body.textContent).not.toContain("History");
+  expect(document.body.textContent).toContain("No history has been recorded for this installation.");
   expect(document.body.textContent).not.toContain(
     "Recorded history cannot be read",
   );
