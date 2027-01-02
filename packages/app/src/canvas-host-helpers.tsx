@@ -3,7 +3,7 @@ import { buildScene, sceneNodeTarget, scopedSceneId, defaultTokens, type Interac
 import { colorFieldHasOpacity, colorKind, resolveColorText } from "@dinkster/widgets"
 import { defaultValuesOf, hasKnownLinkDropAnchorType, admittedInputType, catalogTypesCompatible, cardinalityOf, normalizedComboOptions, typesCompatible, initialDynamicStateOf, documentResolver, elaborateInterface, valueKeyOf, elabOutputsOf, elabInputsOf, flattenShellRefusalDiagnostic, type scopeClosure, asNodeId, subgraphDefIdOf, diag, occurrenceDynamicView, occurrencesForView, autoConnectTarget, canonicalTypeIdOf, messageName, isPortEndpoint, type CommandInvocation, type CommandOutcome, type Diagnostic, type EditorSizing, type GraphDef, type Json, type JsonObject, type MenuTarget, type NodeSchema, type ResolvedGeometryItem, type WidgetSpec, type WidgetView, type WorkflowDocument, type TypeExpr, type TypeAcceptance } from "@dinkster/core"
 import type { AppState, Tab } from "./app-state.js"
-import type { SelectedInputPreview } from "./scene-overlays.js"
+import { companionAutomaticValues, type SelectedInputPreview } from "./scene-overlays.js"
 import type { PaletteAnchor } from "./NodePalette.js"
 import { unresolvedAssetBasename } from "./WidgetEditor.js"
 import { extractInvocation, flattenInvocation, type LifecycleSelectionSnapshot } from "./subgraph-lifecycle.js"
@@ -23,18 +23,7 @@ export function companionGraphToken(graph: object): number {
   return token;
 }
 const automaticValuesIn = (scene: Scene) => {
-  const values = new Map(
-    scene.nodes.map((node) => [
-      node.id,
-      new Map(
-        node.layout.rows.flatMap((row) =>
-          row.kind === "widget" && row.automatic !== undefined
-            ? [[row.valueKey, row.automatic.value] as const]
-            : [],
-        ),
-      ),
-    ]),
-  );
+  const values = companionAutomaticValues(scene);
   return {
     values,
     text: JSON.stringify([...values].map(([id, fields]) => [id, [...fields]])),
@@ -44,7 +33,7 @@ const automaticValuesByNodes = new WeakMap<
   Scene["nodes"],
   ReturnType<typeof automaticValuesIn>
 >();
-/** The automatic value of every field a picture shows one for, with the same written out, worked out once per picture. */
+/** Compute the companion inputs and their worker signature once per scene. */
 export function automaticValuesOf(scene: Scene): ReturnType<typeof automaticValuesIn> {
   let made = automaticValuesByNodes.get(scene.nodes);
   if (made === undefined)

@@ -55,6 +55,7 @@ import {
   elabInputsOf,
   elabOutputsOf,
   elaborateInterface,
+  valueKeyOf,
   formatReadOnlyValue,
   isDeprecated,
   isMathExpressionGrammar,
@@ -297,6 +298,21 @@ export function lastRunAutomaticDiagnostics(args: {
 }
 
 const sameJson = (a: Json, b: Json): boolean => JSON.stringify(a) === JSON.stringify(b)
+
+/** A fold hides rows, not the automatic values feeding other nodes. Keep declaration order for the worker signature. */
+export function companionAutomaticValues(scene: Scene): Map<string, Map<string, Json>> {
+  return new Map(scene.nodes.map(node => {
+    const fields = new Map<string, Json>()
+    for (const item of node.elaborated?.items ?? []) {
+      if (item.kind === 'input' && item.automatic !== undefined) fields.set(valueKeyOf(item), item.automatic.value)
+    }
+    // Frozen views can replace the calculated value with the one recorded by the run.
+    for (const row of node.layout.rows) {
+      if (row.kind === 'widget' && row.automatic !== undefined) fields.set(row.valueKey, row.automatic.value)
+    }
+    return [node.id, fields]
+  }))
+}
 
 /**
  * A frozen view of a past run: each automatic row shows the value that run
@@ -1199,10 +1215,7 @@ export function deriveSceneOverlays(args: {
         const schema = args.resolveSchema?.(type)
         return schema === undefined ? [] : [[type, schema] as const]
       })),
-      automaticValues: defaults ? new Map(scene.nodes.map((node) => [node.id,
-        new Map(node.layout.rows.flatMap((row) => row.kind === 'widget' && row.automatic !== undefined
-          ? [[row.valueKey, row.automatic.value] as const] : [])),
-      ])) : undefined,
+      automaticValues: defaults ? companionAutomaticValues(scene) : undefined,
       mirrorPreviews: args.mirrorPreviews === true && !args.frozen,
       hasExecution: producerValue !== undefined,
     }, ({ method, args: callArgs }) => method === 'producer'
