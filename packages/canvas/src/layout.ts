@@ -2334,7 +2334,7 @@ export function layoutNode(
         const count = decl.kind === 'group' ? decl.members ?? 0 : held.get(decl.id) ?? 0
         const modified = hiddenModified.get(decl.id)
         const exposedPorts = presentation.sections.get(decl.id)?.rows.length
-        const summary = presentation.summaries.get(decl.id)
+        const summary = presentation.summary(decl.id)
         const header = {
           kind: 'section' as const,
           sectionId: decl.id,

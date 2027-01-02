@@ -3421,6 +3421,7 @@
   "shell.panel.backends.description": "管理机器连接",
   "shell.panel.backends.title": "机器",
   "canvas.box.countOfMax": "{count}/{max}",
+  "canvas.box.connectedOutputs": "已连接 {count} 个输出",
   "canvas.lookup.loading": "加载中...",
   "canvas.lookup.waiting": "等待 {input}。",
   "canvas.lookup.paused": "已暂停",

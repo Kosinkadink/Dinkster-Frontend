@@ -1,4 +1,4 @@
-import type { ElaboratedItem } from '@dinkster/core'
+import { t as translate, type ElaboratedItem } from '@dinkster/core'
 import type { LayoutBox } from './layout.js'
 
 type Box = Pick<LayoutBox, 'kind' | 'id'> & { readonly parents: readonly string[]; readonly closed: boolean }
@@ -7,7 +7,7 @@ const record = (value: unknown): value is Record<string, unknown> =>
 
 /** Editors may reference ordinary formula notes by flattened id. Use their
  * evaluated text, including the declared unknown fallback, without parsing it. */
-export function sectionPresentation<Row>(boxes: ReadonlyMap<string, Box>, items: readonly ElaboratedItem[]) {
+export function sectionPresentation<Row extends { output?: unknown }>(boxes: ReadonlyMap<string, Box>, items: readonly ElaboratedItem[]) {
   const sections = new Map<string, { boxes: readonly string[]; rows: Row[] }>()
   const summaries = new Map<string, string>()
   const summaryNotes = new Map<string, string>()
@@ -23,16 +23,21 @@ export function sectionPresentation<Row>(boxes: ReadonlyMap<string, Box>, items:
       if (box.closed && style['connectedPorts'] === true) sections.set(id, { boxes: [...box.parents, id], rows: [] })
       if (typeof style['summaryNote'] === 'string') {
         summaryNotes.set(style['summaryNote'], id)
-        summaries.set(id, '')
+        if (box.closed || style['connectedPorts'] !== true) summaries.set(id, '')
       }
     }
   }
   return {
-    sections, summaries, prominent,
+    sections, prominent,
+    summary(id: string) {
+      // Layout emits one row per connected output, regardless of wire fan-out.
+      const count = sections.get(id)?.rows.reduce((n, row) => row.output ? n + 1 : n, 0)
+      return count ? translate('canvas.box.connectedOutputs', { count }) : summaries.get(id)
+    },
     consume(id: string, text: string) {
       const section = summaryNotes.get(id)
       if (section === undefined) return false
-      summaries.set(section, text)
+      if (summaries.has(section)) summaries.set(section, text)
       return true
     },
     // Only cross active choice boxes, never another section or repeated member.

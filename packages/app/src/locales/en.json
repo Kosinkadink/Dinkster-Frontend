@@ -3421,6 +3421,7 @@
   "shell.panel.backends.description": "Manage machine connections",
   "shell.panel.backends.title": "Machines",
   "canvas.box.countOfMax": "{count} of {max}",
+  "canvas.box.connectedOutputs": "{count} connected",
   "canvas.lookup.loading": "Loading...",
   "canvas.lookup.waiting": "Waiting for {input}.",
   "canvas.lookup.paused": "Paused",
