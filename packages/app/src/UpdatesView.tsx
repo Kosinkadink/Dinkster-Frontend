@@ -1,5 +1,6 @@
 import { createSignal, onCleanup, Show, type JSX } from 'solid-js'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
+import CircleArrowUp from 'lucide-solid/icons/circle-arrow-up'
 import { activeLocale } from '@dinkster/core'
 import {
   ProductButton,
@@ -131,7 +132,9 @@ export function UpdatesView(props: {
     <ProductProjectsView>
       <ProductProjectHeader
         title={message('updatesHub.title')}
-        subtitle={bridge ? checked() : undefined}
+        icon={CircleArrowUp}
+        subtitle={message('updatesHub.scope')}
+        detail={bridge ? checked() : undefined}
         actions={
           <ProductButton
             icon={RefreshCw}
