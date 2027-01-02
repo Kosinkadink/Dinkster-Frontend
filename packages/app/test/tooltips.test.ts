@@ -539,7 +539,8 @@ describe('canvas tooltip provider', () => {
   })
 
   it.each([
-    ['expected', 'Arriving: 1.3'],
+    ['expected', 'From wire: 1.3'],
+    ['estimate', 'Worked out before running: 1.3'],
     ['cached', 'From the last run: 1.3'],
     ['stale', 'From an earlier run, may have changed: 1.3'],
     ['unknown', 'Not known until it runs'],
@@ -556,7 +557,7 @@ describe('canvas tooltip provider', () => {
     }
     expect(resolveCanvasTooltip(target, { detailed: false })?.lines).toEqual([
       line,
-      'Stored: 8.0. Used again when the wire is removed.',
+      'Stored (used when disconnected): 8.0',
     ])
   })
 
@@ -574,8 +575,8 @@ describe('canvas tooltip provider', () => {
       companion: { value: arriving, state: 'expected' },
     }
     expect(resolveCanvasTooltip(target, { detailed: false })?.lines).toEqual([
-      `Arriving: ${arrivingText}`,
-      `Stored: ${storedText}. Used again when the wire is removed.`,
+      `From wire: ${arrivingText}`,
+      `Stored (used when disconnected): ${storedText}`,
     ])
   })
 

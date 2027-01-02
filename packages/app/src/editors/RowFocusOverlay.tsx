@@ -1,5 +1,6 @@
-import { createEffect, createMemo, createSignal, Match, Switch } from 'solid-js'
-import { CanvasColorArriving, CanvasRowAbsence, CanvasRowFocus, CanvasSidePart, canvasSideText } from '@dinkster/ui'
+import { createEffect, createMemo, createSignal, For, Match, Switch } from 'solid-js'
+import { CanvasColorArriving, CanvasRowFocus, CanvasSidePart, canvasSideText } from '@dinkster/ui'
+import { wiredFieldLines, type wiredField } from '../tooltips.js'
 import { placeRow, rowPlacement, visibleCanvas, type RowBox } from './row-placement.js'
 import { useAppMessage } from '../locale.js'
 
@@ -19,8 +20,7 @@ export interface RowRepresentation {
 /** Renderer callbacks retain facts; the overlay creates their controls. */
 export type RowFocusNote =
   | { readonly kind: 'color'; readonly arriving: string; readonly used: string }
-  | { readonly kind: 'absence'; readonly state: 'nothing' | 'unknown'; readonly stored: string }
-  | { readonly kind: 'value'; readonly value: string; readonly stored: string }
+  | ReturnType<typeof wiredField>
 
 function RowNote(props: { note: RowFocusNote }) {
   const message = useAppMessage()
@@ -28,13 +28,11 @@ function RowNote(props: { note: RowFocusNote }) {
     <Match when={props.note.kind === 'color' && props.note}>{(note) =>
       <CanvasColorArriving arriving={note().arriving} used={note().used} />
     }</Match>
-    <Match when={props.note.kind === 'absence' && props.note}>{(note) =>
-      <CanvasRowAbsence state={note().state} stored={note().stored} />
+    <Match when={props.note.kind === 'wire' && props.note}>{(note) =>
+      <For each={wiredFieldLines(note(), message)}>{(line) =>
+        <p class="dinkster-canvas-side-result">{canvasSideText(line)}</p>
+      }</For>
     }</Match>
-    <Match when={props.note.kind === 'value' && props.note}>{(note) => <>
-      <p class="dinkster-canvas-side-result">{canvasSideText(message('fieldSide.wireBrings', { value: note().value }))}</p>
-      <p class="dinkster-canvas-side-result">{canvasSideText(message('product.fieldStored', { value: note().stored }))}</p>
-    </>}</Match>
   </Switch>
 }
 
