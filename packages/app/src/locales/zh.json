@@ -16,6 +16,7 @@
   "startup.starting": "正在启动 Dinkster...",
   "shell.account.startFailed": "无法开始登录。请检查网络连接后重试。",
   "shell.account.desktopStartFailed": "桌面应用无法开始登录。请确认主机上有正在运行的安装实例，然后重试。",
+  "shell.account.launchFailed": "无法打开浏览器。请重试以发起新的登录请求。",
   "shell.account.unavailable": "此主机目前无法登录。",
   "shell.account.otherBrowser": "请在发起登录的浏览器中完成或取消登录。",
   "shell.engine.loadingNodes": "正在加载节点...",

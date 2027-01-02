@@ -206,6 +206,29 @@ describe('account control', () => {
     view.dispose()
   })
 
+  it('recovers a refused Desktop browser launch without a machine code', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const view = mount(signedOut)
+    const native = vi.fn(async () => {
+      view.become({ ...signedOut, signIn: 'pending' })
+      if (native.mock.calls.length === 1) throw new Error('Browser refused')
+    })
+    vi.stubGlobal('dinksterDesktop', { locale: vi.fn(), info: vi.fn(), openAccountSignIn: native })
+    await settle()
+    view.root.querySelector<HTMLButtonElement>('button[aria-label="Sign in"]')!.click()
+    await settle()
+    expect(document.querySelector('dialog')?.textContent).toContain('Could not open the browser')
+    document.querySelector<HTMLButtonElement>('dialog button[aria-label="Retry"]')!.click()
+    await settle()
+    expect(native).toHaveBeenCalledTimes(2)
+    expect(view.connection.cancelAccountSignIn.mock.invocationCallOrder[0]).toBeLessThan(native.mock.invocationCallOrder[1]!)
+    expect(view.connection.startAccountSignIn).not.toHaveBeenCalled()
+    expect(document.querySelector('dialog')).toBeNull()
+    expect(view.root.querySelector('button[aria-label="Signing in"]')).not.toBeNull()
+    view.dispose()
+  })
+
   it('retires the pending Desktop request before starting again after launch refusal', async () => {
     vi.useFakeTimers()
     const open = vi.spyOn(window, 'open').mockReturnValue(null)

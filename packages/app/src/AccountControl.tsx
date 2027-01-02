@@ -164,6 +164,7 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
       if (changing || signInBlocked(status()) || status()?.signedIn) return
       const native = useNativeSignIn() ? desktopBridge()?.openAccountSignIn : undefined
       const identity = connection().api.identity
+      let launchFailed = false
       setStartError({ key: native ? 'shell.account.desktopStartFailed' : 'shell.account.startFailed', retryable: true })
       setStartState('starting')
       request(async () => {
@@ -176,7 +177,7 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
             if (current !== generation || stopped.signedIn || stopped.signIn !== 'idle') return { ...stopped, reopen: signIn }
           }
           // Even if the OS browser failed to launch, the pending request needs Cancel.
-          await native().catch(report)
+          await native().catch(() => { launchFailed = true })
           return { ...await identity.account(), reopen: signIn }
         }
         const started = await identity.startAccountSignIn()
@@ -184,6 +185,12 @@ export function createAccountSession(connection: Accessor<AccountConnection>, ba
       }, ({ reopen, ...started }) => {
         accept(started)
         const blocked = signInBlocked(started)
+        // Machine requests already offer Sign in again in their waiting dialog.
+        if (launchFailed && started.signIn === 'pending' && !started.machineSignIn) {
+          setStartError({ key: blocked ?? 'shell.account.launchFailed', retryable: !blocked })
+          setStartState('failed')
+          return
+        }
         if (blocked) setStartError({ key: blocked, retryable: false })
         setStartState(started.signIn === 'pending' || started.signedIn ? undefined : 'failed')
         if (started.signIn !== 'pending') return
