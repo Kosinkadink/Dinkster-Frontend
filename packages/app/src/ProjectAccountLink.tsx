@@ -4,6 +4,7 @@ import LogIn from 'lucide-solid/icons/log-in'
 import type { AccountProjectChoices, AccountStatus, DinksterConnection, LibraryProject } from '@dinkster/client'
 import { createPageLoad, ProductPageLoad, ProductButton, ProductDialog, ProductField, ProductInlineProblem, ProductPanel, ProductSelect } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
+import { signInBlocked } from './AccountControl.js'
 import { pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
 import { dataRead, dataChanged } from './data-invalidation.js'
@@ -104,6 +105,7 @@ export function ProjectAccountLink(props: {
     return selection() === '' ? link != null : link?.id !== selection() || (listed !== undefined && link?.issuer !== listed.issuer)
   }
   const signedIn = () => status()?.signedIn && status()?.signIn !== 'pending'
+  const blocked = () => signInBlocked(status())
   const options = () => {
     const projects = choices()?.projects ?? []
     const link = project()?.accountProject
@@ -127,22 +129,22 @@ export function ProjectAccountLink(props: {
             <Show when={signedIn() || record().accountProject} fallback={
               <div class="dinkster-actions">
                 <span>{message('projectAccount.signIn')}</span>
-                <ProductButton icon={LogIn} disabled={!props.onSignIn || !status()?.canStartSignIn} onClick={() => props.onSignIn?.()}>{message('shell.account.signIn')}</ProductButton>
+                <ProductButton icon={LogIn} disabled={!props.onSignIn || !!blocked()} onClick={() => props.onSignIn?.()}>{message('shell.account.signIn')}</ProductButton>
               </div>
             }>
               <div class="dinkster-actions" data-layout="input">
                 <ProductSelect {...attributes} value={selection()} disabled={saving()} onChange={(value) => { setSelection(value); setError(false) }} options={options()} />
                 <Show when={!signedIn()}>
-                  <ProductButton icon={LogIn} disabled={saving() || !props.onSignIn || !status()?.canStartSignIn} onClick={() => props.onSignIn?.()}>{message('shell.account.signIn')}</ProductButton>
+                  <ProductButton icon={LogIn} disabled={saving() || !props.onSignIn || !!blocked()} onClick={() => props.onSignIn?.()}>{message('shell.account.signIn')}</ProductButton>
                 </Show>
               </div>
             </Show>
           }</ProductField>
-          <Show when={signedIn()}>
-            <Show when={choices()?.projects.length} fallback={<p class="dinkster-description">{message('projectAccount.empty')}</p>}>
-              <div><p class="dinkster-description">{message('projectAccount.notice')}</p><p class="dinkster-description">{message('projectAccount.files')}</p></div>
-            </Show>
+          <Show when={!signedIn() && blocked()}>{(reason) => <p class="dinkster-description">{message(reason())}</p>}</Show>
+          <Show when={signedIn() && !choices()?.projects.length}>
+            <p class="dinkster-description">{message('projectAccount.empty')}</p>
           </Show>
+          <p class="dinkster-description">{message('projectAccount.notice')}</p>
         </ProductPanel>
         <Show when={error()}><ProductInlineProblem message={message('projectAccount.error')} retryPending={saving()} onRetry={() => save(selection() || null)} /></Show>
       </>}</Show>

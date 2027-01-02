@@ -170,6 +170,7 @@ import {
   AccountControl,
   createAccountSession,
   MachineSignInDialog,
+  signInBlocked,
 } from "./AccountControl.js";
 import "@dinkster/ui/styles.css";
 import { ProductEmptyState } from "./ProductSurfaces.js";
@@ -3560,12 +3561,12 @@ export function App(props: {
         },
       ];
     }
-    return status.signInUnavailableReason ===
-      "account-sign-in-requires-engine-machine"
+    const blocked = signInBlocked(status);
+    return blocked
       ? [
           {
             id: "account.signIn",
-            label: message("shell.account.signInRequiresEngineMachine"),
+            label: message(blocked),
           },
         ]
       : [

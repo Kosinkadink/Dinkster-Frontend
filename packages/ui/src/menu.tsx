@@ -19,6 +19,7 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ExternalLink from 'lucide-solid/icons/external-link'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import LayoutGrid from 'lucide-solid/icons/layout-grid'
+import LogIn from 'lucide-solid/icons/log-in'
 import LogOut from 'lucide-solid/icons/log-out'
 import Plus from 'lucide-solid/icons/plus'
 import User from 'lucide-solid/icons/user'
@@ -746,12 +747,12 @@ export function ProductSignInControl(props: {
   rail?: boolean
 }) {
   const strings = useProductStrings()
-  const label = () => (props.pending ? strings.signingIn : strings.signIn)
+  const label = () => props.pending ? strings.signingIn : props.rail ? strings.accountMenu : strings.signIn
   return (
     <span class="dinkster-sign-in">
       <Menu
         onTrigger={
-          props.pending || props.unavailableReason ? undefined : props.onSignIn
+          props.rail || props.pending || props.unavailableReason ? undefined : props.onSignIn
         }
         triggerName={label()}
         menuName={label()}
@@ -776,7 +777,9 @@ export function ProductSignInControl(props: {
                   : []),
                 { label: strings.cancelSignIn, onSelect: props.onCancel },
               ]
-            : []
+            : props.rail && !props.unavailableReason
+              ? [{ label: strings.signIn, icon: LogIn, onSelect: props.onSignIn }]
+              : []
         }
       >
         <span class="dinkster-sign-in-circle" aria-hidden="true">

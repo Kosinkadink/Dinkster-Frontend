@@ -1264,6 +1264,8 @@ unchanged. Signed-in account triggers use the shared 28px filled avatar in this
 toolbar, with existing name/email/person fallbacks. With `rail`, both account
 controls draw the same circle in a side bar, as the app's left bar does above
 Settings, and their menus open beside the trigger with bottom edges aligned.
+The signed-out rail trigger is named Account menu. Only selecting Sign in
+from that menu starts authentication.
 
 The gallery's Window toolbar page demonstrates plain menu and rich brand
 presentations across production and QA/custom services, all three platforms,

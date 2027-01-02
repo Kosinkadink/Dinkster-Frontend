@@ -11,8 +11,9 @@ Choose **All projects** from the project menu to open the Projects page.
 Each project's **Project actions** menu offers **Open in new window**, **Rename**,
 **Account link**, and **Delete**, with unavailable entries omitted.
 **Account link** is shown when account services are configured and the project
-has a persistent library identity. Sign in from the top bar, choose an account
-project, and save. Links apply to new account-backed remote runs, not jobs already
+has a persistent library identity. Choose **Sign in** in the account menu above
+Settings or in the link dialog, choose an account project, and save.
+Links apply to new account-backed remote runs, not jobs already
 running, local execution, or file synchronization. Removing a link requires
 confirmation and works while signed out. A changed project or refused save
 requires Refresh before retrying; there is no default account choice.
